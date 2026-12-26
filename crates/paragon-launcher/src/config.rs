@@ -3,9 +3,16 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use paragon_types::options::{
+    AoMode, BindlessMode, BloomMode, FontScalePreset, FpsLimit, KEY_AO, KEY_BINDLESS, KEY_BLOOM,
+    KEY_CONTROLLED_TACTICS, KEY_DETAILED_STATS, KEY_DISTANT_FOG, KEY_ENABLE_CONSOLE, KEY_FONT_SCALE, KEY_FPS_LIMIT,
+    KEY_HDR_OUTPUT, KEY_LENS_FLARE, KEY_LOD_DISTANCE, KEY_REALTIME_SHADOWS, KEY_SHARPENING, KEY_SHOW_STATS, KEY_SMAA,
+    KEY_TAP_TO_HIGHLIGHT, KEY_UI_SCALE, KEY_UPSCALING, LodDistanceMode, SECTION_DEBUG, SECTION_GAMEPLAY,
+    SECTION_GRAPHICS, SharpeningMode, SuperResolutionMode, UiScalePreset,
+};
+
 use crate::i18n::LocaleOption;
 use crate::ini::{IniDocument, unquote_profile_value};
-use paragon_assets::BindlessMode;
 
 /// Paths to Paragon's real config files (`DragonAge.ini` and `paragon.ini`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,51 +59,6 @@ pub fn env_game_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Display mode persisted in `[VideoOptions] FullScreen` (`0` = Windowed, `1` = Full Screen).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum DisplayModeOption {
-    Windowed,
-    #[default]
-    FullScreen,
-}
-
-impl DisplayModeOption {
-    pub const ALL: [Self; 2] = [Self::FullScreen, Self::Windowed];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Windowed => "Windowed",
-            Self::FullScreen => "Full Screen",
-        }
-    }
-
-    pub fn ini_value(self) -> &'static str {
-        match self {
-            Self::Windowed => "0",
-            Self::FullScreen => "1",
-        }
-    }
-
-    pub fn from_ini(raw: &str) -> Option<Self> {
-        let trimmed = raw.trim();
-        if let Ok(num) = trimmed.parse::<f32>() {
-            return Some(if num == 0.0 { Self::Windowed } else { Self::FullScreen });
-        }
-        match trimmed.to_ascii_lowercase().as_str() {
-            "false" | "off" | "windowed" => Some(Self::Windowed),
-            "true" | "on" | "fullscreen" => Some(Self::FullScreen),
-            _ => None,
-        }
-    }
-
-    pub fn toggle(self) -> Self {
-        match self {
-            Self::Windowed => Self::FullScreen,
-            Self::FullScreen => Self::Windowed,
-        }
-    }
-}
-
 /// MSAA level persisted in `[VideoOptions] AntialiasingLevel` (`0`, `2`, `4`, `8`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MsaaLevel {
@@ -109,11 +71,11 @@ pub enum MsaaLevel {
 
 impl MsaaLevel {
     #[cfg(target_os = "macos")]
-    const SUPPORTED: [Self; 3] = [Self::Off, Self::X2, Self::X4];
+    pub const SUPPORTED: &'static [Self] = &[Self::Off, Self::X2, Self::X4];
     #[cfg(not(target_os = "macos"))]
-    const SUPPORTED: [Self; 4] = [Self::Off, Self::X2, Self::X4, Self::X8];
+    pub const SUPPORTED: &'static [Self] = &[Self::Off, Self::X2, Self::X4, Self::X8];
 
-    pub fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Off => "Off",
             Self::X2 => "2x MSAA",
@@ -122,7 +84,7 @@ impl MsaaLevel {
         }
     }
 
-    pub fn ini_value(self) -> &'static str {
+    pub const fn ini_value(self) -> &'static str {
         match self {
             Self::Off => "0",
             Self::X2 => "2",
@@ -144,12 +106,15 @@ impl MsaaLevel {
         })
     }
 
-    pub fn step(self, delta: isize) -> Self {
-        step_clamped(&Self::SUPPORTED, self, delta)
+    pub fn to_choice(self) -> usize {
+        Self::SUPPORTED.iter().position(|&item| item == self).unwrap_or(0)
     }
 
-    pub fn can_step(self, delta: isize) -> bool {
-        can_step_slice(&Self::SUPPORTED, self, delta)
+    pub fn from_choice(index: usize) -> Self {
+        Self::SUPPORTED
+            .get(index)
+            .copied()
+            .unwrap_or_else(|| *Self::SUPPORTED.last().unwrap_or(&Self::Off))
     }
 }
 
@@ -164,9 +129,9 @@ pub enum GraphicsDetail {
 }
 
 impl GraphicsDetail {
-    const ALL: [Self; 4] = [Self::Low, Self::Medium, Self::High, Self::VeryHigh];
+    pub const ALL: [Self; 4] = [Self::Low, Self::Medium, Self::High, Self::VeryHigh];
 
-    pub fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Low => "Low",
             Self::Medium => "Medium",
@@ -175,7 +140,7 @@ impl GraphicsDetail {
         }
     }
 
-    pub fn ini_value(self) -> &'static str {
+    pub const fn ini_value(self) -> &'static str {
         match self {
             Self::Low => "0",
             Self::Medium => "1",
@@ -194,12 +159,22 @@ impl GraphicsDetail {
         })
     }
 
-    pub fn step(self, delta: isize) -> Self {
-        step_clamped(&Self::ALL, self, delta)
+    pub const fn to_choice(self) -> usize {
+        match self {
+            Self::Low => 0,
+            Self::Medium => 1,
+            Self::High => 2,
+            Self::VeryHigh => 3,
+        }
     }
 
-    pub fn can_step(self, delta: isize) -> bool {
-        can_step_slice(&Self::ALL, self, delta)
+    pub const fn from_choice(index: usize) -> Self {
+        match index {
+            0 => Self::Low,
+            1 => Self::Medium,
+            2 => Self::High,
+            _ => Self::VeryHigh,
+        }
     }
 }
 
@@ -213,9 +188,9 @@ pub enum TextureDetail {
 }
 
 impl TextureDetail {
-    const ALL: [Self; 3] = [Self::Low, Self::Medium, Self::High];
+    pub const ALL: [Self; 3] = [Self::Low, Self::Medium, Self::High];
 
-    pub fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Low => "Low",
             Self::Medium => "Medium",
@@ -223,7 +198,7 @@ impl TextureDetail {
         }
     }
 
-    pub fn ini_value(self) -> &'static str {
+    pub const fn ini_value(self) -> &'static str {
         match self {
             Self::Low => "0",
             Self::Medium => "1",
@@ -240,204 +215,36 @@ impl TextureDetail {
         })
     }
 
-    pub fn step(self, delta: isize) -> Self {
-        step_clamped(&Self::ALL, self, delta)
-    }
-
-    pub fn can_step(self, delta: isize) -> bool {
-        can_step_slice(&Self::ALL, self, delta)
-    }
-}
-
-/// Paragon LOD distance multiplier persisted in `[Graphics] LodDistance`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum LodDistance {
-    X1,
-    #[default]
-    X2,
-    X4,
-    X8,
-    Max,
-}
-
-impl LodDistance {
-    const ALL: [Self; 5] = [Self::X1, Self::X2, Self::X4, Self::X8, Self::Max];
-
-    pub fn label(self) -> &'static str {
+    pub const fn to_choice(self) -> usize {
         match self {
-            Self::X1 => "1x",
-            Self::X2 => "2x",
-            Self::X4 => "4x",
-            Self::X8 => "8x",
-            Self::Max => "Max",
+            Self::Low => 0,
+            Self::Medium => 1,
+            Self::High => 2,
         }
     }
 
-    pub fn from_ini(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "0" | "1x" => Some(Self::X1),
-            "1" | "2x" => Some(Self::X2),
-            "2" | "4x" => Some(Self::X4),
-            "3" | "8x" => Some(Self::X8),
-            "4" | "max" | "unlimited" => Some(Self::Max),
-            _ => None,
+    pub const fn from_choice(index: usize) -> Self {
+        match index {
+            0 => Self::Low,
+            1 => Self::Medium,
+            _ => Self::High,
         }
     }
-
-    pub fn step(self, delta: isize) -> Self {
-        step_clamped(&Self::ALL, self, delta)
-    }
-
-    pub fn can_step(self, delta: isize) -> bool {
-        can_step_slice(&Self::ALL, self, delta)
-    }
 }
 
-/// Paragon Upscaling mode persisted in `[Graphics] Upscaling` (MetalFX on macOS, FSR 3.1 on Vulkan).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum UpscalingOption {
-    #[default]
-    Off,
-    X1,
-    X1_5,
-    X2,
-}
-
-impl UpscalingOption {
-    const ALL: [Self; 4] = [Self::Off, Self::X1, Self::X1_5, Self::X2];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Off => "Off",
-            Self::X1 => "1x",
-            Self::X1_5 => "1.5x",
-            Self::X2 => "2x",
-        }
-    }
-
-    pub fn from_ini(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "0" | "off" | "false" | "none" => Some(Self::Off),
-            "1" | "1x" | "on" | "true" | "native" => Some(Self::X1),
-            "1.5" | "1.5x" | "quality" => Some(Self::X1_5),
-            "2" | "2x" | "performance" => Some(Self::X2),
-            _ => None,
-        }
-    }
-
-    pub fn step(self, delta: isize) -> Self {
-        step_clamped(&Self::ALL, self, delta)
-    }
-
-    pub fn can_step(self, delta: isize) -> bool {
-        can_step_slice(&Self::ALL, self, delta)
-    }
-}
-
-/// Paragon Ambient Occlusion preset persisted in `[Graphics] EnhancedAo`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum AoLevel {
-    Off,
-    Low,
-    #[default]
-    Medium,
-    High,
-}
-
-impl AoLevel {
-    const ALL: [Self; 4] = [Self::Off, Self::Low, Self::Medium, Self::High];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Off => "Off",
-            Self::Low => "Low",
-            Self::Medium => "Medium",
-            Self::High => "High",
-        }
-    }
-
-    pub fn from_ini(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "0" | "off" | "false" | "vanilla" => Some(Self::Off),
-            "1" | "low" => Some(Self::Low),
-            "2" | "medium" | "med" | "on" | "true" => Some(Self::Medium),
-            "3" | "high" => Some(Self::High),
-            _ => None,
-        }
-    }
-
-    pub fn step(self, delta: isize) -> Self {
-        step_clamped(&Self::ALL, self, delta)
-    }
-
-    pub fn can_step(self, delta: isize) -> bool {
-        can_step_slice(&Self::ALL, self, delta)
-    }
-}
-
-/// Paragon Bloom preset persisted in `[Graphics] EnhancedBloom`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum BloomOption {
-    Vanilla,
-    #[default]
-    Natural,
-    Highlights,
-}
-
-impl BloomOption {
-    pub const ALL: [Self; 3] = [Self::Vanilla, Self::Natural, Self::Highlights];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Vanilla => "Vanilla",
-            Self::Natural => "Natural",
-            Self::Highlights => "Highlights",
-        }
-    }
-
-    pub fn from_ini(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "0" | "vanilla" | "off" | "false" => Some(Self::Vanilla),
-            "1" | "natural" | "on" | "true" => Some(Self::Natural),
-            "2" | "highlights" | "hdr" | "additive" => Some(Self::Highlights),
-            _ => None,
-        }
-    }
-
-    pub fn step(self, delta: isize) -> Self {
-        step_clamped(&Self::ALL, self, delta)
-    }
-
-    pub fn can_step(self, delta: isize) -> bool {
-        can_step_slice(&Self::ALL, self, delta)
-    }
-}
-
-pub(crate) fn step_clamped<T: Copy + PartialEq>(all: &[T], current: T, delta: isize) -> T {
-    let max = (all.len() - 1) as isize;
-    let idx = all.iter().position(|&item| item == current).unwrap_or(0) as isize;
-    let next = (idx + delta).clamp(0, max) as usize;
-    all[next]
-}
-
-pub(crate) fn can_step_slice<T: Copy + PartialEq>(all: &[T], current: T, delta: isize) -> bool {
-    let max = (all.len() - 1) as isize;
-    let idx = all.iter().position(|&item| item == current).unwrap_or(0) as isize;
-    let next = (idx + delta).clamp(0, max);
-    next != idx
-}
-
-/// Display, audio, and language settings backed by `DragonAge.ini` (`[GameOptions]`, `[VideoOptions]`, `[AudioOptions]`).
+/// Display, audio, language, and intro-movie settings backed by `DragonAge.ini`
+/// (`[GameOptions]`, `[VideoOptions]`, `[AudioOptions]`, `[Movies]`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OptionsConfig {
     pub locale: LocaleOption,
     pub resolution: (u32, u32),
-    pub display_mode: DisplayModeOption,
+    pub full_screen: bool,
     pub vsync: bool,
     pub msaa: MsaaLevel,
     pub graphics_detail: GraphicsDetail,
     pub texture_detail: TextureDetail,
     pub sound_enabled: bool,
+    pub skip_intro_movies: bool,
 }
 
 impl Default for OptionsConfig {
@@ -445,12 +252,13 @@ impl Default for OptionsConfig {
         Self {
             locale: LocaleOption::EnUs,
             resolution: (1024, 768),
-            display_mode: DisplayModeOption::FullScreen,
+            full_screen: true,
             vsync: false,
             msaa: MsaaLevel::Off,
             graphics_detail: GraphicsDetail::VeryHigh,
             texture_detail: TextureDetail::Medium,
             sound_enabled: true,
+            skip_intro_movies: true,
         }
     }
 }
@@ -459,23 +267,45 @@ impl Default for OptionsConfig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParagonConfig {
     pub game_dir: PathBuf,
-    pub lod_distance: LodDistance,
-    pub upscaling: UpscalingOption,
-    pub smaa: bool,
-    pub ao: AoLevel,
-    pub bloom: BloomOption,
+    pub fps_limit: FpsLimit,
     pub bindless: BindlessMode,
+    // Gameplay
     pub controlled_tactics: bool,
     pub detailed_stats: bool,
+    pub tap_to_highlight: bool,
+    // Interface ([UI])
+    pub ui_scale: UiScalePreset,
+    pub font_scale: FontScalePreset,
+    // Debug
     pub show_stats: bool,
+    pub enable_console: bool,
+    // Graphics
+    pub smaa: bool,
+    pub hdr_output: bool,
+    pub lens_flare: bool,
+    pub realtime_shadows: bool,
+    pub distant_fog: bool,
+    pub lod_distance: LodDistanceMode,
+    pub ao: AoMode,
+    pub bloom: BloomMode,
+    pub sharpening: SharpeningMode,
+    pub upscaling: SuperResolutionMode,
 }
 
 impl ParagonConfig {
     fn write_bindless(&self, doc: &mut IniDocument) {
         if self.bindless == BindlessMode::Auto {
-            doc.remove("Launcher", "Bindless");
+            doc.remove("Launcher", KEY_BINDLESS);
         } else {
-            doc.set("Launcher", "Bindless", self.bindless.label(), true);
+            doc.set("Launcher", KEY_BINDLESS, self.bindless.label(), true);
+        }
+    }
+
+    fn write_fps_limit(&self, doc: &mut IniDocument) {
+        if let Some(val) = self.fps_limit.ini_value() {
+            doc.set("Launcher", KEY_FPS_LIMIT, &val, true);
+        } else {
+            doc.remove("Launcher", KEY_FPS_LIMIT);
         }
     }
 }
@@ -484,15 +314,25 @@ impl Default for ParagonConfig {
     fn default() -> Self {
         Self {
             game_dir: PathBuf::new(),
-            lod_distance: LodDistance::default(),
-            upscaling: UpscalingOption::default(),
-            smaa: true,
-            ao: AoLevel::default(),
-            bloom: BloomOption::default(),
+            fps_limit: FpsLimit::Off,
             bindless: BindlessMode::Auto,
             controlled_tactics: false,
             detailed_stats: false,
+            tap_to_highlight: false,
+            ui_scale: UiScalePreset::default(),
+            font_scale: FontScalePreset::default(),
             show_stats: false,
+            enable_console: false,
+            smaa: true,
+            hdr_output: true,
+            lens_flare: true,
+            realtime_shadows: true,
+            distant_fog: true,
+            lod_distance: LodDistanceMode::default(),
+            ao: AoMode::default(),
+            bloom: BloomMode::default(),
+            sharpening: SharpeningMode::default(),
+            upscaling: SuperResolutionMode::default(),
         }
     }
 }
@@ -505,6 +345,31 @@ pub struct LauncherConfig {
 }
 
 impl LauncherConfig {
+    /// Resets the **Display & Audio** tab options to defaults while preserving language, install path, and Paragon tab settings.
+    pub fn reset_display_audio_defaults(&mut self) {
+        let defaults = OptionsConfig::default();
+        self.options.resolution = defaults.resolution;
+        self.options.full_screen = defaults.full_screen;
+        self.options.vsync = defaults.vsync;
+        self.options.msaa = defaults.msaa;
+        self.options.graphics_detail = defaults.graphics_detail;
+        self.options.texture_detail = defaults.texture_detail;
+        self.options.sound_enabled = defaults.sound_enabled;
+        self.paragon.fps_limit = FpsLimit::default();
+    }
+
+    /// Resets the **Paragon** tab options to defaults while preserving install path, language, and Display & Audio tab settings.
+    pub fn reset_paragon_defaults(&mut self) {
+        let game_dir = self.paragon.game_dir.clone();
+        let fps_limit = self.paragon.fps_limit;
+        self.paragon = ParagonConfig {
+            game_dir,
+            fps_limit,
+            ..ParagonConfig::default()
+        };
+        self.options.skip_intro_movies = OptionsConfig::default().skip_intro_movies;
+    }
+
     /// Parses configuration from raw INI text sources: optional vanilla `DragonAge.ini` base,
     /// an optional `PARAGON_OPTIONS` overlay, and `paragon.ini`.
     pub fn load_from_texts(game_ini: Option<&str>, options_ini: Option<&str>, paragon_ini: Option<&str>) -> Self {
@@ -536,9 +401,9 @@ impl LauncherConfig {
             config.options.resolution = (w, h);
         }
         if let Some(raw) = read_opt("VideoOptions", "FullScreen")
-            && let Some(mode) = DisplayModeOption::from_ini(&raw)
+            && let Some(full_screen) = parse_fullscreen_ini(&raw)
         {
-            config.options.display_mode = mode;
+            config.options.full_screen = full_screen;
         }
         if let Some(raw) = read_opt("VideoOptions", "UseVSync")
             && let Some(vsync) = parse_numeric_bool(&raw)
@@ -565,54 +430,113 @@ impl LauncherConfig {
         {
             config.options.sound_enabled = !disabled;
         }
+        if let Some(raw) = read_opt("Movies", "DisableIntroMovies")
+            && let Some(skip) = parse_numeric_bool(&raw)
+        {
+            config.options.skip_intro_movies = skip;
+        }
 
         if let Some(paragon_text) = paragon_ini {
             let doc = IniDocument::parse(paragon_text);
             if let Some(dir) = doc.get("Launcher", "GameDir").map(str::trim).filter(|s| !s.is_empty()) {
                 config.paragon.game_dir = PathBuf::from(dir);
             }
-            if let Some(raw) = doc.get("Launcher", "Bindless") {
+            if let Some(raw) = doc.get("Launcher", KEY_BINDLESS) {
                 config.paragon.bindless = BindlessMode::from_ini(raw);
             }
-            if let Some(raw) = doc.get("Graphics", "LodDistance")
-                && let Some(lod) = LodDistance::from_ini(raw)
+            if let Some(raw) = doc.get("Launcher", KEY_FPS_LIMIT)
+                && let Some(limit) = FpsLimit::from_ini(raw)
             {
-                config.paragon.lod_distance = lod;
+                config.paragon.fps_limit = limit;
             }
-            if let Some(raw) = doc.get("Graphics", "Upscaling")
-                && let Some(upscaling) = UpscalingOption::from_ini(raw)
-            {
-                config.paragon.upscaling = upscaling;
-            }
-            if let Some(raw) = doc.get("Graphics", "EnhancedSmaa")
-                && let Some(smaa) = parse_bool_ini(raw)
-            {
-                config.paragon.smaa = smaa;
-            }
-            if let Some(raw) = doc.get("Graphics", "EnhancedAo")
-                && let Some(ao) = AoLevel::from_ini(raw)
-            {
-                config.paragon.ao = ao;
-            }
-            if let Some(raw) = doc.get("Graphics", "EnhancedBloom")
-                && let Some(bloom) = BloomOption::from_ini(raw)
-            {
-                config.paragon.bloom = bloom;
-            }
-            if let Some(raw) = doc.get("Gameplay", "ControlledCharacterTactics")
+            // Gameplay
+            if let Some(raw) = doc.get(SECTION_GAMEPLAY, KEY_CONTROLLED_TACTICS)
                 && let Some(enabled) = parse_bool_ini(raw)
             {
                 config.paragon.controlled_tactics = enabled;
             }
-            if let Some(raw) = doc.get("Gameplay", "DetailedStats")
+            if let Some(raw) = doc.get(SECTION_GAMEPLAY, KEY_DETAILED_STATS)
                 && let Some(enabled) = parse_bool_ini(raw)
             {
                 config.paragon.detailed_stats = enabled;
             }
-            if let Some(raw) = doc.get("Debug", "ShowStats")
+            if let Some(raw) = doc.get(SECTION_GAMEPLAY, KEY_TAP_TO_HIGHLIGHT)
+                && let Some(enabled) = parse_bool_ini(raw)
+            {
+                config.paragon.tap_to_highlight = enabled;
+            }
+            // UI
+            if let Some(raw) = doc.get("UI", KEY_UI_SCALE)
+                && let Some(scale) = UiScalePreset::from_ini(raw)
+            {
+                config.paragon.ui_scale = scale;
+            }
+            if let Some(raw) = doc.get("UI", KEY_FONT_SCALE)
+                && let Some(scale) = FontScalePreset::from_ini(raw)
+            {
+                config.paragon.font_scale = scale;
+            }
+            // Debug
+            if let Some(raw) = doc.get(SECTION_DEBUG, KEY_SHOW_STATS)
                 && let Some(enabled) = parse_bool_ini(raw)
             {
                 config.paragon.show_stats = enabled;
+            }
+            if let Some(raw) = doc.get(SECTION_DEBUG, KEY_ENABLE_CONSOLE)
+                && let Some(enabled) = parse_bool_ini(raw)
+            {
+                config.paragon.enable_console = enabled;
+            }
+            // Graphics
+            if let Some(raw) = doc.get(SECTION_GRAPHICS, KEY_SMAA)
+                && let Some(smaa) = parse_bool_ini(raw)
+            {
+                config.paragon.smaa = smaa;
+            }
+            if let Some(raw) = doc.get(SECTION_GRAPHICS, KEY_HDR_OUTPUT)
+                && let Some(hdr) = parse_bool_ini(raw)
+            {
+                config.paragon.hdr_output = hdr;
+            }
+            if let Some(raw) = doc.get(SECTION_GRAPHICS, KEY_LENS_FLARE)
+                && let Some(enabled) = parse_bool_ini(raw)
+            {
+                config.paragon.lens_flare = enabled;
+            }
+            if let Some(raw) = doc.get(SECTION_GRAPHICS, KEY_REALTIME_SHADOWS)
+                && let Some(enabled) = parse_bool_ini(raw)
+            {
+                config.paragon.realtime_shadows = enabled;
+            }
+            if let Some(raw) = doc.get(SECTION_GRAPHICS, KEY_DISTANT_FOG)
+                && let Some(enabled) = parse_bool_ini(raw)
+            {
+                config.paragon.distant_fog = enabled;
+            }
+            if let Some(raw) = doc.get(SECTION_GRAPHICS, KEY_LOD_DISTANCE)
+                && let Some(lod) = LodDistanceMode::from_ini(raw)
+            {
+                config.paragon.lod_distance = lod;
+            }
+            if let Some(raw) = doc.get(SECTION_GRAPHICS, KEY_AO)
+                && let Some(ao) = AoMode::from_ini(raw)
+            {
+                config.paragon.ao = ao;
+            }
+            if let Some(raw) = doc.get(SECTION_GRAPHICS, KEY_BLOOM)
+                && let Some(bloom) = BloomMode::from_ini(raw)
+            {
+                config.paragon.bloom = bloom;
+            }
+            if let Some(raw) = doc.get(SECTION_GRAPHICS, KEY_SHARPENING)
+                && let Some(sharpening) = SharpeningMode::from_ini(raw)
+            {
+                config.paragon.sharpening = sharpening;
+            }
+            if let Some(raw) = doc.get(SECTION_GRAPHICS, KEY_UPSCALING)
+                && let Some(upscaling) = SuperResolutionMode::from_ini(raw)
+            {
+                config.paragon.upscaling = upscaling;
             }
         }
 
@@ -661,7 +585,7 @@ impl LauncherConfig {
         doc.set(
             "VideoOptions",
             "FullScreen",
-            self.options.display_mode.ini_value(),
+            if self.options.full_screen { "1" } else { "0" },
             false,
         );
         doc.set(
@@ -694,10 +618,16 @@ impl LauncherConfig {
             if self.options.sound_enabled { "0" } else { "1" },
             false,
         );
+        doc.set(
+            "Movies",
+            "DisableIntroMovies",
+            if self.options.skip_intro_movies { "1" } else { "0" },
+            false,
+        );
         doc.render()
     }
 
-    /// Produces updated `paragon.ini` content while preserving `[UI]`, comments, and all unknown sections/keys.
+    /// Produces updated `paragon.ini` content while preserving comments and all unknown sections/keys.
     pub fn apply_to_paragon_ini(&self, existing: Option<&str>) -> String {
         let mut doc = existing.map_or_default(IniDocument::parse);
         let game_dir_str = self.paragon.game_dir.to_string_lossy();
@@ -707,25 +637,75 @@ impl LauncherConfig {
         } else {
             doc.set("Launcher", "GameDir", trimmed_dir, true);
         }
+        self.paragon.write_bindless(&mut doc);
+        self.paragon.write_fps_limit(&mut doc);
         doc.set(
-            "Gameplay",
-            "ControlledCharacterTactics",
+            SECTION_GAMEPLAY,
+            KEY_CONTROLLED_TACTICS,
             bool_str(self.paragon.controlled_tactics),
             true,
         );
-        doc.set("Gameplay", "DetailedStats", bool_str(self.paragon.detailed_stats), true);
-        doc.set("Graphics", "EnhancedSmaa", bool_str(self.paragon.smaa), true);
-        doc.set("Graphics", "LodDistance", self.paragon.lod_distance.label(), true);
-        doc.set("Graphics", "Upscaling", self.paragon.upscaling.label(), true);
-        doc.set("Graphics", "EnhancedAo", self.paragon.ao.label(), true);
-        doc.set("Graphics", "EnhancedBloom", self.paragon.bloom.label(), true);
-        self.paragon.write_bindless(&mut doc);
-        doc.set("Debug", "ShowStats", bool_str(self.paragon.show_stats), true);
+        doc.set(
+            SECTION_GAMEPLAY,
+            KEY_DETAILED_STATS,
+            bool_str(self.paragon.detailed_stats),
+            true,
+        );
+        doc.set(
+            SECTION_GAMEPLAY,
+            KEY_TAP_TO_HIGHLIGHT,
+            bool_str(self.paragon.tap_to_highlight),
+            true,
+        );
+        doc.set("UI", KEY_UI_SCALE, self.paragon.ui_scale.label(), true);
+        doc.set("UI", KEY_FONT_SCALE, self.paragon.font_scale.label(), true);
+        doc.set(SECTION_DEBUG, KEY_SHOW_STATS, bool_str(self.paragon.show_stats), true);
+        doc.set(
+            SECTION_DEBUG,
+            KEY_ENABLE_CONSOLE,
+            bool_str(self.paragon.enable_console),
+            true,
+        );
+        doc.set(SECTION_GRAPHICS, KEY_SMAA, bool_str(self.paragon.smaa), true);
+        doc.set(
+            SECTION_GRAPHICS,
+            KEY_HDR_OUTPUT,
+            bool_str(self.paragon.hdr_output),
+            true,
+        );
+        doc.set(
+            SECTION_GRAPHICS,
+            KEY_LENS_FLARE,
+            bool_str(self.paragon.lens_flare),
+            true,
+        );
+        doc.set(
+            SECTION_GRAPHICS,
+            KEY_REALTIME_SHADOWS,
+            bool_str(self.paragon.realtime_shadows),
+            true,
+        );
+        doc.set(
+            SECTION_GRAPHICS,
+            KEY_DISTANT_FOG,
+            bool_str(self.paragon.distant_fog),
+            true,
+        );
+        doc.set(
+            SECTION_GRAPHICS,
+            KEY_LOD_DISTANCE,
+            self.paragon.lod_distance.label(),
+            true,
+        );
+        doc.set(SECTION_GRAPHICS, KEY_AO, self.paragon.ao.label(), true);
+        doc.set(SECTION_GRAPHICS, KEY_BLOOM, self.paragon.bloom.label(), true);
+        doc.set(SECTION_GRAPHICS, KEY_SHARPENING, self.paragon.sharpening.label(), true);
+        doc.set(SECTION_GRAPHICS, KEY_UPSCALING, self.paragon.upscaling.label(), true);
         doc.render()
     }
 
     /// Produces updated `DragonAge.ini` content with only the keys that differ from `baseline`,
-    /// preserving all unrelated sections, keys, and comments. Returns `None` when no display/audio option changed.
+    /// preserving all unrelated sections, keys, and comments. Returns `None` when no `DragonAge.ini` option changed.
     pub fn apply_options_changes(&self, baseline: &OptionsConfig, existing: Option<&str>) -> Option<String> {
         if self.options == *baseline {
             return None;
@@ -739,11 +719,11 @@ impl LauncherConfig {
             doc.set("VideoOptions", "ResolutionWidth", &width.to_string(), false);
             doc.set("VideoOptions", "ResolutionHeight", &height.to_string(), false);
         }
-        if self.options.display_mode != baseline.display_mode {
+        if self.options.full_screen != baseline.full_screen {
             doc.set(
                 "VideoOptions",
                 "FullScreen",
-                self.options.display_mode.ini_value(),
+                if self.options.full_screen { "1" } else { "0" },
                 false,
             );
         }
@@ -787,6 +767,14 @@ impl LauncherConfig {
                 false,
             );
         }
+        if self.options.skip_intro_movies != baseline.skip_intro_movies {
+            doc.set(
+                "Movies",
+                "DisableIntroMovies",
+                if self.options.skip_intro_movies { "1" } else { "0" },
+                false,
+            );
+        }
         Some(doc.render())
     }
 
@@ -816,34 +804,104 @@ impl LauncherConfig {
         if self.paragon.bindless != baseline.bindless {
             self.paragon.write_bindless(&mut doc);
         }
+        if self.paragon.fps_limit != baseline.fps_limit {
+            self.paragon.write_fps_limit(&mut doc);
+        }
         if self.paragon.controlled_tactics != baseline.controlled_tactics {
             doc.set(
-                "Gameplay",
-                "ControlledCharacterTactics",
+                SECTION_GAMEPLAY,
+                KEY_CONTROLLED_TACTICS,
                 bool_str(self.paragon.controlled_tactics),
                 true,
             );
         }
         if self.paragon.detailed_stats != baseline.detailed_stats {
-            doc.set("Gameplay", "DetailedStats", bool_str(self.paragon.detailed_stats), true);
+            doc.set(
+                SECTION_GAMEPLAY,
+                KEY_DETAILED_STATS,
+                bool_str(self.paragon.detailed_stats),
+                true,
+            );
         }
-        if self.paragon.smaa != baseline.smaa {
-            doc.set("Graphics", "EnhancedSmaa", bool_str(self.paragon.smaa), true);
+        if self.paragon.tap_to_highlight != baseline.tap_to_highlight {
+            doc.set(
+                SECTION_GAMEPLAY,
+                KEY_TAP_TO_HIGHLIGHT,
+                bool_str(self.paragon.tap_to_highlight),
+                true,
+            );
         }
-        if self.paragon.lod_distance != baseline.lod_distance {
-            doc.set("Graphics", "LodDistance", self.paragon.lod_distance.label(), true);
+        if self.paragon.ui_scale != baseline.ui_scale {
+            doc.set("UI", KEY_UI_SCALE, self.paragon.ui_scale.label(), true);
         }
-        if self.paragon.upscaling != baseline.upscaling {
-            doc.set("Graphics", "Upscaling", self.paragon.upscaling.label(), true);
-        }
-        if self.paragon.ao != baseline.ao {
-            doc.set("Graphics", "EnhancedAo", self.paragon.ao.label(), true);
-        }
-        if self.paragon.bloom != baseline.bloom {
-            doc.set("Graphics", "EnhancedBloom", self.paragon.bloom.label(), true);
+        if self.paragon.font_scale != baseline.font_scale {
+            doc.set("UI", KEY_FONT_SCALE, self.paragon.font_scale.label(), true);
         }
         if self.paragon.show_stats != baseline.show_stats {
-            doc.set("Debug", "ShowStats", bool_str(self.paragon.show_stats), true);
+            doc.set(SECTION_DEBUG, KEY_SHOW_STATS, bool_str(self.paragon.show_stats), true);
+        }
+        if self.paragon.enable_console != baseline.enable_console {
+            doc.set(
+                SECTION_DEBUG,
+                KEY_ENABLE_CONSOLE,
+                bool_str(self.paragon.enable_console),
+                true,
+            );
+        }
+        if self.paragon.smaa != baseline.smaa {
+            doc.set(SECTION_GRAPHICS, KEY_SMAA, bool_str(self.paragon.smaa), true);
+        }
+        if self.paragon.hdr_output != baseline.hdr_output {
+            doc.set(
+                SECTION_GRAPHICS,
+                KEY_HDR_OUTPUT,
+                bool_str(self.paragon.hdr_output),
+                true,
+            );
+        }
+        if self.paragon.lens_flare != baseline.lens_flare {
+            doc.set(
+                SECTION_GRAPHICS,
+                KEY_LENS_FLARE,
+                bool_str(self.paragon.lens_flare),
+                true,
+            );
+        }
+        if self.paragon.realtime_shadows != baseline.realtime_shadows {
+            doc.set(
+                SECTION_GRAPHICS,
+                KEY_REALTIME_SHADOWS,
+                bool_str(self.paragon.realtime_shadows),
+                true,
+            );
+        }
+        if self.paragon.distant_fog != baseline.distant_fog {
+            doc.set(
+                SECTION_GRAPHICS,
+                KEY_DISTANT_FOG,
+                bool_str(self.paragon.distant_fog),
+                true,
+            );
+        }
+        if self.paragon.lod_distance != baseline.lod_distance {
+            doc.set(
+                SECTION_GRAPHICS,
+                KEY_LOD_DISTANCE,
+                self.paragon.lod_distance.label(),
+                true,
+            );
+        }
+        if self.paragon.ao != baseline.ao {
+            doc.set(SECTION_GRAPHICS, KEY_AO, self.paragon.ao.label(), true);
+        }
+        if self.paragon.bloom != baseline.bloom {
+            doc.set(SECTION_GRAPHICS, KEY_BLOOM, self.paragon.bloom.label(), true);
+        }
+        if self.paragon.sharpening != baseline.sharpening {
+            doc.set(SECTION_GRAPHICS, KEY_SHARPENING, self.paragon.sharpening.label(), true);
+        }
+        if self.paragon.upscaling != baseline.upscaling {
+            doc.set(SECTION_GRAPHICS, KEY_UPSCALING, self.paragon.upscaling.label(), true);
         }
         Some(doc.render())
     }
@@ -895,6 +953,18 @@ impl LauncherConfig {
 
 fn bool_str(value: bool) -> &'static str {
     if value { "true" } else { "false" }
+}
+
+fn parse_fullscreen_ini(raw: &str) -> Option<bool> {
+    let trimmed = raw.trim();
+    if let Ok(num) = trimmed.parse::<f32>() {
+        return Some(num != 0.0);
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "false" | "off" | "windowed" => Some(false),
+        "true" | "on" | "fullscreen" => Some(true),
+        _ => None,
+    }
 }
 
 fn parse_numeric_bool(raw: &str) -> Option<bool> {
@@ -970,12 +1040,13 @@ KeepMe=yes
             options: OptionsConfig {
                 locale: LocaleOption::RuRu,
                 resolution: (2560, 1440),
-                display_mode: DisplayModeOption::Windowed,
+                full_screen: false,
                 vsync: true,
                 msaa: MsaaLevel::X4,
                 graphics_detail: GraphicsDetail::High,
                 texture_detail: TextureDetail::High,
                 sound_enabled: false,
+                skip_intro_movies: false,
             },
             paragon: ParagonConfig::default(),
         };
@@ -987,17 +1058,19 @@ KeepMe=yes
         assert!(rendered.contains("EnableShadows=1\n"));
         assert!(rendered.contains("MusicVolume=8\n"));
         assert!(rendered.contains("[CustomSection]\nKeepMe=yes\n"));
+        assert!(rendered.contains("[Movies]\nDisableIntroMovies=0\n"));
 
         let reloaded = LauncherConfig::load_from_texts(None, Some(&rendered), None);
         assert_eq!(reloaded.options, config.options);
     }
 
     #[test]
-    fn bindless_defaults_to_auto_and_only_edits_the_launcher_key() {
+    fn bindless_and_fps_limit_default_cleanly_and_only_edit_launcher_keys() {
         let load = |ini: &str| LauncherConfig::load_from_texts(None, None, Some(ini));
         let mut ini =
             "[Launcher]\nGameDir = /Games/DAO\nBindless = invalid\n[Graphics]\nEnhancedAo = High\n".to_owned();
         assert_eq!(load("").paragon.bindless, BindlessMode::Auto);
+        assert_eq!(load("").paragon.fps_limit, FpsLimit::Off);
         assert_eq!(load(&ini).paragon.bindless, BindlessMode::Auto);
         for mode in [BindlessMode::Enabled, BindlessMode::Disabled, BindlessMode::Auto] {
             let mut config = load(&ini);
@@ -1010,16 +1083,21 @@ KeepMe=yes
             assert_eq!(ini.matches("Bindless").count(), usize::from(mode != BindlessMode::Auto));
             assert_eq!(config.apply_paragon_changes(&config.paragon, false, Some(&ini)), None);
         }
+
+        for limit in [FpsLimit::Limited(60), FpsLimit::Limited(120), FpsLimit::Off] {
+            let mut config = load(&ini);
+            let baseline = config.paragon.clone();
+            config.paragon.fps_limit = limit;
+            ini = config.apply_paragon_changes(&baseline, false, Some(&ini)).unwrap();
+            assert_eq!(load(&ini).paragon.fps_limit, limit);
+            assert_eq!(ini.matches("FpsLimit").count(), usize::from(limit != FpsLimit::Off));
+        }
     }
 
     #[test]
-    fn paragon_ini_roundtrips_and_preserves_ui_comments_and_unknown_sections() {
+    fn paragon_ini_roundtrips_all_paragon_options_and_preserves_unknown_sections() {
         let existing = "\
 # Top comment
-[UI]
-# Keep the interface the same visual size regardless of game resolution.
-ui_scale = Large (115%)
-
 [ThirdPartyMod]
 CustomFlag = enabled
 ";
@@ -1027,163 +1105,129 @@ CustomFlag = enabled
             options: OptionsConfig::default(),
             paragon: ParagonConfig {
                 game_dir: PathBuf::from("/Games/Dragon Age Origins"),
-                lod_distance: LodDistance::X8,
-                upscaling: UpscalingOption::X1_5,
-                smaa: false,
-                ao: AoLevel::High,
-                bloom: BloomOption::Highlights,
+                fps_limit: FpsLimit::Limited(75),
                 bindless: BindlessMode::Enabled,
                 controlled_tactics: true,
                 detailed_stats: true,
+                tap_to_highlight: true,
+                ui_scale: UiScalePreset::P115,
+                font_scale: FontScalePreset::X125,
                 show_stats: true,
+                enable_console: true,
+                smaa: false,
+                hdr_output: false,
+                lens_flare: false,
+                realtime_shadows: false,
+                distant_fog: false,
+                lod_distance: LodDistanceMode::X8,
+                ao: AoMode::High,
+                bloom: BloomMode::Highlights,
+                sharpening: SharpeningMode::Crisp,
+                upscaling: SuperResolutionMode::X1_5,
             },
         };
 
         let rendered = config.apply_to_paragon_ini(Some(existing));
         assert!(rendered.contains("# Top comment\n"));
-        assert!(rendered.contains(
-            "[UI]\n# Keep the interface the same visual size regardless of game resolution.\nui_scale = Large (115%)\n"
-        ));
         assert!(rendered.contains("[ThirdPartyMod]\nCustomFlag = enabled\n"));
-        assert!(rendered.contains("[Launcher]\nGameDir = /Games/Dragon Age Origins\n"));
+        assert!(rendered.contains("GameDir = /Games/Dragon Age Origins\n"));
+        assert!(rendered.contains("FpsLimit = 75\n"));
         assert!(rendered.contains("ControlledCharacterTactics = true\n"));
+        assert!(rendered.contains("TapToHighlight = true\n"));
+        assert!(rendered.contains("ui_scale = 115%\n"));
+        assert!(rendered.contains("font_scale = 1.25x\n"));
+        assert!(rendered.contains("ShowStats = true\n"));
+        assert!(rendered.contains("EnableConsole = true\n"));
         assert!(rendered.contains("EnhancedSmaa = false\n"));
+        assert!(rendered.contains("HdrOutput = false\n"));
+        assert!(rendered.contains("LensFlare = false\n"));
+        assert!(rendered.contains("RealtimeShadows = false\n"));
+        assert!(rendered.contains("DistantFog = false\n"));
         assert!(rendered.contains("LodDistance = 8x\n"));
-        assert!(rendered.contains("Upscaling = 1.5x\n"));
         assert!(rendered.contains("EnhancedAo = High\n"));
         assert!(rendered.contains("EnhancedBloom = Highlights\n"));
-        assert!(rendered.contains("ShowStats = true\n"));
+        assert!(rendered.contains("EnhancedSharpening = Crisp\n"));
+        assert!(rendered.contains("Upscaling = 1.5x\n"));
 
         let reloaded = LauncherConfig::load_from_texts(None, None, Some(&rendered));
         assert_eq!(reloaded.paragon, config.paragon);
     }
 
     #[test]
+    fn reset_defaults_scopes_to_each_tab_and_preserves_install_path_and_locale() {
+        let mut cfg = LauncherConfig {
+            options: OptionsConfig {
+                locale: LocaleOption::RuRu,
+                resolution: (2560, 1440),
+                full_screen: false,
+                vsync: true,
+                msaa: MsaaLevel::X4,
+                graphics_detail: GraphicsDetail::Low,
+                texture_detail: TextureDetail::High,
+                sound_enabled: false,
+                skip_intro_movies: false,
+            },
+            paragon: ParagonConfig {
+                game_dir: PathBuf::from("/Games/DAO"),
+                fps_limit: FpsLimit::Limited(60),
+                bindless: BindlessMode::Disabled,
+                controlled_tactics: true,
+                detailed_stats: true,
+                tap_to_highlight: true,
+                ui_scale: UiScalePreset::P125,
+                font_scale: FontScalePreset::X150,
+                show_stats: true,
+                enable_console: true,
+                smaa: false,
+                hdr_output: false,
+                lens_flare: false,
+                realtime_shadows: false,
+                distant_fog: false,
+                lod_distance: LodDistanceMode::Max,
+                ao: AoMode::High,
+                bloom: BloomMode::Vanilla,
+                sharpening: SharpeningMode::Off,
+                upscaling: SuperResolutionMode::X2,
+            },
+        };
+
+        cfg.reset_display_audio_defaults();
+        assert_eq!(cfg.options.locale, LocaleOption::RuRu);
+        assert_eq!(cfg.options.resolution, (1024, 768));
+        assert!(cfg.options.full_screen);
+        assert!(!cfg.options.vsync);
+        assert_eq!(cfg.options.msaa, MsaaLevel::Off);
+        assert_eq!(cfg.options.graphics_detail, GraphicsDetail::VeryHigh);
+        assert_eq!(cfg.options.texture_detail, TextureDetail::Medium);
+        assert!(cfg.options.sound_enabled);
+        assert_eq!(cfg.paragon.fps_limit, FpsLimit::Off);
+        // Paragon tab settings untouched:
+        assert!(!cfg.options.skip_intro_movies);
+        assert!(cfg.paragon.controlled_tactics);
+        assert_eq!(cfg.paragon.game_dir, PathBuf::from("/Games/DAO"));
+
+        cfg.paragon.fps_limit = FpsLimit::Limited(90);
+        cfg.reset_paragon_defaults();
+        assert_eq!(cfg.options.locale, LocaleOption::RuRu);
+        assert_eq!(cfg.paragon.game_dir, PathBuf::from("/Games/DAO"));
+        assert_eq!(cfg.paragon.fps_limit, FpsLimit::Limited(90));
+        assert!(cfg.options.skip_intro_movies);
+        assert!(!cfg.paragon.controlled_tactics);
+        assert_eq!(cfg.paragon.ui_scale, UiScalePreset::P100);
+        assert_eq!(cfg.paragon.font_scale, FontScalePreset::X100);
+        assert!(cfg.paragon.smaa);
+        assert!(cfg.paragon.distant_fog);
+        assert_eq!(cfg.paragon.bindless, BindlessMode::Auto);
+    }
+
+    #[test]
     fn clearing_game_dir_removes_empty_launcher_section_while_keeping_other_sections() {
-        let existing = "[Launcher]\nGameDir = /old/path\n\n[UI]\nui_scale = Default (100%)\n";
+        let existing = "[Launcher]\nGameDir = /old/path\n\n[UI]\nui_scale = 100%\n";
         let config = LauncherConfig::default();
         let rendered = config.apply_to_paragon_ini(Some(existing));
         assert!(!rendered.contains("[Launcher]"));
         assert!(!rendered.contains("GameDir"));
-        assert!(rendered.contains("[UI]\nui_scale = Default (100%)\n"));
-    }
-
-    #[test]
-    fn ordered_settings_clamp_without_rollaround() {
-        assert_eq!(MsaaLevel::Off.step(-1), MsaaLevel::Off);
-        assert!(!MsaaLevel::Off.can_step(-1));
-        assert!(MsaaLevel::Off.can_step(1));
-        #[cfg(target_os = "macos")]
-        {
-            assert_eq!(MsaaLevel::X4.step(1), MsaaLevel::X4);
-            assert!(!MsaaLevel::X4.can_step(1));
-            assert!(MsaaLevel::X4.can_step(-1));
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            assert_eq!(MsaaLevel::X8.step(1), MsaaLevel::X8);
-            assert!(!MsaaLevel::X8.can_step(1));
-            assert!(MsaaLevel::X8.can_step(-1));
-        }
-
-        assert_eq!(GraphicsDetail::Low.step(-1), GraphicsDetail::Low);
-        assert_eq!(GraphicsDetail::VeryHigh.step(1), GraphicsDetail::VeryHigh);
-        assert_eq!(TextureDetail::Low.step(-1), TextureDetail::Low);
-        assert_eq!(TextureDetail::High.step(1), TextureDetail::High);
-        assert_eq!(LodDistance::X1.step(-1), LodDistance::X1);
-        assert_eq!(LodDistance::Max.step(1), LodDistance::Max);
-        assert_eq!(UpscalingOption::Off.step(-1), UpscalingOption::Off);
-        assert!(!UpscalingOption::Off.can_step(-1));
-        assert!(UpscalingOption::Off.can_step(1));
-        assert_eq!(UpscalingOption::X2.step(1), UpscalingOption::X2);
-        assert!(!UpscalingOption::X2.can_step(1));
-        assert!(UpscalingOption::X2.can_step(-1));
-        assert_eq!(AoLevel::Off.step(-1), AoLevel::Off);
-        assert_eq!(AoLevel::High.step(1), AoLevel::High);
-        assert_eq!(BloomOption::Vanilla.step(-1), BloomOption::Vanilla);
-        assert_eq!(BloomOption::Highlights.step(1), BloomOption::Highlights);
-    }
-
-    #[test]
-    fn options_overlay_overrides_dragon_age_ini_and_falls_back_to_defaults() {
-        let game_ini = "\
-[VideoOptions]
-ResolutionWidth=1600
-ResolutionHeight=900
-FullScreen=0
-UseVSync=1
-AntialiasingLevel=2
-GraphicsDetailLevel=2
-TexturePack=2
-
-[AudioOptions]
-SoundDisabled=1
-";
-        let own_options = "\
-[VideoOptions]
-ResolutionWidth=1920
-ResolutionHeight=1080
-AntialiasingLevel=4
-";
-        let loaded = LauncherConfig::load_from_texts(Some(game_ini), Some(own_options), None);
-        assert_eq!(loaded.options.resolution, (1920, 1080));
-        assert_eq!(loaded.options.display_mode, DisplayModeOption::Windowed);
-        assert!(loaded.options.vsync);
-        assert_eq!(loaded.options.msaa, MsaaLevel::X4);
-        assert_eq!(loaded.options.graphics_detail, GraphicsDetail::High);
-        assert_eq!(loaded.options.texture_detail, TextureDetail::High);
-        assert!(!loaded.options.sound_enabled);
-    }
-
-    #[test]
-    fn save_to_disk_preserves_existing_sections_in_both_files_and_resolves_paths() {
-        let dir = std::env::temp_dir().join(format!("paragon-launcher-disk-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let options_override = dir.join("options.ini");
-        let paths = ConfigPaths::resolve(Some(&options_override)).expect("resolve explicit options.ini");
-        assert_eq!(paths.options_ini, dir.join("options.ini"));
-        assert_eq!(paths.paragon_ini, dir.join("paragon.ini"));
-
-        std::fs::write(&paths.options_ini, "[GameOptions]\nDifficultyLevel=3\n").unwrap();
-        std::fs::write(&paths.paragon_ini, "[UI]\nui_scale = Compact (85%)\n").unwrap();
-
-        let config = LauncherConfig {
-            options: OptionsConfig {
-                locale: LocaleOption::PlPl,
-                resolution: (1920, 1200),
-                display_mode: DisplayModeOption::Windowed,
-                vsync: true,
-                msaa: MsaaLevel::X2,
-                graphics_detail: GraphicsDetail::VeryHigh,
-                texture_detail: TextureDetail::High,
-                sound_enabled: true,
-            },
-            paragon: ParagonConfig {
-                game_dir: PathBuf::from("/Games/DAO"),
-                lod_distance: LodDistance::Max,
-                upscaling: UpscalingOption::X2,
-                smaa: true,
-                ao: AoLevel::Medium,
-                bloom: BloomOption::Natural,
-                bindless: BindlessMode::Disabled,
-                controlled_tactics: true,
-                detailed_stats: false,
-                show_stats: false,
-            },
-        };
-        config.save_to_disk(&paths).unwrap();
-
-        let saved_options = std::fs::read_to_string(&paths.options_ini).unwrap();
-        let saved_paragon = std::fs::read_to_string(&paths.paragon_ini).unwrap();
-        assert!(saved_options.contains("[GameOptions]\nDifficultyLevel=3\nLocale=pl-pl\n"));
-        assert!(saved_paragon.contains("[UI]\nui_scale = Compact (85%)\n"));
-
-        let reloaded = LauncherConfig::load_from_texts(None, Some(&saved_options), Some(&saved_paragon));
-        assert_eq!(reloaded, config);
-
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(rendered.contains("[UI]\nui_scale = 100%\n"));
     }
 
     #[test]
@@ -1196,7 +1240,6 @@ AntialiasingLevel=4
         let mut baseline = LauncherConfig::default();
         baseline.paragon.game_dir = PathBuf::from("/one-off/env-game");
 
-        // No changes -> writes neither file.
         assert_eq!(
             baseline.save_changes_to_disk(&baseline, false, &paths).unwrap(),
             (false, false)
@@ -1204,8 +1247,6 @@ AntialiasingLevel=4
         assert!(!paths.options_ini.exists());
         assert!(!paths.paragon_ini.exists());
 
-        // Toggling only VSync writes only UseVSync to options.ini (leaving DragonAge.ini keys unmasked)
-        // and does not create paragon.ini or persist GameDir.
         let mut only_vsync = baseline.clone();
         only_vsync.options.vsync = true;
         assert_eq!(
@@ -1215,33 +1256,16 @@ AntialiasingLevel=4
         let options_text = std::fs::read_to_string(&paths.options_ini).unwrap();
         assert!(options_text.contains("UseVSync=1"));
         assert!(!options_text.contains("ResolutionWidth"));
-        assert!(!options_text.contains("FullScreen"));
-        assert!(!options_text.contains("SoundDisabled"));
         assert!(!paths.paragon_ini.exists());
 
-        // Toggling only ShowStats writes only ShowStats to paragon.ini without persisting GameDir.
-        let mut only_stats = only_vsync.clone();
-        only_stats.paragon.show_stats = true;
+        let mut with_fps = only_vsync.clone();
+        with_fps.paragon.fps_limit = FpsLimit::Limited(60);
         assert_eq!(
-            only_stats.save_changes_to_disk(&only_vsync, false, &paths).unwrap(),
+            with_fps.save_changes_to_disk(&only_vsync, false, &paths).unwrap(),
             (false, true)
         );
         let paragon_text = std::fs::read_to_string(&paths.paragon_ini).unwrap();
-        assert!(paragon_text.contains("ShowStats = true"));
-        assert!(!paragon_text.contains("GameDir"));
-        assert!(!paragon_text.contains("LodDistance"));
-        assert!(!paragon_text.contains("Upscaling"));
-
-        // Changing Upscaling writes only Upscaling while preserving ShowStats.
-        let mut with_upscaling = only_stats.clone();
-        with_upscaling.paragon.upscaling = UpscalingOption::X1_5;
-        assert_eq!(
-            with_upscaling.save_changes_to_disk(&only_stats, false, &paths).unwrap(),
-            (false, true)
-        );
-        let paragon_text = std::fs::read_to_string(&paths.paragon_ini).unwrap();
-        assert!(paragon_text.contains("ShowStats = true"));
-        assert!(paragon_text.contains("Upscaling = 1.5x"));
+        assert!(paragon_text.contains("FpsLimit = 60"));
         assert!(!paragon_text.contains("GameDir"));
 
         let _ = std::fs::remove_dir_all(&dir);

@@ -169,6 +169,13 @@ pub struct CastsShadow;
 #[component(storage = "SparseSet")]
 pub struct EnhancedShadowCaster;
 
+/// A static world terrain or opaque architecture mesh eligible for the one-shot full-level macro
+/// sun-depth map used by distant volumetric fog beyond live Cascade 2 reach. Never toggled by
+/// live-cascade `NotShadowCaster` culling, and never read when volumetric fog is `Off`.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[component(storage = "SparseSet")]
+pub(crate) struct MacroShadowCaster;
+
 /// Hysteresis distances `(enable, disable)` in metres for [`EnhancedShadowCaster`] meshes,
 /// given the active furthest cascade reach `max_reach`.
 /// Trees, bushes, architecture, and terrain stay active past `max_reach` so shadows fade smoothly
@@ -481,7 +488,7 @@ fn classify_enhanced_world(
             let mut entity = commands.entity(mesh);
             entity.insert(WorldCasterChecked);
             if !casts_vanilla && !under_sky && is_opaque_architecture(material) {
-                entity.insert(EnhancedShadowCaster);
+                entity.insert((EnhancedShadowCaster, MacroShadowCaster));
             }
         }
     }
@@ -489,7 +496,7 @@ fn classify_enhanced_world(
         let mut entity = commands.entity(mesh);
         entity.insert(WorldCasterChecked);
         if !casts_vanilla && !under_sky {
-            entity.insert(EnhancedShadowCaster);
+            entity.insert((EnhancedShadowCaster, MacroShadowCaster));
         }
     }
 }

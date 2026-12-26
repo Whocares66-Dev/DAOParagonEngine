@@ -66,6 +66,7 @@ const MESH_VIEW_TYPES_PATH: &str = "embedded://bevy_pbr/render/mesh_view_types.w
 const FULLSCREEN_POSTPROCESS_SHADERS: &[(&str, &str)] = &[
     ("dao_bink.wesl", include_str!("shaders/dao_bink.wesl")),
     ("dao_display_gamma.wesl", include_str!("shaders/dao_display_gamma.wesl")),
+    ("dao_distance_blur.wesl", include_str!("shaders/dao_distance_blur.wesl")),
     ("dao_distortion.wesl", include_str!("shaders/dao_distortion.wesl")),
     (
         "dao_distortion_composite.wesl",
@@ -77,6 +78,10 @@ const FULLSCREEN_POSTPROCESS_SHADERS: &[(&str, &str)] = &[
     ("dao_sun_glare.wesl", include_str!("shaders/dao_sun_glare.wesl")),
     ("dao_sun_shafts.wesl", include_str!("shaders/dao_sun_shafts.wesl")),
     ("dao_vfx_composite.wesl", include_str!("shaders/dao_vfx_composite.wesl")),
+    (
+        "dao_volumetric_fog.wesl",
+        include_str!("shaders/dao_volumetric_fog.wesl"),
+    ),
 ];
 
 const ENVIRONMENT_SHADERS: &[(&str, &str)] = &[
@@ -545,6 +550,37 @@ impl LinkedModule {
                 )
             })
             .count()
+    }
+
+    /// Whether every texture sample in `func_name` adds the view's `mip_bias`.
+    pub(super) fn samples_at_view_mip(&self, func_name: &str) -> bool {
+        use naga::Expression as E;
+        let exprs = &self.func(func_name).0.expressions;
+        let is_view_mip = |h: naga::Handle<E>| {
+            let E::Load { pointer } = exprs[h] else { return false };
+            let E::AccessIndex { base, index } = exprs[pointer] else {
+                return false;
+            };
+            let E::GlobalVariable(gv) = exprs[base] else {
+                return false;
+            };
+            let naga::TypeInner::Struct { members, .. } = &self.module.types[self.module.global_variables[gv].ty].inner
+            else {
+                return false;
+            };
+            self.global_name(exprs, base) == Some("view") && members[index as usize].name.as_deref() == Some("mip_bias")
+        };
+        exprs.iter().all(|(_, e)| match e {
+            E::ImageSample {
+                level: naga::SampleLevel::Bias(bias),
+                ..
+            } => match exprs[*bias] {
+                E::Binary { left, right, .. } => is_view_mip(left) || is_view_mip(right),
+                _ => is_view_mip(*bias),
+            },
+            E::ImageSample { .. } => false,
+            _ => true,
+        })
     }
 
     pub(super) fn has_num_samples(&self, func_name: &str, global: &str) -> bool {
@@ -1041,12 +1077,16 @@ fn fullscreen_and_postprocess_shaders_validate_for_vulkan_and_metal() {
             "dao_vfx_composite.wesl"
             | "dao_sun_shafts.wesl"
             | "dao_sun_glare.wesl"
+            | "dao_distance_blur.wesl"
+            | "dao_volumetric_fog.wesl"
             | "dao_dof.wesl"
             | "dao_gtao.wesl" => {
                 let flag = match name {
                     "dao_vfx_composite.wesl" => "VFX_MSAA",
                     "dao_sun_shafts.wesl" => "SUN_SHAFTS_MSAA",
                     "dao_sun_glare.wesl" => "SUN_GLARE_MSAA",
+                    "dao_distance_blur.wesl" => "DISTANCE_BLUR_MSAA",
+                    "dao_volumetric_fog.wesl" => "VOLUMETRIC_FOG_MSAA",
                     "dao_dof.wesl" => "DAO_DOF_MSAA",
                     _ => "GTAO_MSAA",
                 };
@@ -1410,6 +1450,13 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
                                 );
                                 assert_eq!(m.module.entry_points.len(), 1, "{label}");
                                 assert_eq!(m.module.entry_points[0].function.result.is_some(), output, "{label}");
+                                // The main pass reads the cutout at the view's mip bias (upscaling's). A prepass at
+                                // another mip writes depth where the main pass draws nothing (#651).
+                                let discard = name.trim_start_matches("dao_").replace(".wesl", "_discard");
+                                assert!(
+                                    m.samples_at_view_mip(&discard),
+                                    "{label}: a sample ignores view.mip_bias"
+                                );
                             }
                         }
                     }

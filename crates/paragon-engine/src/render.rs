@@ -5,6 +5,7 @@ pub mod arrows;
 pub(crate) mod bink_picture;
 pub mod cloth;
 pub mod display_gamma;
+pub(crate) mod distance_blur;
 pub(crate) mod distortion_mask;
 pub mod dof;
 pub(crate) mod draw_order;
@@ -46,6 +47,7 @@ pub mod trails;
 pub mod trees;
 pub mod vfx;
 pub mod vignette;
+pub(crate) mod volumetric_fog;
 
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureFormat};

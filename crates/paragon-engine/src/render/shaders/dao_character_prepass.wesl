@@ -1,12 +1,12 @@
 // Depth/normal prepass fragment shader for alpha-tested and cutout DaoCharacter surfaces
 // (HairAlpha.mat pass 1 solid cores, variant.y baked cutouts, unblended eyelashes, and .sta passes
 // with ALPHATESTENABLE). Matches the discard rules in dao_character.wesl so semi-transparent hair
-// strands and alpha-cutout armor never write solid quad depth into DepthPrepass or shadow maps.
+// strands and alpha-cutout armor never write solid quad depth into DepthPrepass or shadow maps. The alpha is read
+// at the main pass's mip (`view.mip_bias` with upscaling, 0 in a shadow view), as in dao_static_prepass.wesl (#651).
 
 import bevy_pbr::prepass::io as prepass_io;
 @if(MOTION_VECTOR_PREPASS)
 import bevy_pbr::prepass::bindings as prepass_bindings;
-@if(MOTION_VECTOR_PREPASS)
 import bevy_pbr::render::mesh_view_bindings::view;
 import paragon_engine::render::shaders::dao_common::{a2c_prepass_alpha_test_discard, alpha_test_discard, prepass_motion_vector, sharpen_cutout_alpha_fw};
 @if(BINDLESS)
@@ -122,7 +122,7 @@ fn character_prepass_discard(in: prepass_io::VertexOutput) {
 
     // Variant 7 (Eyelash0.psh): diffuse sampled at -2.5 mip bias, alpha scaled by opacity.
     if (variant.x > 6.5 && variant.x < 7.5) {
-        let alpha = textureSampleBias(tex, samp, uv, -2.5).a * misc_x;
+        let alpha = textureSampleBias(tex, samp, uv, -2.5 + view.mip_bias).a * misc_x;
         @if(A2C_PREPASS_CORE) {
             if (a2c_prepass_alpha_test_discard(alpha, fwidth(alpha), alpha_test)) {
                 discard;
@@ -137,13 +137,13 @@ fn character_prepass_discard(in: prepass_io::VertexOutput) {
     }
     // Variant 3 (Hair0.psh): packed texture's blue channel holds the strand cover.
     if (variant.x > 2.5 && variant.x < 3.5) {
-        let cover = textureSample(tex, samp, uv).b * misc_x;
+        let cover = textureSampleBias(tex, samp, uv, view.mip_bias).b * misc_x;
         if (alpha_test_discard(cover, alpha_test)) {
             discard;
         }
         return;
     }
-    let decal = textureSample(tex, samp, uv);
+    let decal = textureSampleBias(tex, samp, uv, view.mip_bias);
     @if(A2C_PREPASS_CORE) {
         let decal_fw = fwidth(decal.a);
         if (variant.y > 0.5 && sharpen_cutout_alpha_fw(decal.a, 0.5, decal_fw) < 0.99) {

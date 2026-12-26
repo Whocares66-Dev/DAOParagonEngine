@@ -1,11 +1,8 @@
 //! Launcher localization and Dragon Age: Origins locale selection.
 //!
-//! Modelled on `DAOTurnBased/dev/I18N.md`: English is both the source and the lookup key, and each of the nine
-//! locales Dragon Age: Origins supports ships a flat UTF-8 JSON catalog (`assets/translations/<locale>.json`).
-//! Built-in catalogs are embedded into the binary so standalone distributions work without sidecar files, while an
-//! optional `translations/<locale>.json` next to the launcher executable overrides the embedded catalog on disk.
+//! Backed by the shared [`paragon_types::i18n`] translation catalogs so the launcher and game engine use one
+//! single set of embedded JSON files with zero duplication.
 
-use std::collections::HashMap;
 use std::path::Path;
 
 /// One of the nine locales supported by Dragon Age: Origins (`Language::CodeToLocaleName` 0x00402390).
@@ -52,7 +49,7 @@ impl LocaleOption {
         }
     }
 
-    /// BCP-47 catalog filename stem (`assets/translations/<tag>.json`).
+    /// BCP-47 catalog filename stem (`translations/<tag>.json`).
     pub const fn catalog_tag(self) -> &'static str {
         match self {
             Self::EnUs => "en-US",
@@ -102,32 +99,15 @@ impl LocaleOption {
         format!("{} {}", self.flag_emoji(), self.native_name())
     }
 
-    /// Embedded JSON translation catalog source for this locale.
-    pub const fn embedded_json(self) -> &'static str {
-        match self {
-            Self::EnUs => include_str!("../assets/translations/en-US.json"),
-            Self::FrFr => include_str!("../assets/translations/fr-FR.json"),
-            Self::DeDe => include_str!("../assets/translations/de-DE.json"),
-            Self::ItIt => include_str!("../assets/translations/it-IT.json"),
-            Self::EsEs => include_str!("../assets/translations/es-ES.json"),
-            Self::CsCz => include_str!("../assets/translations/cs-CZ.json"),
-            Self::HuHu => include_str!("../assets/translations/hu-HU.json"),
-            Self::PlPl => include_str!("../assets/translations/pl-PL.json"),
-            Self::RuRu => include_str!("../assets/translations/ru-RU.json"),
-        }
-    }
-
     /// Parses a `DragonAge.ini` `Locale` value, BCP-47 tag, or 2-letter installer language code (case-insensitive).
     pub fn from_ini(raw: &str) -> Option<Self> {
         let normalized = raw.trim().replace('_', "-").to_ascii_lowercase();
         if normalized.is_empty() {
             return None;
         }
-        // Exact match on full locale tag first.
         if let Some(&exact) = Self::ALL.iter().find(|loc| loc.ini_value() == normalized) {
             return Some(exact);
         }
-        // Fallback by primary language subtag (matching `DAOTurnBased`'s `PickLocale` and DAO's `"cz"` installer code).
         let primary = normalized.split('-').next().unwrap_or("");
         match primary {
             "en" => Some(Self::EnUs),
@@ -156,11 +136,11 @@ impl LocaleOption {
     }
 }
 
-/// Active translation catalog loaded from a flat JSON object (`{"English": "Translation"}`).
+/// Active translation catalog backed by [`paragon_types::i18n::Catalog`].
 #[derive(Clone, Debug, Default)]
 pub struct Catalog {
     locale: LocaleOption,
-    entries: HashMap<String, String>,
+    inner: paragon_types::i18n::Catalog,
 }
 
 impl Catalog {
@@ -168,12 +148,12 @@ impl Catalog {
     pub fn english() -> Self {
         Self {
             locale: LocaleOption::EnUs,
-            entries: HashMap::new(),
+            inner: paragon_types::i18n::Catalog::default(),
         }
     }
 
     /// Loads the translation catalog for `locale`, checking an optional `<exe_dir>/translations/<locale>.json`
-    /// override on disk before falling back to the embedded JSON catalog.
+    /// override on disk before falling back to the shared embedded catalog in `paragon-types`.
     pub fn load(locale: LocaleOption) -> Self {
         let exe_dir = std::env::current_exe()
             .ok()
@@ -182,21 +162,13 @@ impl Catalog {
     }
 
     /// Loads the catalog for `locale`, checking `<base_dir>/translations/<locale>.json` (case-insensitively) first,
-    /// then falling back to the embedded catalog for `locale`.
+    /// then falling back to the shared embedded catalog for `locale`.
     pub fn load_with_dir(locale: LocaleOption, base_dir: Option<&Path>) -> Self {
-        if let Some(dir) = base_dir
-            && let Some(disk_json) = read_disk_catalog(dir, locale)
-        {
-            let (entries, _) = parse_catalog_json(&disk_json);
-            if !entries.is_empty() {
-                return Self { locale, entries };
-            }
-        }
-        if locale == LocaleOption::EnUs {
-            return Self::english();
-        }
-        let (entries, _) = parse_catalog_json(locale.embedded_json());
-        Self { locale, entries }
+        let inner = match base_dir {
+            Some(dir) => paragon_types::i18n::Catalog::load(locale.catalog_tag(), &[dir]),
+            None => paragon_types::i18n::Catalog::load(locale.catalog_tag(), &[]),
+        };
+        Self { locale, inner }
     }
 
     /// The locale this catalog was loaded for.
@@ -206,309 +178,34 @@ impl Catalog {
 
     /// Translates `english`, returning the original English string when no non-empty entry exists.
     pub fn tr<'a>(&'a self, english: &'a str) -> &'a str {
-        self.entries
-            .get(english)
-            .filter(|v| !v.is_empty())
-            .map_or(english, String::as_str)
+        self.inner.tr(english)
     }
 
     /// Translates `english` and formats `{0}`, `{1}`, ... positional placeholders in a single pass.
-    /// Falls back to formatting the English source string if the translation contains invalid or out-of-range fields.
     pub fn trf(&self, english: &str, args: &[&str]) -> String {
-        let translated = self.tr(english);
-        if translated != english
-            && let Some(formatted) = format_positional(translated, args)
-        {
-            return formatted;
-        }
-        format_positional(english, args).unwrap_or_else(|| english.to_owned())
-    }
-}
-
-fn read_disk_catalog(base_dir: &Path, locale: LocaleOption) -> Option<String> {
-    let translations_dir = find_ci_child(base_dir, "translations")?;
-    let wanted = format!("{}.json", locale.catalog_tag());
-    let file = find_ci_child(&translations_dir, &wanted)?;
-    std::fs::read_to_string(file).ok()
-}
-
-fn find_ci_child(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
-    let direct = dir.join(name);
-    if direct.exists() {
-        return Some(direct);
-    }
-    let entries = std::fs::read_dir(dir).ok()?;
-    for entry in entries.flatten() {
-        if entry.file_name().to_string_lossy().eq_ignore_ascii_case(name) {
-            return Some(entry.path());
-        }
-    }
-    None
-}
-
-/// Replaces `{0}`, `{1}`, ... placeholders in `template` in a single pass.
-/// Returns `None` if a brace is unclosed, non-numeric, or references an out-of-range argument index.
-fn format_positional(template: &str, args: &[&str]) -> Option<String> {
-    let mut out = String::with_capacity(template.len());
-    let mut chars = template.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '{' => {
-                if chars.peek() == Some(&'{') {
-                    chars.next();
-                    out.push('{');
-                    continue;
-                }
-                let mut digits = String::new();
-                let mut closed = false;
-                for c in chars.by_ref() {
-                    if c == '}' {
-                        closed = true;
-                        break;
-                    }
-                    if !c.is_ascii_digit() {
-                        return None;
-                    }
-                    digits.push(c);
-                }
-                if !closed || digits.is_empty() {
-                    return None;
-                }
-                let idx: usize = digits.parse().ok()?;
-                let value = *args.get(idx)?;
-                out.push_str(value);
-            }
-            '}' => {
-                if chars.peek() == Some(&'}') {
-                    chars.next();
-                    out.push('}');
-                } else {
-                    return None;
-                }
-            }
-            other => out.push(other),
-        }
-    }
-    Some(out)
-}
-
-/// Parses a flat UTF-8 JSON object (`{"key": "value"}`) into a string map, returning `(entries, notes)`.
-/// Empty string values are omitted so untranslated entries fall back to English (matching `DAOTurnBased/I18n.cpp`).
-pub fn parse_catalog_json(input: &str) -> (HashMap<String, String>, Vec<String>) {
-    let mut reader = JsonReader::new(input);
-    let entries = reader.read_object();
-    (entries, reader.notes)
-}
-
-struct JsonReader<'a> {
-    bytes: &'a [u8],
-    pos: usize,
-    notes: Vec<String>,
-}
-
-impl<'a> JsonReader<'a> {
-    fn new(input: &'a str) -> Self {
-        let stripped = input.strip_prefix('\u{FEFF}').unwrap_or(input);
-        Self {
-            bytes: stripped.as_bytes(),
-            pos: 0,
-            notes: Vec::new(),
-        }
-    }
-
-    fn skip_ws(&mut self) {
-        while let Some(&b) = self.bytes.get(self.pos) {
-            if matches!(b, b' ' | b'\t' | b'\n' | b'\r') {
-                self.pos += 1;
-            } else {
-                break;
-            }
-        }
-    }
-
-    fn take(&mut self, ch: u8) -> bool {
-        if self.bytes.get(self.pos) == Some(&ch) {
-            self.pos += 1;
-            true
-        } else {
-            false
-        }
-    }
-
-    fn read_object(&mut self) -> HashMap<String, String> {
-        let mut out = HashMap::new();
-        self.skip_ws();
-        if !self.take(b'{') {
-            self.notes.push("not a JSON object".to_owned());
-            return out;
-        }
-        self.skip_ws();
-        if self.take(b'}') {
-            return out;
-        }
-        loop {
-            self.skip_ws();
-            let Some(key) = self.read_string() else {
-                self.notes.push("expected a JSON string key".to_owned());
-                return out;
-            };
-            self.skip_ws();
-            if !self.take(b':') {
-                self.notes.push(format!("expected ':' after key {key:?}"));
-                return out;
-            }
-            self.skip_ws();
-            let Some(value) = self.read_string() else {
-                self.notes.push(format!("expected a string value for key {key:?}"));
-                return out;
-            };
-            if !value.is_empty() {
-                out.insert(key, value);
-            }
-            self.skip_ws();
-            if self.take(b',') {
-                continue;
-            }
-            if !self.take(b'}') {
-                self.notes.push("expected ',' or '}'".to_owned());
-            }
-            return out;
-        }
-    }
-
-    fn read_string(&mut self) -> Option<String> {
-        if !self.take(b'"') {
-            return None;
-        }
-        let mut out = String::new();
-        while self.pos < self.bytes.len() {
-            let b = self.bytes[self.pos];
-            self.pos += 1;
-            match b {
-                b'"' => return Some(out),
-                b'\\' => {
-                    let esc = *self.bytes.get(self.pos)?;
-                    self.pos += 1;
-                    match esc {
-                        b'"' => out.push('"'),
-                        b'\\' => out.push('\\'),
-                        b'/' => out.push('/'),
-                        b'b' => out.push('\u{0008}'),
-                        b'f' => out.push('\u{000C}'),
-                        b'n' => out.push('\n'),
-                        b'r' => out.push('\r'),
-                        b't' => out.push('\t'),
-                        b'u' => {
-                            let unit = self.read_hex4()?;
-                            if (0xD800..=0xDBFF).contains(&unit) {
-                                // UTF-16 surrogate pair.
-                                if self.bytes.get(self.pos..self.pos + 2) != Some(b"\\u") {
-                                    return None;
-                                }
-                                self.pos += 2;
-                                let low = self.read_hex4()?;
-                                if !(0xDC00..=0xDFFF).contains(&low) {
-                                    return None;
-                                }
-                                let cp = 0x10000 + ((u32::from(unit) - 0xD800) << 10) + (u32::from(low) - 0xDC00);
-                                out.push(char::from_u32(cp)?);
-                            } else {
-                                out.push(char::from_u32(u32::from(unit))?);
-                            }
-                        }
-                        _ => return None,
-                    }
-                }
-                _ => {
-                    // Decode UTF-8 scalar cleanly from the remaining slice.
-                    let start = self.pos - 1;
-                    let rest = std::str::from_utf8(&self.bytes[start..]).ok()?;
-                    let ch = rest.chars().next()?;
-                    out.push(ch);
-                    self.pos = start + ch.len_utf8();
-                }
-            }
-        }
-        None
-    }
-
-    fn read_hex4(&mut self) -> Option<u16> {
-        let slice = self.bytes.get(self.pos..self.pos + 4)?;
-        let text = std::str::from_utf8(slice).ok()?;
-        let value = u16::from_str_radix(text, 16).ok()?;
-        self.pos += 4;
-        Some(value)
+        self.inner.trf(english, args)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::*;
 
-    fn placeholder_indices(text: &str) -> Vec<usize> {
-        let mut out = Vec::new();
-        let mut chars = text.chars().peekable();
-        while let Some(ch) = chars.next() {
-            if ch == '{' {
-                if chars.peek() == Some(&'{') {
-                    chars.next();
-                    continue;
-                }
-                let mut digits = String::new();
-                for c in chars.by_ref() {
-                    if c == '}' {
-                        break;
-                    }
-                    digits.push(c);
-                }
-                if let Ok(idx) = digits.parse::<usize>() {
-                    out.push(idx);
-                }
-            }
-        }
-        out.sort_unstable();
-        out
-    }
-
     #[test]
-    fn all_nine_dao_locales_parse_cleanly_and_match_english_keys_and_placeholders() {
-        let (en_map, en_notes) = parse_catalog_json(LocaleOption::EnUs.embedded_json());
-        assert!(en_notes.is_empty(), "en-US.json parse errors: {en_notes:?}");
-        assert!(!en_map.is_empty());
-        let en_keys: BTreeSet<&String> = en_map.keys().collect();
-
+    fn all_nine_dao_locales_resolve_through_shared_catalog() {
         for locale in LocaleOption::ALL {
-            let (map, notes) = parse_catalog_json(locale.embedded_json());
-            assert!(
-                notes.is_empty(),
-                "{}.json parse errors: {notes:?}",
-                locale.catalog_tag()
-            );
-            let keys: BTreeSet<&String> = map.keys().collect();
-            let missing: Vec<_> = en_keys.difference(&keys).collect();
-            let extra: Vec<_> = keys.difference(&en_keys).collect();
-            assert!(
-                missing.is_empty() && extra.is_empty(),
-                "{}.json key mismatch: missing={missing:?}, extra={extra:?}",
-                locale.catalog_tag()
-            );
-            for (key, value) in &map {
-                assert!(
-                    !value.is_empty(),
-                    "{}.json has empty value for {key:?}",
-                    locale.catalog_tag()
-                );
-                assert_eq!(
-                    placeholder_indices(key),
-                    placeholder_indices(value),
-                    "{}.json placeholder mismatch for {key:?} -> {value:?}",
-                    locale.catalog_tag()
-                );
-            }
+            let cat = Catalog::load_with_dir(locale, None);
+            assert_eq!(cat.locale(), locale);
             assert!(!locale.flag_emoji().is_empty());
             assert!(!locale.native_name().is_empty());
+            if locale != LocaleOption::EnUs {
+                assert_ne!(cat.tr("PLAY"), "PLAY", "{locale:?} should translate PLAY");
+                assert_ne!(
+                    cat.tr("Detailed stats"),
+                    "Detailed stats",
+                    "{locale:?} should translate shared in-game strings"
+                );
+            }
         }
     }
 
@@ -533,20 +230,6 @@ mod tests {
         ] {
             assert_eq!(LocaleOption::from_ini(raw), expected, "{raw:?}");
         }
-    }
-
-    #[test]
-    fn trf_supports_reordering_and_falls_back_on_bad_placeholders() {
-        let (entries, notes) = parse_catalog_json(r#"{"{0} of {1}": "{1} из {0}", "Bad {0}": "Broken {5}"}"#);
-        assert!(notes.is_empty());
-        let catalog = Catalog {
-            locale: LocaleOption::RuRu,
-            entries,
-        };
-        assert_eq!(catalog.trf("{0} of {1}", &["1", "5"]), "5 из 1");
-        assert_eq!(catalog.trf("Bad {0}", &["ok"]), "Bad ok");
-        // Substituted value containing `{0}` must not be re-expanded.
-        assert_eq!(catalog.trf("{0} of {1}", &["{1}", "X"]), "X из {1}");
     }
 
     #[test]

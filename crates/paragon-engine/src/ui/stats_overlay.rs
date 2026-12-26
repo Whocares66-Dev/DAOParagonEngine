@@ -18,17 +18,13 @@ use bevy::render::renderer::{RenderAdapter, RenderDevice};
 use bevy::text::{FontSize, FontSource, LineHeight};
 use bevy::window::PrimaryWindow;
 use paragon_plugin::options::{ModOptionEntry, ModOptionSection, ModOptionsColumn, ModOptionsRegistry, ModOptionsTab};
+use paragon_types::options::{META_ENABLE_CONSOLE, META_SHOW_STATS, SECTION_DEBUG};
 
 use crate::world::level::Install;
 use crate::world::level::pictures::PictureStats;
 use metrics::{MetricsSnapshot, SystemMetricsSampler};
 
-/// Mod ID used to register and persist Paragon's built-in Debug options (`[Debug]` in `paragon.ini`).
-pub const DEBUG_MOD_ID: &str = "paragon_debug";
-/// Option key for toggling the performance stats overlay HUD.
-pub const KEY_SHOW_STATS: &str = "ShowStats";
-/// Option key for enabling the interactive developer console (`~`).
-pub const KEY_ENABLE_CONSOLE: &str = "EnableConsole";
+pub use paragon_types::options::{DEBUG_MOD_ID, KEY_ENABLE_CONSOLE, KEY_SHOW_STATS};
 
 pub(super) const FONT_FILE: &str = "nogard_text.ttf";
 const REFRESH_INTERVAL: Duration = Duration::from_millis(250);
@@ -81,15 +77,15 @@ pub(crate) fn register_options(registry: Option<ResMut<ModOptionsRegistry>>) {
     };
     registry.register_section(ModOptionSection {
         mod_id: DEBUG_MOD_ID.to_owned(),
-        title: "Debug".to_owned(),
+        title: SECTION_DEBUG.to_owned(),
         tab: ModOptionsTab::Paragon,
         column: Some(ModOptionsColumn::Left),
         entries: vec![
-            ModOptionEntry::toggle(KEY_SHOW_STATS, "Show stats", "Show performance stats, e.g. FPS", false),
+            ModOptionEntry::toggle(KEY_SHOW_STATS, META_SHOW_STATS.label, META_SHOW_STATS.tooltip, false),
             ModOptionEntry::toggle(
                 KEY_ENABLE_CONSOLE,
-                "Enable console commands",
-                "Open the developer console with ~ (tilde) to run console commands",
+                META_ENABLE_CONSOLE.label,
+                META_ENABLE_CONSOLE.tooltip,
                 false,
             ),
         ],

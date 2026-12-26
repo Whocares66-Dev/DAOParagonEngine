@@ -88,67 +88,22 @@ impl SuperResolutionBackend {
     /// User-facing option description tailored to the active backend.
     pub const fn option_description(self) -> &'static str {
         match self {
-            Self::MetalFx => "Apple MetalFX upscaling. Overrides anti-aliasing options.",
-            Self::Fsr3 => "AMD FSR 3.1 upscaling. Overrides anti-aliasing and sharpening options.",
-            Self::None => "Hardware-accelerated upscaling.",
+            Self::MetalFx => paragon_types::options::TOOLTIP_UPSCALING_METALFX,
+            Self::Fsr3 => paragon_types::options::TOOLTIP_UPSCALING_FSR3,
+            Self::None => paragon_types::options::TOOLTIP_UPSCALING_GENERIC,
         }
     }
 }
 
-/// User-facing Upscaling mode exposed in Paragon Graphics options and `PARAGON_UPSCALING`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
-pub enum SuperResolutionMode {
-    /// Disabled (uses vanilla MSAA + SMAA).
-    #[default]
-    Off,
-    /// 1x per axis (100% native resolution temporal anti-aliasing).
-    X1,
-    /// 1.5x per axis (~67% internal render resolution).
-    X1_5,
-    /// 2x per axis (50% internal render resolution).
-    X2,
-}
+pub use paragon_types::options::SuperResolutionMode;
 
-impl SuperResolutionMode {
-    pub fn from_choice(index: usize) -> Self {
-        match index {
-            1 => Self::X1,
-            2 => Self::X1_5,
-            3 => Self::X2,
-            _ => Self::Off,
-        }
-    }
-
-    pub fn to_choice(self) -> usize {
-        match self {
-            Self::Off => 0,
-            Self::X1 => 1,
-            Self::X1_5 => 2,
-            Self::X2 => 3,
-        }
-    }
-
-    pub fn parse_env(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "0" | "off" | "false" | "none" => Some(Self::Off),
-            "1" | "1x" | "on" | "true" | "native" => Some(Self::X1),
-            "1.5" | "1.5x" | "quality" => Some(Self::X1_5),
-            "2" | "2x" | "performance" => Some(Self::X2),
-            _ => None,
-        }
-    }
-
-    pub fn is_active(self) -> bool {
-        self != Self::Off
-    }
-
-    pub fn native_quality(self) -> Option<Fsr3QualityMode> {
-        match self {
-            Self::Off => None,
-            Self::X1 => Some(Fsr3QualityMode::NativeAa),
-            Self::X1_5 => Some(Fsr3QualityMode::Quality),
-            Self::X2 => Some(Fsr3QualityMode::Performance),
-        }
+/// Converts a shared [`SuperResolutionMode`] into the native FSR 3 / MetalFX quality preset.
+pub const fn native_quality(mode: SuperResolutionMode) -> Option<Fsr3QualityMode> {
+    match mode {
+        SuperResolutionMode::Off => None,
+        SuperResolutionMode::X1 => Some(Fsr3QualityMode::NativeAa),
+        SuperResolutionMode::X1_5 => Some(Fsr3QualityMode::Quality),
+        SuperResolutionMode::X2 => Some(Fsr3QualityMode::Performance),
     }
 }
 

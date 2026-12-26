@@ -12,6 +12,8 @@ use paragon_data::tables::Tables;
 /// The client options' group of the Controls tab, whose save, read and restore are the key bindings' too
 /// (`SaveGroupToIni` 0x005DE5B0, `CopyTabFrom` 0x005E49C0, `RestoreTabDefaults` 0x005E5F40 each test it for 2).
 const CONTROLS_GROUP: i32 = 2;
+/// The client options' group of the Video tab (`RestoreTabDefaults` group 4).
+const VIDEO_GROUP: i32 = 4;
 
 /// Host half of `CClientOptions::HandleMessage_CommitOptionsMessage` (0x005E6B60, `CClientOptions.cpp:968-970`):
 /// commits the options via `SaveToDragonAgeIni` and queues `KeyEdit::Save` for `SaveGroupToIni`'s `group == 2`
@@ -40,6 +42,21 @@ pub(crate) fn message_with_options(
     match name {
         "ClientOptions.SetClientOptionMessage" => {
             if let Some((option, value)) = args.split_once(' ') {
+                if option == paragon_types::options::KEY_FPS_LIMIT {
+                    if let Some(chosen) = crate::frame::fps_limit::FramePacer::parse_choice_token(value) {
+                        tree.lock()
+                            .mod_options
+                            .insert(option.to_owned(), chosen.to_choice().to_string());
+                        if let Some(world) = world
+                            && let Some(mut pacer) = world
+                                .ecs_mut()
+                                .get_resource_mut::<crate::frame::fps_limit::FramePacer>()
+                        {
+                            pacer.set_draft(chosen);
+                        }
+                    }
+                    return true;
+                }
                 let mut t = tree.lock();
                 if t.mod_options.contains_key(option) {
                     use crate::render::enhancements::{KEY_AO, KEY_GI, KEY_PATH_TRACING, KEY_RAY_AO, KEY_RAY_QUALITY};
@@ -98,6 +115,22 @@ pub(crate) fn message_with_options(
                     }
                     registry.commit();
                 }
+                if let Some(mut pacer) = world
+                    .ecs_mut()
+                    .get_resource_mut::<crate::frame::fps_limit::FramePacer>()
+                {
+                    if let Some(new_limit) = pacer.commit_draft() {
+                        crate::mods::native_options::write_launcher_value(
+                            options_file,
+                            paragon_types::options::KEY_FPS_LIMIT,
+                            new_limit.ini_value().as_deref(),
+                        );
+                    }
+                    t.mod_options.insert(
+                        paragon_types::options::KEY_FPS_LIMIT.to_owned(),
+                        pacer.limit().to_choice().to_string(),
+                    );
+                }
             }
             true
         }
@@ -108,6 +141,19 @@ pub(crate) fn message_with_options(
             if group == 1 {
                 t.options
                     .set(crate::mods::gameplay_options::KEY_DISABLE_INTRO_MOVIES, "1");
+            }
+            if group == VIDEO_GROUP {
+                t.mod_options.insert(
+                    paragon_types::options::KEY_FPS_LIMIT.to_owned(),
+                    paragon_types::options::FpsLimit::Off.to_choice().to_string(),
+                );
+                if let Some(world) = world
+                    && let Some(mut pacer) = world
+                        .ecs_mut()
+                        .get_resource_mut::<crate::frame::fps_limit::FramePacer>()
+                {
+                    pacer.set_draft(paragon_types::options::FpsLimit::Off);
+                }
             }
             t.mod_option_restores.push(group);
             if group == CONTROLS_GROUP {
@@ -121,9 +167,21 @@ pub(crate) fn message_with_options(
 
 /// The screen's show (`GUIOptions::OnShow` 0x0072EBE0): the live values taken as the backup that a close puts back.
 pub(crate) fn show(cx: &mut crate::ui::gui::dispatch::Cx) {
+    let fps_token = cx
+        .world
+        .ecs_mut()
+        .get_resource_mut::<crate::frame::fps_limit::FramePacer>()
+        .map(|mut pacer| {
+            pacer.clear_draft();
+            pacer.limit().to_choice().to_string()
+        });
     {
         let mut t = cx.tree.lock();
         t.options.backup();
+        if let Some(token) = fps_token {
+            t.mod_options
+                .insert(paragon_types::options::KEY_FPS_LIMIT.to_owned(), token);
+        }
         t.key_edits.push(KeyEdit::Begin);
     }
     if let Some(mut registry) = cx
@@ -155,6 +213,20 @@ pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
             t.mod_options.insert(key, value);
         }
     }
+    if let Some(mut pacer) = cx
+        .world
+        .ecs_mut()
+        .get_resource_mut::<crate::frame::fps_limit::FramePacer>()
+    {
+        if pacer.draft().is_some_and(|draft| draft != pacer.limit()) {
+            changed += 1;
+        }
+        pacer.clear_draft();
+        t.mod_options.insert(
+            paragon_types::options::KEY_FPS_LIMIT.to_owned(),
+            pacer.limit().to_choice().to_string(),
+        );
+    }
     // Vanilla's RevertAll (0x005E5F60) reloads the file. Back up the live bindings on open
     // so Cancel works with missing slots and a failed OK can be retried without losing edits.
     t.key_edits.push(KeyEdit::Close);
@@ -184,6 +256,7 @@ pub struct ApplyFrame<'w, 's> {
     shadows: ResMut<'w, crate::render::shadow::Quality>,
     windows: Query<'w, 's, &'static mut Window, With<bevy::window::PrimaryWindow>>,
     monitors: Query<'w, 's, &'static bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
+    pacer: Option<ResMut<'w, crate::frame::fps_limit::FramePacer>>,
     render_resolution: Option<ResMut<'w, crate::render::render_scale::RenderResolution>>,
     msaa: crate::render::render_path::GameMsaa<'w>,
     cameras: Query<'w, 's, &'static mut Msaa, With<crate::render::render_path::PathCamera>>,
@@ -242,6 +315,7 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
         mut effects,
         mut windows,
         monitors,
+        mut pacer,
         mut render_resolution,
         msaa,
         mut cameras,
@@ -336,41 +410,58 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
     // for the display to be known (winit lists the displays as it starts).
     if let Ok(mut primary) = windows.single_mut()
         && let Ok(monitor) = monitors.single()
-        && let Some(change) = t.options.take_display_change()
     {
-        let samples = msaa.select(saved);
-        for mut camera in &mut cameras {
-            camera.set_if_neq(samples);
-        }
-        if let DisplayChange::Mode(mode) = change {
-            if let Some(res) = render_resolution.as_deref_mut() {
-                res.set_selected(UVec2::new(mode.width, mode.height));
+        let fps_refresh_dirty = pacer
+            .as_deref_mut()
+            .is_some_and(crate::frame::fps_limit::FramePacer::take_refresh_dirty);
+        let change = t.options.take_display_change().or_else(|| {
+            (fps_refresh_dirty && t.options.vsync() && !saved.display_mode().windowed).then_some(DisplayChange::Reset)
+        });
+        if let Some(change) = change {
+            let samples = msaa.select(saved);
+            for mut camera in &mut cameras {
+                camera.set_if_neq(samples);
             }
-            // `PlatformWin32::SetPendingDisplayMode` (0x00413D70) & `ApplyPendingDisplayMode` (0x00413CB0):
-            // keep `Platform::full_screen` and cursor confinement in sync with runtime display mode changes.
-            if let Some(platform) = live.platform.as_deref_mut() {
-                let full_screen = !mode.windowed;
-                platform.0.full_screen = full_screen;
-                let held = live.camera.as_deref().is_some_and(|c| c.cursor_held);
-                let clip = if full_screen {
-                    platform.0.clip_cursor_to_window(held)
-                } else {
-                    platform.0.unclip_cursor(held)
-                };
-                if let Some(clip) = clip
-                    && let Ok(mut cursor) = live.cursors.single_mut()
-                {
-                    let grab = match clip {
-                        paragon_core::app::platform::CursorClip::Confined => bevy::window::CursorGrabMode::Confined,
-                        paragon_core::app::platform::CursorClip::None => bevy::window::CursorGrabMode::None,
+            if let DisplayChange::Mode(mode) = change {
+                if let Some(res) = render_resolution.as_deref_mut() {
+                    res.set_selected(UVec2::new(mode.width, mode.height));
+                }
+                // `PlatformWin32::SetPendingDisplayMode` (0x00413D70) & `ApplyPendingDisplayMode` (0x00413CB0):
+                // keep `Platform::full_screen` and cursor confinement in sync with runtime display mode changes.
+                if let Some(platform) = live.platform.as_deref_mut() {
+                    let full_screen = !mode.windowed;
+                    platform.0.full_screen = full_screen;
+                    let held = live.camera.as_deref().is_some_and(|c| c.cursor_held);
+                    let clip = if full_screen {
+                        platform.0.clip_cursor_to_window(held)
+                    } else {
+                        platform.0.unclip_cursor(held)
                     };
-                    if cursor.grab_mode != grab {
-                        cursor.grab_mode = grab;
+                    if let Some(clip) = clip
+                        && let Ok(mut cursor) = live.cursors.single_mut()
+                    {
+                        let grab = match clip {
+                            paragon_core::app::platform::CursorClip::Confined => bevy::window::CursorGrabMode::Confined,
+                            paragon_core::app::platform::CursorClip::None => bevy::window::CursorGrabMode::None,
+                        };
+                        if cursor.grab_mode != grab {
+                            cursor.grab_mode = grab;
+                        }
                     }
                 }
             }
+            let fps_limit = pacer
+                .as_deref()
+                .map_or_default(crate::frame::fps_limit::FramePacer::limit);
+            apply_display_change(
+                &mut commands,
+                &mut primary,
+                change,
+                t.options.vsync(),
+                fps_limit,
+                monitor,
+            );
         }
-        apply_display_change(&mut commands, &mut primary, change, t.options.vsync(), monitor);
     }
     // The sun's shadow maps' flag and level, from the changed options (`ApplyChangedOptions` 0x005E1370:
     // `EnableShadows` -> `ShadowMaps::SetEnabled` 0x00451800, then the level -> `SetGraphicsDetailLevel` 0x00458EB0).
@@ -414,6 +505,7 @@ fn apply_display_change(
     window: &mut Mut<Window>,
     change: DisplayChange,
     vsync: bool,
+    fps_limit: paragon_types::options::FpsLimit,
     monitor: &bevy::window::Monitor,
 ) {
     let present_mode = if vsync {
@@ -424,10 +516,26 @@ fn apply_display_change(
     if window.present_mode != present_mode {
         window.present_mode = present_mode;
     }
-    let DisplayChange::Mode(mode) = change else {
-        return;
-    };
-    crate::apply_window_mode(commands, window, mode, monitor);
+    match change {
+        DisplayChange::Mode(mode) => {
+            crate::apply_window_mode(commands, window, mode, fps_limit, monitor);
+        }
+        DisplayChange::Reset => {
+            // If V-Sync changed in exclusive full screen with an FPS limit active, re-select the refresh rate
+            // so hardware V-Sync syncs to (or releases from) the FPS limit immediately.
+            if fps_limit.fps().is_some()
+                && let bevy::window::WindowMode::Fullscreen(_, bevy::window::VideoModeSelection::Specific(v)) =
+                    window.mode
+            {
+                let mode = paragon_core::gui::panels::options::DisplayMode {
+                    width: v.physical_size.x,
+                    height: v.physical_size.y,
+                    windowed: false,
+                };
+                crate::apply_window_mode(commands, window, mode, fps_limit, monitor);
+            }
+        }
+    }
 }
 
 /// Alt+Enter (`Eclipse::PlatformWin32::OnWindowMessage` 0x00414970: WM_SYSKEYUP of VK_RETURN, 0x00414E76, which Windows
@@ -1227,6 +1335,7 @@ mod tests {
                     windowed: true,
                 }),
                 false,
+                paragon_types::options::FpsLimit::Off,
                 &monitor,
             );
         });
@@ -1369,6 +1478,8 @@ mod tests {
             .expect("Real-time shadows toggle placed");
         let smaa = paragon_gui::patch::find_instance(&patched, "OptEnhancedSmaa_mc")
             .expect("SMAA anti-aliasing toggle placed");
+        let distant_fog =
+            paragon_gui::patch::find_instance(&patched, "OptDistantFog_mc").expect("Distant fog toggle placed");
         let lod_slider =
             paragon_gui::patch::find_instance(&patched, "OptLodDistance_mc").expect("LOD distance slider placed");
         let bloom_slider =
@@ -1382,16 +1493,136 @@ mod tests {
         assert_eq!(hdr.sprite, lens_flare.sprite);
         assert_eq!(lens_flare.sprite, realtime_shadows.sprite);
         assert_eq!(hdr.sprite, smaa.sprite);
+        assert_eq!(smaa.sprite, distant_fog.sprite);
         assert_eq!(smaa.sprite, lod_slider.sprite);
         assert_eq!(smaa.sprite, bloom_slider.sprite);
         assert_eq!(smaa.sprite, sharpening_slider.sprite);
         assert!(
-            hdr.y < lens_flare.y && lens_flare.y < realtime_shadows.y && realtime_shadows.y < smaa.y,
-            "HDR, Lens flare, Real-time shadows, and SMAA should stack in order"
+            smaa.y < hdr.y
+                && hdr.y < lens_flare.y
+                && lens_flare.y < realtime_shadows.y
+                && realtime_shadows.y < distant_fog.y,
+            "SMAA, HDR, Lens flare, Real-time shadows, and Distant fog should stack in order"
         );
         assert!(
-            lod_slider.y > smaa.y && bloom_slider.y > lod_slider.y && sharpening_slider.y > bloom_slider.y,
-            "Graphics sliders should stack cleanly beneath the SMAA toggle"
+            lod_slider.y > distant_fog.y && bloom_slider.y > lod_slider.y && sharpening_slider.y > bloom_slider.y,
+            "Graphics sliders should stack cleanly beneath the Distant fog toggle"
         );
+    }
+
+    #[test]
+    fn options_menu_fps_limit_draft_cancel_commit_and_video_restore_defaults() {
+        use crate::frame::fps_limit::FramePacer;
+        use paragon_types::options::{FpsLimit, KEY_FPS_LIMIT};
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "paragon-options-fps-limit-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let options_file = dir.join("options.ini");
+        let paragon_file = dir.join("paragon.ini");
+        std::fs::write(&paragon_file, "[Launcher]\nGameDir = /games/dao\n").unwrap();
+
+        let tree = SharedTree::default();
+        let mut world = paragon_core::world::World::default();
+        world.ecs_mut().insert_resource(FramePacer::new(FpsLimit::Off));
+        world
+            .ecs_mut()
+            .insert_resource(paragon_plugin::options::ModOptionsRegistry::default());
+
+        // Dragging FPS Limit creates a draft without changing the live limit or disk until OK.
+        assert!(message_with_options(
+            "ClientOptions.SetClientOptionMessage FpsLimit 4",
+            &tree,
+            Some(&mut world),
+            Some(&options_file),
+        ));
+        assert_eq!(
+            tree.lock().mod_options.get(KEY_FPS_LIMIT).map(String::as_str),
+            Some("4")
+        );
+        assert_eq!(world.ecs().resource::<FramePacer>().limit(), FpsLimit::Off);
+        assert_eq!(
+            world.ecs().resource::<FramePacer>().draft(),
+            Some(FpsLimit::Limited(60))
+        );
+
+        // Cancel/close discards draft and restores token.
+        {
+            let mut pacer = world.ecs_mut().resource_mut::<FramePacer>();
+            pacer.clear_draft();
+            tree.lock()
+                .mod_options
+                .insert(KEY_FPS_LIMIT.to_owned(), pacer.limit().to_choice().to_string());
+        }
+        assert_eq!(
+            tree.lock().mod_options.get(KEY_FPS_LIMIT).map(String::as_str),
+            Some("0")
+        );
+        assert!(!std::fs::read_to_string(&paragon_file).unwrap().contains("FpsLimit"));
+
+        // Selecting 72 FPS (index 5) and clicking OK updates FramePacer, marks refresh dirty, and persists.
+        assert!(message_with_options(
+            "ClientOptions.SetClientOptionMessage FpsLimit 5",
+            &tree,
+            Some(&mut world),
+            Some(&options_file),
+        ));
+        assert!(message_with_options(
+            "ClientOptions.CommitOptions",
+            &tree,
+            Some(&mut world),
+            Some(&options_file),
+        ));
+        assert_eq!(world.ecs().resource::<FramePacer>().limit(), FpsLimit::Limited(72));
+        assert!(world.ecs_mut().resource_mut::<FramePacer>().take_refresh_dirty());
+        let saved = std::fs::read_to_string(&paragon_file).unwrap();
+        assert!(saved.contains("GameDir = /games/dao"), "saved={saved}");
+        assert!(saved.contains("FpsLimit = 72"), "saved={saved}");
+
+        // RestoreDefaults on Paragon tab (group 1) must NOT reset FPS Limit.
+        assert!(message_with_options(
+            "ClientOptions.RestoreDefaults 1",
+            &tree,
+            Some(&mut world),
+            Some(&options_file),
+        ));
+        assert_eq!(world.ecs().resource::<FramePacer>().draft(), None);
+        assert_eq!(
+            tree.lock().mod_options.get(KEY_FPS_LIMIT).map(String::as_str),
+            Some("5")
+        );
+
+        // RestoreDefaults on Video tab (group 4) + OK resets FPS Limit to Off and removes it from paragon.ini.
+        assert!(message_with_options(
+            "ClientOptions.RestoreDefaults 4",
+            &tree,
+            Some(&mut world),
+            Some(&options_file),
+        ));
+        assert!(message_with_options(
+            "ClientOptions.CommitOptions",
+            &tree,
+            Some(&mut world),
+            Some(&options_file),
+        ));
+        assert_eq!(world.ecs().resource::<FramePacer>().limit(), FpsLimit::Off);
+        assert_eq!(
+            tree.lock().mod_options.get(KEY_FPS_LIMIT).map(String::as_str),
+            Some("0")
+        );
+        let saved_after = std::fs::read_to_string(&paragon_file).unwrap();
+        assert!(
+            saved_after.contains("GameDir = /games/dao"),
+            "saved_after={saved_after}"
+        );
+        assert!(!saved_after.contains("FpsLimit"), "saved_after={saved_after}");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

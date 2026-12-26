@@ -463,6 +463,88 @@ pub fn add_sections(movie: &[u8], sections: &[Section]) -> Option<(Vec<u8>, Vec<
     Some((patched, shown))
 }
 
+/// Injects a single native stepped slider or dropdown directly beneath `OptVSync_mc` on the Video tab's
+/// `Screen` column (preserving the vanilla two-column Video layout).
+///
+/// If a mod has already compacted `Detail` into the left column (`layout_video`), falls back to the first
+/// open slot in the Video tab's right column so nothing overlaps. Idempotent if the control already exists.
+pub fn add_video_screen_choice(movie: &[u8], choice: &Choice) -> Option<Vec<u8>> {
+    let instance_name = control_instance(&choice.option);
+    if patch::find_instance(movie, &instance_name).is_some() {
+        return Some(movie.to_vec());
+    }
+    let symbols = symbols_of(movie);
+    let symbol = if choice.dropdown {
+        symbols.picker?
+    } else {
+        symbols.slider?
+    };
+    let vsync = patch::find_instance(movie, VIDEO_SCREEN[3].name)?;
+    let fbfx = patch::find_instance(movie, VIDEO_DETAIL[3].name)?;
+
+    let (sprite, deepest, x, y) = if fbfx.sprite == vsync.sprite {
+        let columns = video_columns(movie)?;
+        let slots = free_slots(movie, Tab::Video)?;
+        let first = first_run_in(&slots, 2, Some(1))?;
+        let slot = slots[first];
+        let layout = VIDEO_TAB[1];
+        let right = if choice.dropdown {
+            layout.dropdown_right
+        } else {
+            layout.slider_right
+        };
+        let down = if choice.dropdown { DROPDOWN_DOWN } else { 0 };
+        (columns[1].sprite, columns[1].deepest, slot.x + right, slot.y + down)
+    } else {
+        let layout = VIDEO_TAB[0];
+        let right = if choice.dropdown {
+            layout.dropdown_right
+        } else {
+            layout.slider_right
+        };
+        let down = if choice.dropdown { DROPDOWN_DOWN } else { 0 };
+        (vsync.sprite, vsync.deepest, vsync.x + right, vsync.y + ROW_PITCH + down)
+    };
+
+    let slider_depth = deepest.wrapping_add(DEPTH_STEP);
+    let mut placements = vec![Placement {
+        name: instance_name,
+        character: symbol,
+        depth: slider_depth,
+        x,
+        y,
+    }];
+    // Keep `OptResolution_mc` above our newly added control so its dropdown popup never renders behind FPS Limit.
+    let mut working = movie.to_vec();
+    if let Some(res) = patch::find_instance(&working, VIDEO_SCREEN[0].name)
+        && res.sprite == sprite
+        && res.depth < slider_depth
+    {
+        working = patch::remove_placed(&working, res.sprite, res.depth)?;
+        placements.push(Placement {
+            name: res.name,
+            character: res.character,
+            depth: slider_depth.wrapping_add(DEPTH_STEP),
+            x: res.x,
+            y: res.y,
+        });
+    }
+    let setup = if choice.dropdown {
+        dropdown_setup(choice)
+    } else {
+        slider_setup(choice, false)
+    };
+    let patched = patch::place_in_sprite(&working, sprite, &placements)?;
+    patch::insert_before(
+        &patched,
+        &MemberSet {
+            reg: SETUP_REGISTER,
+            member: FIRST_SETUP.to_owned(),
+        },
+        &setup,
+    )
+}
+
 /// Patches `optionsmenu` (`FWS` or `GFX` uncompressed bytes) to list `sections` in the Controls tab's `Key Bindings`.
 pub fn list_keys(movie: &[u8], sections: &[KeySection]) -> Option<Vec<u8>> {
     let mut current = movie.to_vec();
@@ -571,10 +653,10 @@ fn values_array(choice: &Choice) -> Vec<u8> {
     patch::join(&[patch::push(&values), patch::do_op(Op::InitArray)])
 }
 
-fn slider_setup(choice: &Choice, section: &Section) -> Vec<u8> {
+fn slider_setup(choice: &Choice, has_ray_toggle: bool) -> Vec<u8> {
     // MakeSliderPickerInit accepts a controlling client option and its required state.
     // The native observer handles dimming and disables the thumb and arrow buttons.
-    let tied = section.toggles.iter().any(|t| t.option == "RayTracedAo")
+    let tied = has_ray_toggle
         && matches!(
             choice.option.as_str(),
             "EnhancedAo" | "RayTracedAoQuality" | "RayTracedGi" | "RayDenoiser"
@@ -1077,7 +1159,10 @@ fn place_section(
         if choice.dropdown {
             additions.push_setup(&dropdown_setup(choice));
         } else {
-            additions.push_setup(&slider_setup(choice, section));
+            additions.push_setup(&slider_setup(
+                choice,
+                section.toggles.iter().any(|t| t.option == "RayTracedAo"),
+            ));
         }
     }
     for button in &section.buttons {
@@ -1099,6 +1184,17 @@ fn place_tab(
     let Some(mut slots) = free_slots(movie, tab) else {
         return;
     };
+    // Use the spare top margin on a full RT tab. Move both columns as a
+    // unit so all 16 controls retain their hit areas above Restore Defaults.
+    if tab == Tab::Paragon
+        && sections
+            .iter()
+            .any(|s| compact_graphics(s) && s.toggles.len() + s.choices.len() >= 16)
+    {
+        for slot in &mut slots {
+            slot.y -= 24;
+        }
+    }
     for (i, section) in sections.iter().enumerate() {
         if section.tab != tab {
             continue;
@@ -1452,10 +1548,11 @@ mod tests {
             tab: Tab::Paragon,
             column: Some(Column::Right),
             toggles: [
+                "EnhancedSmaa",
                 "HdrOutput",
                 "LensFlare",
                 "RealtimeShadows",
-                "EnhancedSmaa",
+                "DistantFog",
                 "PathTracedIndirect",
                 "RayTracedAo",
                 "DisableBakedLighting",
@@ -1650,14 +1747,14 @@ mod tests {
             "Movies.DisableIntroMovies token observer must register: {tokens:?}"
         );
 
-        // Click the Gameplay -> Controlled character tactics checkbox at its stage position (85 + 20, 195 + 15)
+        // Click the Gameplay -> Controlled character tactics checkbox at its stage position (85 + 20, 171 + 15)
         // and verify it sends `ClientOptions.SetClientOptionMessage ControlledCharacterTactics 1`, then back to `0`.
         messages.lock().unwrap().clear();
-        gui.mouse_move(105.0, 210.0);
+        gui.mouse_move(105.0, 186.0);
         gui.tick(33.0);
-        gui.mouse_button(105.0, 210.0, 0, true);
+        gui.mouse_button(105.0, 186.0, 0, true);
         gui.tick(33.0);
-        gui.mouse_button(105.0, 210.0, 0, false);
+        gui.mouse_button(105.0, 186.0, 0, false);
         gui.tick(33.0);
         let toggle_on = messages.lock().unwrap().clone();
         assert!(
@@ -1670,9 +1767,9 @@ mod tests {
         *token_value.lock().unwrap() = "1".to_owned();
         pump(&mut gui);
         messages.lock().unwrap().clear();
-        gui.mouse_button(105.0, 210.0, 0, true);
+        gui.mouse_button(105.0, 186.0, 0, true);
         gui.tick(33.0);
-        gui.mouse_button(105.0, 210.0, 0, false);
+        gui.mouse_button(105.0, 186.0, 0, false);
         gui.tick(33.0);
         let toggle_off = messages.lock().unwrap().clone();
         assert!(
@@ -1683,13 +1780,13 @@ mod tests {
         );
 
         // Click Interface -> Skip intro movies (3 rows for Gameplay + 2 heading rows for Interface = 5 * 35 below top:
-        // y = 210 + 3 * 35 = 315) and verify dotted client option key.
+        // y = 186 + 3 * 35 = 291) and verify dotted client option key.
         messages.lock().unwrap().clear();
-        gui.mouse_move(105.0, 315.0);
+        gui.mouse_move(105.0, 291.0);
         gui.tick(33.0);
-        gui.mouse_button(105.0, 315.0, 0, true);
+        gui.mouse_button(105.0, 291.0, 0, true);
         gui.tick(33.0);
-        gui.mouse_button(105.0, 315.0, 0, false);
+        gui.mouse_button(105.0, 291.0, 0, false);
         gui.tick(33.0);
         let skip_intro = messages.lock().unwrap().clone();
         assert!(
@@ -1711,6 +1808,158 @@ mod tests {
         assert!(
             sent.iter().any(|(_, args)| args == "ClientOptions.RestoreDefaults 1"),
             "RestoreDefaults on Paragon tab must send group 1: {sent:?}"
+        );
+    }
+
+    #[cfg(feature = "ruffle")]
+    #[test]
+    fn ruffle_runs_fps_limit_slider_below_vsync_on_video_tab() {
+        use crate::player::{ExternalValue, Gui, Host, Reply};
+        use paragon_core::gui::tree::observer::Walk;
+        use std::sync::{Arc, Mutex};
+
+        struct RecordingHost(Arc<Mutex<Vec<(String, String)>>>);
+        impl Host for RecordingHost {
+            fn fscommand(&mut self, name: &str, args: &str) -> Option<Reply> {
+                self.0.lock().unwrap().push((name.to_owned(), args.to_owned()));
+                match name {
+                    "ReplaceDesignerTags" => Some(ExternalValue::String(args.to_owned()).into()),
+                    "GetTlkString" => Some(ExternalValue::String(format!("TLK_{args}")).into()),
+                    _ => None,
+                }
+            }
+            fn external(&mut self, name: &str, args: &[ExternalValue]) -> ExternalValue {
+                let joined = args
+                    .iter()
+                    .map(|v| match v {
+                        ExternalValue::String(s) => s.clone(),
+                        ExternalValue::Number(n) => n.to_string(),
+                        ExternalValue::Bool(b) => b.to_string(),
+                        _ => String::new(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                self.0.lock().unwrap().push((name.to_owned(), joined));
+                ExternalValue::Undefined
+            }
+        }
+
+        let Ok(game_dir) = std::env::var("PARAGON_GAME") else {
+            return;
+        };
+        let index = paragon_assets::Index::build(std::path::Path::new(&game_dir), None, None).expect("open install");
+        let raw = index.read("optionsmenu.gfx").expect("read optionsmenu.gfx");
+        let (swf, _) = crate::gfx::to_swf(&raw, &mut |_| None).expect("convert optionsmenu.gfx to SWF");
+
+        let vsync = patch::find_instance(&swf, "OptVSync_mc").expect("OptVSync_mc");
+        let gamma = patch::find_instance(&swf, "OptGamma_mc").expect("OptGamma_mc");
+        let fps_choice = Choice {
+            option: "FpsLimit".to_owned(),
+            label: "FPS Limit".to_owned(),
+            tooltip: "Cap frame rate without relying on V-Sync (30–120 FPS).".to_owned(),
+            values: [
+                "Off", "30 FPS", "40 FPS", "45 FPS", "60 FPS", "72 FPS", "75 FPS", "90 FPS", "120 FPS",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+            dropdown: false,
+        };
+        let patched = add_video_screen_choice(&swf, &fps_choice).expect("add FPS Limit slider below V-Sync");
+        assert_eq!(
+            add_video_screen_choice(&patched, &fps_choice).expect("idempotent add"),
+            patched,
+            "add_video_screen_choice must be idempotent"
+        );
+        let placed = patch::find_instance(&patched, "OptFpsLimit_mc").expect("OptFpsLimit_mc placed");
+        assert_eq!(placed.sprite, vsync.sprite, "OptFpsLimit_mc must share V-Sync column");
+        assert_eq!(
+            placed.x, gamma.x,
+            "OptFpsLimit_mc must align horizontally with OptGamma_mc"
+        );
+        assert_eq!(
+            placed.y,
+            vsync.y + ROW_PITCH,
+            "OptFpsLimit_mc must sit ROW_PITCH below OptVSync_mc"
+        );
+
+        let messages = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let files: crate::player::Files = Box::new(move |url| {
+            let file = url.rsplit('/').next().unwrap_or(url);
+            let gfx_name = file.strip_suffix(".swf").map(|s| format!("{s}.gfx"));
+            let bytes = index
+                .read(file)
+                .ok()
+                .or_else(|| gfx_name.as_deref().and_then(|g| index.read(g).ok()))?;
+            crate::gfx::to_swf(&bytes, &mut |_| None)
+                .ok()
+                .map(|(swf, _)| Arc::from(swf))
+        });
+        let view = (1024, 768);
+        let renderer = ruffle_render::backend::null::NullRenderer::new(ruffle_core::ViewportDimensions {
+            width: view.0,
+            height: view.1,
+            scale_factor: 1.0,
+        });
+        let mut gui = Gui::new(
+            Box::new(renderer),
+            &patched,
+            "optionsmenu",
+            view,
+            files,
+            Some(Box::new(RecordingHost(messages))),
+            &[],
+        )
+        .expect("start optionsmenu in Ruffle");
+
+        let seen_tokens = Arc::new(Mutex::new(Vec::<String>::new()));
+        let pump = |gui: &mut Gui| {
+            let st = seen_tokens.clone();
+            gui.process_observer_batches();
+            gui.pump_tokens(
+                0.033,
+                || (),
+                |(), path| {
+                    st.lock().unwrap().push(path.to_owned());
+                    let text = if path == "ClientOptions.FpsLimit" {
+                        Some("4".to_owned())
+                    } else {
+                        Some("0".to_owned())
+                    };
+                    Walk { trail: 0, text }
+                },
+            );
+        };
+
+        for _ in 0..32 {
+            gui.tick(0.0);
+            if gui.is_ready() {
+                break;
+            }
+        }
+        assert!(gui.is_ready(), "optionsmenu must finish preloading in Ruffle");
+        gui.invoke("_root", "StartSceneFromGame", &[]);
+        gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+        for _ in 0..8 {
+            gui.tick(33.0);
+            pump(&mut gui);
+        }
+
+        // Switch to the Video tab (tab index 4) and verify OptFpsLimit_mc registers its ClientOptions token.
+        gui.invoke("_root.OptionTabsGroup_mc.VideoTab_mc", "OnButtonAction", &[]);
+        for _ in 0..12 {
+            gui.tick(33.0);
+            pump(&mut gui);
+        }
+        assert_eq!(
+            gui.get_variable("OptionsMenu.ms_nCurrentTab"),
+            ExternalValue::Number(4.0),
+            "Video tab must be active"
+        );
+        let tokens = seen_tokens.lock().unwrap().clone();
+        assert!(
+            tokens.iter().any(|t| t == "ClientOptions.FpsLimit"),
+            "ClientOptions.FpsLimit token observer must register on Video tab: {tokens:?}"
         );
     }
 }

@@ -231,6 +231,7 @@ fn start_device_window(
     mut commands: Commands,
     platform: Res<Platform>,
     startup_size: Res<StartupWindowSize>,
+    pacer: Option<Res<crate::frame::fps_limit::FramePacer>>,
     mut primary: Query<&mut Window, With<PrimaryWindow>>,
     monitor: Query<&bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
 ) {
@@ -243,7 +244,8 @@ fn start_device_window(
         height: startup_size.0.y,
         windowed: !platform.0.full_screen,
     };
-    apply_window_mode(&mut commands, &mut window, asked, monitor);
+    let fps_limit = pacer.map_or_default(|p| p.limit());
+    apply_window_mode(&mut commands, &mut window, asked, fps_limit, monitor);
 }
 
 /// Makes the first display listed the primary one where none is: Wayland has no primary display, and the window's size,
@@ -271,15 +273,20 @@ pub(crate) fn apply_window_mode(
     commands: &mut Commands,
     window: &mut Mut<Window>,
     mode: paragon_core::gui::panels::options::DisplayMode,
+    fps_limit: paragon_types::options::FpsLimit,
     monitor: &bevy::window::Monitor,
 ) {
     use paragon_core::app::platform::{DeviceWindow, WindowedSize, device_window};
-    let device = device_window(
-        mode,
-        WindowedSize::Kept,
-        &listed_modes(monitor),
+    let listed = listed_modes(monitor);
+    let vsync = crate::frame::fps_limit::is_vsync_present_mode(window.present_mode);
+    let target_refresh = crate::frame::fps_limit::preferred_fullscreen_refresh_mhz(
+        &listed,
+        (mode.width, mode.height),
         monitor.refresh_rate_millihertz,
+        fps_limit,
+        vsync,
     );
+    let device = device_window(mode, WindowedSize::Kept, &listed, target_refresh);
     if device.is_none() {
         // The missing mode logs a warning without writing to the window.
         set_device_window(window.bypass_change_detection(), device, mode);
