@@ -248,7 +248,7 @@ Windows uses Vulkan and ignores `WGPU_BACKEND`. Linux defaults to Vulkan and mac
 
 #### Bindless rendering
 
-In the launcher, go to **Configure → Paragon Options → Bindless Rendering**. The setting takes effect at startup, including when starting the game directly. It leaves Graphics Detail unchanged.
+In the launcher, go to **Configure → Paragon → Graphics → Bindless rendering**. The setting takes effect at startup, including when starting the game directly. It leaves Graphics Detail unchanged.
 
 - **Auto** (default) uses individual bindings for static and character materials on AMD Vulkan adapters to avoid [#621](https://github.com/Whocares66-Dev/DAOParagonEngine/issues/621). Other adapters follow Bevy's capability checks.
 - **Enabled** requests bindless materials on any supported adapter. This may reproduce the Radeon crash.
@@ -257,6 +257,10 @@ In the launcher, go to **Configure → Paragon Options → Bindless Rendering**.
 The launcher saves `Bindless = Enabled` or `Bindless = Disabled` under `[Launcher]` in `paragon.ini`. Auto removes the key. Missing or unknown values use Auto. For a single diagnostic run, `PARAGON_BINDLESS=0` forces individual bindings even when the launcher is set to Enabled. Unset it to follow the launcher again.
 
 To compare the two modes, restart with the same save and Graphics Detail and repeat the same camera movement. Check the `AdapterInfo` and `bindless materials` log lines. See [the Radeon test results and shader reproduction](RADEON_621.md).
+
+#### FPS limit
+
+In the launcher, go to **Configure → Display & Audio → Screen → FPS Limit** (`Off`, or `30`–`120` FPS). The launcher saves `FpsLimit = <fps>` under `[Launcher]` in `paragon.ini` and removes the key when `Off`. When vanilla V-Sync (`UseVSync = 1`) is enabled alongside an FPS limit, exclusive full screen selects a matching display refresh rate (or integer multiple) when available and frame pacing locks to display vblank multiples so V-Sync syncs cleanly to the limit. `PARAGON_FPS_LIMIT=<fps|off>` overrides the saved cap for a single run.
 
 #### Other development switches
 

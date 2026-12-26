@@ -84,6 +84,7 @@ pub(crate) struct Diagnostics {
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Graphics {
     pub enhancements: EnvOverrides,
+    pub fps_limit: Option<paragon_types::options::FpsLimit>,
     pub shadow_compute: Option<OsString>,
     pub gpu_cloth: Option<OsString>,
     pub gpu_vfx: Option<OsString>,
@@ -187,6 +188,9 @@ impl Settings {
             },
             graphics: Graphics {
                 enhancements: EnvOverrides::from_lookup(text),
+                fps_limit: text("PARAGON_FPS_LIMIT")
+                    .as_deref()
+                    .and_then(paragon_types::options::FpsLimit::from_ini),
                 shadow_compute: lookup("PARAGON_SHADOW_COMPUTE"),
                 gpu_cloth: lookup("PARAGON_GPU_CLOTH"),
                 gpu_vfx: lookup("PARAGON_GPU_VFX"),

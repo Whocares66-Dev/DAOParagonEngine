@@ -52,6 +52,7 @@
 //! shown is one frame behind the input read, in the exe as here.
 
 mod clocks;
+pub(crate) mod fps_limit;
 mod order_check;
 
 use bevy::prelude::*;
@@ -147,6 +148,8 @@ impl Plugin for FrameOrderPlugin {
             .init_resource::<Time<Frame>>()
             .init_resource::<Time<Animation>>()
             .init_resource::<Time<Virtual>>()
+            .init_resource::<fps_limit::FramePacer>()
+            .add_systems(First, fps_limit::pace_frame.before(bevy::time::TimeSystems))
             .add_observer(freeze_world_step)
             .configure_sets(
                 Update,

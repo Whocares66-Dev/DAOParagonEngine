@@ -18,7 +18,8 @@ use paragon_core::input::InputState;
 use paragon_core::input::bindings::MOD_ACTION_PREFIX;
 use paragon_plugin::gui::{ModScaleform, SharedTree};
 use paragon_plugin::options::ModOptionsRegistry;
-use paragon_plugin::paragon_gui::options_movie::{self, KeySection, Section, Tab};
+use paragon_plugin::paragon_gui::options_movie::{self, Choice, KeySection, Section, Tab};
+use paragon_types::options::{FpsLimit, KEY_FPS_LIMIT, META_FPS_LIMIT};
 
 const PARAGON_INI_FILE: &str = "paragon.ini";
 
@@ -37,7 +38,7 @@ pub(crate) struct NativeOptionsHostState {
     loaded_mods: HashSet<String>,
     loaded_registry_version: Option<u64>,
     registered_actions: HashSet<String>,
-    patched_signature: Option<(Vec<Section>, Vec<KeySection>)>,
+    patched_signature: Option<(Vec<Section>, Choice, Vec<KeySection>)>,
     last_registry_version: u64,
 }
 
@@ -86,6 +87,126 @@ pub(crate) fn read_launcher_value(options_file: Option<&Path>, name: &str) -> Op
         }
     }
     None
+}
+
+/// Updates or removes a single key under `[Launcher]` in `paragon.ini`, preserving all other sections,
+/// keys, and comments verbatim. Removes an empty `[Launcher]` section when removing its last key.
+pub(crate) fn write_launcher_value(options_file: Option<&Path>, name: &str, value: Option<&str>) {
+    let Some(path) = paragon_ini_path(options_file) else {
+        return;
+    };
+    let existing = std::fs::read_to_string(&path).ok();
+    if existing.is_none() && value.is_none() {
+        return;
+    }
+    let updated = update_launcher_ini_key(existing.as_deref().unwrap_or(""), name, value);
+    if existing.as_deref() == Some(updated.as_str()) {
+        return;
+    }
+    crate::ui::options::write_file(&path, &updated);
+}
+
+fn update_launcher_ini_key(existing: &str, name: &str, value: Option<&str>) -> String {
+    let mut lines: Vec<String> = existing
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::to_owned)
+        .collect();
+
+    // Locate the [Launcher] section header and end index (next [Section] header or EOF).
+    let mut launcher_start: Option<usize> = None;
+    let mut launcher_end: usize = lines.len();
+    for (idx, raw) in lines.iter().enumerate() {
+        let trimmed = raw.trim();
+        if let Some(header) = trimmed
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .map(str::trim)
+        {
+            if launcher_start.is_some() {
+                launcher_end = idx;
+                break;
+            }
+            if header.eq_ignore_ascii_case("Launcher") {
+                launcher_start = Some(idx);
+            }
+        }
+    }
+
+    if let Some(start) = launcher_start {
+        let mut key_idx: Option<usize> = None;
+        for (idx, raw) in lines[start + 1..launcher_end].iter().enumerate() {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+                continue;
+            }
+            if let Some((k, _)) = trimmed.split_once('=')
+                && k.trim().eq_ignore_ascii_case(name)
+            {
+                key_idx = Some(start + 1 + idx);
+                break;
+            }
+        }
+        match (key_idx, value) {
+            (Some(idx), Some(val)) => {
+                lines[idx] = format!("{name} = {val}");
+            }
+            (None, Some(val)) => {
+                let mut insert_at = launcher_end;
+                while insert_at > start + 1 && lines[insert_at - 1].trim().is_empty() {
+                    insert_at -= 1;
+                }
+                lines.insert(insert_at, format!("{name} = {val}"));
+            }
+            (Some(idx), None) => {
+                lines.remove(idx);
+                launcher_end -= 1;
+                let has_entries = lines[start + 1..launcher_end].iter().any(|raw| {
+                    let t = raw.trim();
+                    !t.is_empty() && !t.starts_with('#') && !t.starts_with(';') && t.contains('=')
+                });
+                if !has_entries {
+                    lines.drain(start..launcher_end);
+                    if start > 0 && start <= lines.len() && lines[start - 1].trim().is_empty() {
+                        lines.remove(start - 1);
+                    }
+                }
+            }
+            (None, None) => {}
+        }
+    } else if let Some(val) = value {
+        while lines.last().is_some_and(|l| l.trim().is_empty()) {
+            lines.pop();
+        }
+        if !lines.is_empty() {
+            lines.push(String::new());
+        }
+        lines.push("[Launcher]".to_owned());
+        lines.push(format!("{name} = {val}"));
+    }
+
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
+    if lines.is_empty() {
+        String::new()
+    } else {
+        let mut out = lines.join("\n");
+        out.push('\n');
+        out
+    }
+}
+
+/// Native stepped-slider descriptor for `[Launcher] FpsLimit` injected beneath `OptVSync_mc` on the Video tab.
+pub(crate) fn fps_limit_choice() -> Choice {
+    let catalog = paragon_core::i18n::active_catalog();
+    Choice {
+        option: KEY_FPS_LIMIT.to_owned(),
+        label: catalog.tr(META_FPS_LIMIT.label).to_owned(),
+        tooltip: catalog.tr(META_FPS_LIMIT.tooltip).to_owned(),
+        values: FpsLimit::preset_labels(&catalog),
+        dropdown: false,
+    }
 }
 
 fn mod_ini_path(mod_id: &str, options_file: Option<&Path>) -> Option<PathBuf> {
@@ -307,6 +428,7 @@ pub(crate) fn sync_native_options_and_keys(
     settings: Option<Res<crate::settings::Settings>>,
     mut input_state: Option<ResMut<InputState>>,
     rules_replaced: Option<Res<crate::scripting::rules::RulesReplaced>>,
+    pacer: Option<Res<crate::frame::fps_limit::FramePacer>>,
     mut last_section_version: Local<Option<u64>>,
     mut last_actions_key: Local<Option<(u64, u32, bool, bool)>>,
 ) {
@@ -318,15 +440,19 @@ pub(crate) fn sync_native_options_and_keys(
         let mut sections = registry.native_option_sections();
         inject_builtin_client_options(&mut sections);
         localize_option_sections(&mut sections);
+        let fps_choice = fps_limit_choice();
         let key_sections = registry.native_key_sections();
         let changed = state
             .patched_signature
             .as_ref()
-            .is_none_or(|(prev_sections, prev_keys)| prev_sections != &sections || prev_keys != &key_sections);
+            .is_none_or(|(prev_s, prev_fps, prev_k)| {
+                prev_s != &sections || prev_fps != &fps_choice || prev_k != &key_sections
+            });
         if changed {
             let patch_sections = sections.clone();
+            let patch_fps_choice = fps_choice.clone();
             let patch_keys = key_sections.clone();
-            state.patched_signature = Some((sections, key_sections));
+            state.patched_signature = Some((sections, fps_choice, key_sections));
             scaleform.add_movie_patch(
                 "paragon_native_optionsmenu",
                 0,
@@ -370,6 +496,12 @@ pub(crate) fn sync_native_options_and_keys(
                         } else {
                             warn!("mods: could not patch mod option sections into optionsmenu.swf");
                         }
+                    }
+                    if let Some(patched) = options_movie::add_video_screen_choice(&swf, &patch_fps_choice) {
+                        info!("mods: patched optionsmenu.swf Video tab with FPS Limit slider");
+                        swf = patched;
+                    } else {
+                        warn!("mods: could not patch FPS Limit slider into optionsmenu.swf");
                     }
                     if !patch_keys.is_empty() {
                         if let Some(patched) = options_movie::list_keys(&swf, &patch_keys) {
@@ -444,6 +576,15 @@ pub(crate) fn sync_native_options_and_keys(
         }
         for (key, value) in snap_back {
             t.mod_options.insert(key, value);
+        }
+    }
+    if let Some(pacer) = pacer.as_deref()
+        && pacer.draft().is_none()
+    {
+        let token = pacer.limit().to_choice().to_string();
+        let mut t = tree.lock();
+        if t.mod_options.get(KEY_FPS_LIMIT) != Some(&token) {
+            t.mod_options.insert(KEY_FPS_LIMIT.to_owned(), token);
         }
     }
 }
@@ -591,14 +732,16 @@ DetailedStats = true
 TapToHighlight = true
 
 [Graphics]
+# Smooths jagged edges on foliage and geometry.
+EnhancedSmaa = false
 # Use HDR when the current display supports it.
 HdrOutput = false
 # Optical sun glare, halos, and bokeh.
 LensFlare = false
 # Dynamic sun and point-light shadows across terrain, foliage, and buildings.
 RealtimeShadows = false
-# Smooths jagged edges on foliage and geometry.
-EnhancedSmaa = false
+# Shadowed 3D volumetric mist and subtle far softening outdoors.
+DistantFog = true
 # Draw distance for full-detail models and trees.
 LodDistance = Max
 # Contact shadows in corners and crevices.
@@ -1041,5 +1184,31 @@ font_scale = 1.0x
         app.update();
         assert!(ini_a.exists(), "committed dirty mod must be persisted");
         assert!(!ini_b.exists(), "untouched sibling mod must not be rewritten");
+    }
+
+    #[test]
+    fn update_launcher_ini_key_preserves_other_sections_and_cleans_empty_launcher() {
+        let initial = "[Graphics]\nEnhancedSmaa = true\n\n[Launcher]\nGameDir = /games/dao\n";
+        let with_fps = update_launcher_ini_key(initial, KEY_FPS_LIMIT, Some("60"));
+        assert_eq!(
+            with_fps,
+            "[Graphics]\nEnhancedSmaa = true\n\n[Launcher]\nGameDir = /games/dao\nFpsLimit = 60\n"
+        );
+        let updated = update_launcher_ini_key(&with_fps, KEY_FPS_LIMIT, Some("72"));
+        assert_eq!(
+            updated,
+            "[Graphics]\nEnhancedSmaa = true\n\n[Launcher]\nGameDir = /games/dao\nFpsLimit = 72\n"
+        );
+        let removed_keep_dir = update_launcher_ini_key(&updated, KEY_FPS_LIMIT, None);
+        assert_eq!(removed_keep_dir, initial);
+
+        // Creating [Launcher] from scratch and removing its sole key removes the empty header.
+        let created = update_launcher_ini_key("[Graphics]\nEnhancedSmaa = true\n", KEY_FPS_LIMIT, Some("90"));
+        assert_eq!(
+            created,
+            "[Graphics]\nEnhancedSmaa = true\n\n[Launcher]\nFpsLimit = 90\n"
+        );
+        let cleaned = update_launcher_ini_key(&created, KEY_FPS_LIMIT, None);
+        assert_eq!(cleaned, "[Graphics]\nEnhancedSmaa = true\n");
     }
 }
