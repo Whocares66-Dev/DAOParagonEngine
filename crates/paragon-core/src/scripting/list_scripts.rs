@@ -98,13 +98,7 @@ impl ListScripts {
 /// (0x007072E0, held at module +0x388; DAOLib dev/CHARGEN.md), not as a `CSAreaList`, so entering it makes no list and
 /// runs no list scripts.
 pub(crate) fn is_shared_stage(world: &World, tag: &str) -> bool {
-    let named = world.interface().party_picker_area.as_str();
-    let stage = if named.is_empty() {
-        crate::world::area::DEFAULT_CHAR_STAGE_NAME
-    } else {
-        named
-    };
-    tag.eq_ignore_ascii_case(stage)
+    crate::world::area::is_shared_stage(tag, &world.interface().party_picker_area)
 }
 
 /// `CSAreaList::CollectPRCScripts` (0x006FBA00): the scripts a list takes from the merged `PRCSCR_` table (its rows,

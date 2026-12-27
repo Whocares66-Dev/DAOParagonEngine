@@ -10,7 +10,9 @@ use paragon_core::game_modes::game_mode_loading::{ArrivalPoint, LoadingRequest};
 use paragon_core::gui::views::CHARGEN_MOVIE;
 use paragon_core::gui::{GameMode, Interface, ModeData};
 use paragon_core::scripting::event_types::module_load;
+#[cfg(test)]
 use paragon_core::world::area::DEFAULT_CHAR_STAGE_NAME;
+use paragon_core::world::area::is_shared_stage;
 
 /// The front end's steps the engine takes outside the movies: the module's load New Game asked for (MODULE_LOAD and
 /// MODULE_START sent to the module, whose start plays the intro), creation opened when a script starts it
@@ -118,12 +120,12 @@ pub(in crate::ui::gui) fn front_end(
                 .and_then(|s| s.0)
                 .and_then(|id| object_table.entity(id))
                 .and_then(|entity| objects.get(entity).ok())
-                .is_some_and(|area| area.tag.eq_ignore_ascii_case(DEFAULT_CHAR_STAGE_NAME));
+                .is_some_and(|area| is_shared_stage(&area.tag, &interface.party_picker_area));
             if on_char_stage
                 && let Some(entry_area) = lists
                     .as_ref()
                     .map(|l| l.entry_area.as_str())
-                    .filter(|area| !area.is_empty() && !area.eq_ignore_ascii_case(DEFAULT_CHAR_STAGE_NAME))
+                    .filter(|area| !area.is_empty() && !is_shared_stage(area, &interface.party_picker_area))
             {
                 let caller = active_module.as_ref().map_or(1, |m| m.0);
                 mode.set_game_mode(

@@ -127,7 +127,7 @@ pub(in crate::save::savegame) fn read_creature(f: &mut Functions<'_>, id: u32, c
         tactics: _,
         id: _,             // the caller keys the object
         template: _,       // restored by the common fields after the caller's template load
-        tag: _,            // the caller names the object
+        tag: _,            // restored by the common fields (`CCObject::LoadFromStruct` 0x00698ED0)
         follower_state: _, // through SetFollowerState below (0x006BEAA1), a state 0 left to the caller
         name_strref: _,    // with the common object fields
         importance: _,     // after the common fields, before joining the pool
@@ -355,12 +355,23 @@ fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
                 .set_object_field(id, key, paragon_core::world::state::record::Value::Int(value));
         }
     }
-    // CCObject::LoadFromStruct (0x00698ED0) restores TemplateResRef separately from the pool's name.
+    // CCObject::LoadFromStruct (0x00698ED0) restores TemplateResRef separately from the pool's name, then
+    // SavegameObjectTag (16222, falling back to TemplateResRef when saved empty: 0x00699366..0x0069939D).
     // The area overlay used the file stem to build the model. Scripts and future saves need the full name.
     if let Some(template) = &c.template
         && let Some(o) = game.world.get_mut(id)
     {
         template.clone_into(&mut o.resref);
+    }
+    if let Some(saved_tag) = c.tag.as_deref() {
+        let tag = if saved_tag.is_empty() {
+            c.template.as_deref().unwrap_or("")
+        } else {
+            saved_tag
+        };
+        if game.world.get(id).is_some_and(|o| o.tag != tag) {
+            game.world.retag(id, tag);
+        }
     }
     if game.world.get(id).is_some() {
         // SavegameCreatureNoPermDeath (0x4060, +0xBD8, the store at 0x006BF699), which the decay reads: stored only

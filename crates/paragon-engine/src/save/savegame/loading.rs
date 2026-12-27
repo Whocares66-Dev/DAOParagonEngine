@@ -864,8 +864,6 @@ pub(crate) fn finish_save_load(
 pub fn start_over(world: &mut World) -> Result<(), String> {
     use crate::conversation::dialogue::open_conversation::Dialogue;
     use crate::world::level::Install;
-    let install = world.resource::<Install>().0.clone();
-    let area = Area::read(&install, paragon_core::world::area::DEFAULT_CHAR_STAGE_NAME)?;
     if world.resource::<Dialogue>().mode.holds_conversation() {
         // Stopping can release participants and run the ended conversation's action against the old world.
         let mut dialogue = std::mem::take(&mut *world.resource_mut::<Dialogue>());
@@ -873,13 +871,19 @@ pub fn start_over(world: &mut World) -> Result<(), String> {
         *world.resource_mut::<Dialogue>() = dialogue;
     }
     teardown_session(world);
+    // `GameModePregame::Enter` (0x0064CB50) -> `CClientExoApp::UnloadModule` (0x005D6A50) unloads the outgoing
+    // module and its talk table so DLC campaign resources never bleed into the start menu.
+    switch_campaign_if_needed(world, crate::scripting::SINGLE_PLAYER_MODULE, false)?;
+    let install = world.resource::<Install>().0.clone();
+    let area = Area::read(&install, paragon_core::world::area::DEFAULT_CHAR_STAGE_NAME)?;
     let game = &world.resource::<GameDir>().0;
     let profile = crate::save::profile::profile_file_in(world);
-    let active_module = world.get_resource::<ActiveCampaign>().map_or_else(
-        || crate::scripting::SINGLE_PLAYER_MODULE.to_owned(),
-        |c| crate::scripting::normalize_module_name(&c.0),
+    let fresh = crate::scripting::world_of_module_with_profile(
+        game,
+        &install,
+        &profile,
+        crate::scripting::SINGLE_PLAYER_MODULE,
     );
-    let fresh = crate::scripting::world_of_module_with_profile(game, &install, &profile, &active_module);
     // A new game goes on with the process's random streams and the profile's achievements: the unload carries them
     // over. CALL 0x005D6A50 at 0x0064CB9F (the pregame mode's enter) and 0x006C5B2D (a failed load).
     rules::unload_module(world, fresh);

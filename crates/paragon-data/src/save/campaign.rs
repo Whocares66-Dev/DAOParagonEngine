@@ -28,14 +28,18 @@ pub fn normalize_index_campaign(raw: &str) -> String {
 }
 
 /// Normalizes a campaign/module name for `CCModule::ForScript_GetName` (`GetCurrentModuleName` in `chargen.gfx`),
-/// preserving the exact casing expected by `DAConstants` (`"single player"`, `"DAO_PRC_EP_1"`, `"DAO_PRC_GIB"`,
-/// `"DAO_PRC_STR"`).
+/// preserving the exact casing expected by `DAConstants` and `moduleoverrides*.gda` (`"single player"`,
+/// `"DAO_PRC_EP_1"`, `"DAO_PRC_DRK"`, `"DAO_PRC_LEL"`, `"DAO_PRC_GIB"`, `"DAO_PRC_STR"`).
 pub fn normalize_module_name(raw: &str) -> String {
     let trimmed = raw.trim();
     if single_player(trimmed) {
         SINGLE_PLAYER_MODULE.to_owned()
     } else if trimmed.eq_ignore_ascii_case("DAO_PRC_EP_1") {
         "DAO_PRC_EP_1".to_owned()
+    } else if trimmed.eq_ignore_ascii_case("DAO_PRC_DRK") {
+        "DAO_PRC_DRK".to_owned()
+    } else if trimmed.eq_ignore_ascii_case("DAO_PRC_LEL") {
+        "DAO_PRC_LEL".to_owned()
     } else if trimmed.eq_ignore_ascii_case("DAO_PRC_GIB") {
         "DAO_PRC_GIB".to_owned()
     } else if trimmed.eq_ignore_ascii_case("DAO_PRC_STR") {
@@ -56,7 +60,7 @@ pub fn normalize_module_name(raw: &str) -> String {
 /// from (#276: with none, it was drawn as a bare model with no performer, and its commands never began).
 pub fn hero_template_script(
     world: &mut World,
-    install: &paragon_assets::Index,
+    _install: &paragon_assets::Index,
     hero: u32,
     template: &str,
     data: &dyn paragon_core::world::game::Data,
@@ -65,7 +69,6 @@ pub fn hero_template_script(
     game.tables = data;
     if !read_hero_template_with(
         &mut game,
-        install,
         hero,
         template,
         paragon_core::game::abilities::giving::Acquisition::Live,
@@ -87,10 +90,9 @@ pub fn hero_template_script(
 
 /// CCCreature::Load calls OnCreated once at 0x006AC060, after any saved locals and appearance
 /// have replaced the template's. A saved or imported hero finishes in restore_hero.
-pub fn read_hero_template(game: &mut Game<'_>, install: &paragon_assets::Index, hero: u32, template: &str) -> bool {
+pub fn read_hero_template(game: &mut Game<'_>, _install: &paragon_assets::Index, hero: u32, template: &str) -> bool {
     read_hero_template_with(
         game,
-        install,
         hero,
         template,
         paragon_core::game::abilities::giving::Acquisition::FromSave,
@@ -99,7 +101,6 @@ pub fn read_hero_template(game: &mut Game<'_>, install: &paragon_assets::Index, 
 
 fn read_hero_template_with(
     game: &mut Game<'_>,
-    install: &paragon_assets::Index,
     hero: u32,
     template: &str,
     how: paragon_core::game::abilities::giving::Acquisition,
@@ -112,47 +113,18 @@ fn read_hero_template_with(
         return false;
     };
     template.clone_into(&mut object.resref);
-    // `CCCreature::LoadTemplate` (0x006A27B0), core's one port of a creature's template read; its abilities quiet
-    // when restoring from a save (`CCCreature::Load` 0x006ABDC0 holds its loading word over the template's lists).
+    // `CCObject::ReadFields` (0x0069AAD0) / `CCCreature::ReadFields` (0x006C06F0) applies the template's `Tag`
+    // (`SetTag` 0x00696590): in campaigns that override `default_player.utc` (e.g. Leliana's Song `DAO_PRC_LEL`,
+    // where `Tag = "player_leliana"`), cutscenes, dialogs, and plot scripts resolve the hero by that tag rather
+    // than `"player"`.
+    if !t.tag.is_empty() && object.tag != t.tag {
+        game.world.retag(hero, &t.tag);
+    }
+    // `CCCreature::LoadTemplate` (0x006A27B0), core's one port of a creature's template read (appearance, gender,
+    // race, height, head morph, sound set, dialog, abilities, hostility); its abilities quiet when restoring from
+    // a save (`CCCreature::Load` 0x006ABDC0 holds its loading word over the template's lists).
     paragon_core::world::objects::create::load_creature_template(game, hero, &file, t, how);
-    lay_template_looks(game.world, install, hero, template, game.tables);
     true
-}
-
-/// A creature template's looks laid over a creature, as `CCCreature::Load` reads them from the template that
-/// `CCPlayer::LoadCreatureFromTemplate` (0x0069D790) opens: its `Appearance Data`'s appearance and gender, and its
-/// race. A save's record laid over after replaces them; creation's choices change them through the scripts.
-fn lay_template_looks(
-    world: &mut World,
-    install: &paragon_assets::Index,
-    creature: u32,
-    template: &str,
-    data: &dyn paragon_core::world::game::Data,
-) {
-    let Ok(bytes) = install.read(&paragon_core::world::area::creature_file(template)) else {
-        return;
-    };
-    let resolved = paragon_assets::Resolved::resolve(install, &bytes).ok();
-    let race = paragon_formats::template::Template::parse(&bytes)
-        .ok()
-        .and_then(|g| g.creature().race());
-    if let Some(r) = &resolved
-        && let Some(m) = world.model_state_mut(creature)
-    {
-        m.appearance = r.appearance;
-    }
-    let Some(c) = world.creature_mut(creature) else {
-        return;
-    };
-    if let Some(r) = resolved {
-        c.identity.gender = r.gender;
-    }
-    if let Some(race) = race {
-        c.identity.race = race;
-    }
-    // The appearance sized with the template's gender (`CAppearance::ReadFromGff3` 0x00748AE0: `SetGender`, then
-    // `SizeFromAprBase` 0x00748A40).
-    paragon_core::world::creature::appearance::size_from_apr_base(world, data, creature);
 }
 
 /// The script world of a new single-player game: its module takes the campaign's script and variables
@@ -972,6 +944,63 @@ mod module_file_tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `CCPlayer::CreateHero` (`0x0069D910`) -> `CCObject::ReadFields` (`0x0069AAD0`) applies the
+    /// `Tag` from `default_player.utc`, so campaigns overriding `default_player.utc` (e.g. Leliana's
+    /// Song with `Tag = "player_leliana"`) register the hero under that tag for cutscenes, dialogs,
+    /// and scripts instead of leaving it stuck at `"player"`.
+    #[test]
+    fn hero_template_script_applies_template_tag_and_reindexes_hero() {
+        struct LelianaTemplate;
+
+        impl paragon_core::world::game::Data for LelianaTemplate {
+            fn object_template(&self, resref: &str) -> Option<paragon_core::world::game::ObjectTemplate> {
+                resref
+                    .eq_ignore_ascii_case("default_player.utc")
+                    .then(|| paragon_core::world::game::ObjectTemplate {
+                        tag: "player_leliana".to_owned(),
+                        script: "player_core".to_owned(),
+                        ..Default::default()
+                    })
+            }
+        }
+
+        let root = std::env::temp_dir().join(format!("paragon_hero_tag_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let index = paragon_assets::Index::build(&root, None, None).unwrap();
+
+        let mut world = super::World::default();
+        let hero = world.hero();
+        assert_eq!(world.get(hero).unwrap().tag, "player");
+
+        assert!(super::hero_template_script(
+            &mut world,
+            &index,
+            hero,
+            "default_player",
+            &LelianaTemplate,
+        ));
+        assert_eq!(world.get(hero).unwrap().tag, "player_leliana");
+        assert_eq!(world.by_tag("player_leliana", 0), Some(hero));
+        assert_eq!(world.by_tag("player", 0), None);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn normalize_module_name_covers_all_official_campaigns() {
+        for (raw, expected) in [
+            ("Single Player", "single player"),
+            ("dao_prc_ep_1", "DAO_PRC_EP_1"),
+            ("dao_prc_drk", "DAO_PRC_DRK"),
+            ("dao_prc_lel", "DAO_PRC_LEL"),
+            ("dao_prc_gib", "DAO_PRC_GIB"),
+            ("dao_prc_str", "DAO_PRC_STR"),
+        ] {
+            assert_eq!(super::normalize_module_name(raw), expected, "{raw}");
+        }
     }
 
     /// DLC add-in and offer areas (Sulcher's Pass `shl000ar_offer`, Bann Loren's Lands `kco000ar_offer`,

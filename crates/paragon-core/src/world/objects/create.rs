@@ -130,6 +130,11 @@ pub fn load_creature_template(
     // ReadFields creates the base from the template before a saved form can replace the row (0x006C0738).
     crate::world::creature::appearance::create_anim_base(game.world, id, t.appearance);
     for (key, v) in t.state {
+        let v = if key == "creature.identity.gender" {
+            crate::world::creature::appearance::set_gender(v)
+        } else {
+            v
+        };
         game.world
             .set_object_field(id, key, crate::world::state::record::Value::Int(v));
     }

@@ -167,14 +167,18 @@ fn open(tree: &SharedTree) -> bool {
 /// creature's area. The stage area is found over the tag index; [`set_stage_area`] keeps it.
 fn switch_stage(
     tree: Res<SharedTree>,
+    interface: Res<paragon_core::gui::Interface>,
     tags: Res<TagIndex>,
     table: Res<Objects>,
     objects: Query<&Object>,
     mut cached: Local<Option<u32>>,
 ) -> Option<u32> {
-    // TagIndex::nth preserves registration order for duplicate tags. The resource's change tick lets us reuse it.
-    if tags.is_changed() {
-        *cached = tags.nth("char_stage", 0);
+    // `CCModule::Load` (0x00605430) defaults `sharedCharAreaName` to `DEFAULT_CHAR_STAGE_NAME` only when
+    // `MODULE_GETCHARSTAGE` left `party_picker_area` empty.
+    // TagIndex::nth preserves registration order for duplicate tags; recompute only when tags or stage name change.
+    if tags.is_changed() || interface.is_changed() {
+        let stage_name = paragon_core::world::area::shared_stage_name(&interface.party_picker_area);
+        *cached = tags.nth(stage_name, 0);
     }
     let tree = tree.lock();
     if !tree.screen_open(CHARGEN_MOVIE) && tree.picker.is_none() {

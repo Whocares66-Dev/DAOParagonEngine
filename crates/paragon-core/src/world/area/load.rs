@@ -275,6 +275,21 @@ pub const DEFAULT_CHAR_STAGE_NAME: &str = "char_stage";
 /// The party picker's default table name, `g_partyPickerName` (0x00C35E1C).
 pub const DEFAULT_PARTY_PICKER_NAME: &str = "partypicker";
 
+/// The module's active shared character stage name (`CCModule::Load` 0x00605430): `party_picker_area` when set by
+/// `MODULE_GETCHARSTAGE` / `SetPartyPickerStage`, else [`DEFAULT_CHAR_STAGE_NAME`].
+pub fn shared_stage_name(party_picker_area: &str) -> &str {
+    if party_picker_area.is_empty() {
+        DEFAULT_CHAR_STAGE_NAME
+    } else {
+        party_picker_area
+    }
+}
+
+/// Whether `tag` names the module's shared character stage ([`shared_stage_name`]), matched ASCII case-insensitively.
+pub fn is_shared_stage(tag: &str, party_picker_area: &str) -> bool {
+    tag.eq_ignore_ascii_case(shared_stage_name(party_picker_area))
+}
+
 /// Whether the module's own load events are due as an area is shown: once, with the first area, and not while the start
 /// menu holds the module unloaded (the engine's pregame mode: New Game's `LoadModule` sends them).
 pub fn module_events_due(sent: bool, held: bool) -> bool {

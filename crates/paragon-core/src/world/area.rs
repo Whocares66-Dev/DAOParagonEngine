@@ -21,7 +21,8 @@ pub use instance::{
 pub use load::{
     AREALOAD_POSTLOADEXIT, AREALOAD_PRELOADEXIT, AREALOAD_SPECIAL, AreaLoadStep, AreaLoadSteps,
     DEFAULT_CHAR_STAGE_NAME, DEFAULT_PARTY_PICKER_NAME, MODULE_GETCHARSTAGE, MODULE_LOAD, MODULE_START,
-    SAVED_LOAD_STEP, area_load_special_event, area_load_steps, enter_area, module_events_due, send_module_events,
+    SAVED_LOAD_STEP, area_load_special_event, area_load_steps, enter_area, is_shared_stage, module_events_due,
+    send_module_events, shared_stage_name,
 };
 pub(crate) use load::{area_load_drained, area_load_finish};
 pub use placed_objects::{

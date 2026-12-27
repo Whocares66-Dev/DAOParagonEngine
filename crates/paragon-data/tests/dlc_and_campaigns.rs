@@ -273,6 +273,21 @@ fn awakening_and_leliana_campaigns_mount_packages_and_build_worlds() {
         let data = InstallData::new(&index, None);
         let world = world_of_module(&game, &index, &own_profile, campaign, &data, |_| {});
         assert_eq!(world.module_lists().module_name, campaign);
+        let expected_hero_tag = if campaign == "DAO_PRC_LEL" {
+            "player_leliana"
+        } else {
+            "player"
+        };
+        assert_eq!(
+            world.get(world.hero()).map(|o| o.tag.as_str()),
+            Some(expected_hero_tag),
+            "expected {campaign} hero to inherit default_player.utc's Tag"
+        );
+        assert_eq!(
+            world.by_tag(expected_hero_tag, 0),
+            Some(world.hero()),
+            "expected {campaign} hero to be indexed under {expected_hero_tag}"
+        );
         let script = world.script_state(world.module()).map_or_default(|s| s.script.as_str());
         assert!(!script.is_empty(), "expected {campaign} module script");
         assert!(

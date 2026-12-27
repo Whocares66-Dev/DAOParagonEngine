@@ -1026,3 +1026,29 @@ fn restore_world_preserves_game_mode_loading_across_load_steps() {
         "restore_world must leave the world in GameMode::Loading until area load steps finish"
     );
 }
+
+/// `CCCreature::LoadFromStruct` (`0x006BE980`) -> `CCObject::LoadFromStruct` (`0x00698ED0`, `0x00699366..0x0069939D`)
+/// restores `SavegameObjectTag` (16222) on the hero too, falling back to `TemplateResRef` when saved empty.
+#[test]
+fn restore_world_restores_saved_hero_tag_and_empty_tag_fallback() {
+    let root = std::env::temp_dir().join(format!("restore-hero-tag-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let install = paragon_assets::Index::build(&root, None, None).unwrap();
+    let talks = crate::talk_tables::Talks::default();
+    let data = crate::save::test_support::PartyTemplates;
+
+    for (saved_tag, expected) in [("player_leliana", "player_leliana"), ("", "default_player")] {
+        let mut save = crate::save::test_support::hero_save();
+        save.hero.as_mut().unwrap().tag = Some(saved_tag.to_owned());
+        let mut world = World::default();
+        let failure = super::restore_world(&mut world, &install, &talks, &save, (0.0, None), &data, |w, call| {
+            let mut f = paragon_core::scripting::delivery::functions(w);
+            f.game.tables = &data;
+            call(&mut f);
+        });
+        assert!(failure.is_none());
+        let hero = world.hero();
+        assert_eq!(world.get(hero).unwrap().tag, expected);
+        assert_eq!(world.by_tag(expected, 0), Some(hero));
+    }
+}
