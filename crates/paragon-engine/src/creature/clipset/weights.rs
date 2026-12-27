@@ -100,6 +100,7 @@ impl ClipSet {
                 self.movement_leaves.push(node);
             }
         }
+        self.releasing.retain(|node| !self.movement_leaves.contains(node));
     }
 
     /// Fades out every active companion locomotion leaf when a non-movement row or transition takes over the body.

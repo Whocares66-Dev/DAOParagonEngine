@@ -1355,3 +1355,29 @@ fn clip_sites_two_rows_sharing_a_loop_restart_it() {
     body.play(&mut player, ROW_B, shared, Duration::ZERO).repeat();
     assert_eq!(player.animation(shared).unwrap().seek_time(), 0.0);
 }
+
+#[test]
+fn reclaiming_companion_movement_leaves_clears_releasing_state() {
+    let (mut body, mut player) = body();
+    let main_move = AnimationNodeIndex::new(1);
+    let companion = AnimationNodeIndex::new(2);
+    let attack = AnimationNodeIndex::new(3);
+    let blend = Duration::from_millis(200);
+
+    body.play_movement(&mut player, main_move, Duration::ZERO);
+    player.play(companion).repeat().set_weight(0.5);
+    body.set_movement_leaves(&[main_move, companion]);
+
+    // Interrupt locomotion with an attack; companion leaf enters `releasing` with a fade-to-zero tween.
+    body.play(&mut player, ROW_A, attack, blend);
+    // Resume locomotion within the blend window and reclaim the companion leaf.
+    body.play_movement(&mut player, main_move, blend);
+    body.set_movement_leaves(&[main_move, companion]);
+
+    // Advancing past the old fade-out window must not stop the reclaimed companion leaf.
+    body.advance(&mut player, 0.25);
+    assert!(
+        player.is_playing_animation(companion),
+        "reclaimed companion locomotion leaf must stay alive"
+    );
+}
