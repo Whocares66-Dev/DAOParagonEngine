@@ -90,7 +90,7 @@ fn bound_appearances() -> (Vec<(Option<(i32, i32)>, Option<String>, Option<Entit
     let mut paired = vec![rules::player::Paired::default(); playing.cut.actors.len()];
     let names: Vec<&str> = playing.cut.actors.iter().map(|a| a.name.as_str()).collect();
     rules::player::bind_object_id_to_actor_by_tag(
-        crate::scripting::rules::rules(&ecs),
+        crate::scripting::rules::rules_mut(&mut ecs),
         &names,
         "guard",
         object,
@@ -148,7 +148,7 @@ fn bind_tagged(kind: ObjectType, tag: &str, lod: i32, paired: bool) -> (Playing,
     let mut playing = play(cut);
     if paired {
         let mut pair = rules::player::Paired::default();
-        rules::player::bind_object_to_actor(crate::scripting::rules::rules(&ecs), object, &mut pair);
+        rules::player::bind_object_to_actor(crate::scripting::rules::rules_mut(&mut ecs), object, &mut pair);
         playing.paired = vec![pair];
     }
     bind_over(&mut ecs, &mut playing);

@@ -289,7 +289,7 @@ fn a_pair_binds_its_actor_and_an_object_is_bound_once() {
     let item = w.add(ObjectType::Item, "cup", "cup", area, Vec3::ZERO);
     let mut paired = vec![Paired::default(); 2];
     assert!(bind_object_id_to_actor_by_tag(
-        &w,
+        &mut w,
         &["first", "second"],
         "second",
         creature,
@@ -297,7 +297,7 @@ fn a_pair_binds_its_actor_and_an_object_is_bound_once() {
     ));
     assert_eq!(paired[1].creature, Some(creature));
     assert!(bind_object_id_to_actor_by_tag(
-        &w,
+        &mut w,
         &["first", "second"],
         "first",
         item,

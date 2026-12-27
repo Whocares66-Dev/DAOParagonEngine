@@ -13,7 +13,9 @@ pub use fade::{
     step_scene_fades, tick_scene,
 };
 pub use lod::{creature_show_distance, scene_controlled_list, shown_at};
-pub use visibility::{active_changed, controller_drawn, set_visibility_immediate, set_visibility_target, set_visible};
+pub use visibility::{
+    active_changed, controller_drawn, reset_fade, set_visibility_immediate, set_visibility_target, set_visible,
+};
 
 /// The band a deactivated scene-controlled object is handed: the `3` pushed to slot 0x144 at 0x00698DE9, the last band
 /// the pass gives (the last: [`band_of`](crate::rendering::lod_band::band_of)'s fall-through).

@@ -161,6 +161,21 @@ pub fn set_visibility_immediate(world: &mut World, o: u32, shown: bool) {
     }
 }
 
+/// `CCObject::ResetFade` (0x006951D0): resets an object's fade state to opaque (`visibilityState = 1`,
+/// `visibilityTarget = 1`, `SetFade(1.0, false)`, `ApplyFade(false)`). Called by
+/// `CutscenePlayer::BindObjectToActor` (0x007E30B0 at 0x007E30E1) so an object bound to a cutscene while
+/// mid-fade-in, mid-fade-out, or camera near-faded renders at full opacity even while `GameMode::Cutscene`
+/// skips `ClientAIMaster::Update` (`UpdateFade`).
+pub fn reset_fade(world: &mut World, o: u32) {
+    let Some(m) = world.model_state_mut(o) else { return };
+    m.scene.target = true;
+    m.scene.alpha = 1.0;
+    m.scene.settled = Some(true);
+    if let Some(cd) = world.creature_mut(o) {
+        cd.decay.fade = None;
+    }
+}
+
 /// What `CCObject::SetActive` (0x00698CD0) does with the scene, after the flag and the journal's rebuilds: a
 /// deactivation is `SetVisible(0)`, so the object fades out as the pass's hides do; an activation is `SetVisible(1)`
 /// only for an object that is not scene-controlled, or is bound to the dialogue or cutscene running

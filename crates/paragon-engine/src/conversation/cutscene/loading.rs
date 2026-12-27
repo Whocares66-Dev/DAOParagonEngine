@@ -1,7 +1,7 @@
 //! A cutscene read, loaded, prepared to play and finished.
 
 use crate::conversation::cutscene::binding::{Drawings, bind, release, take_drawing};
-use crate::conversation::cutscene::playing::{ani_hacks, idle_clip};
+use crate::conversation::cutscene::playing::ani_hacks;
 use crate::conversation::cutscene::{ANIMATION, Acted, Clip, Cutscenes, Figure, Playing, kind_number};
 use crate::creature::anim::Layers;
 use crate::creature::clipset::ClipSet;
@@ -681,10 +681,13 @@ pub(super) fn prepare(
             }
         }
         if let Some(applied) = &applied {
-            // Its pose gives way to the entry's IdleAnimation, `pause` with none (0x007E360C-0x007E3647).
+            // Its pose gives way to the entry's IdleAnimation, `pause` with none (0x007E360C-0x007E3647);
+            // `ApplyFollowerAniHack` (0x007E3618) clears the actor's tree name so `AnimBase::PlayAnimationByName`
+            // (0x00A5F860) resolves the node across the creature's own non-override trees (`FindTreeNameForClip`
+            // 0x00A5E730).
             let idle = applied.idle.as_str();
             acted.pose = tree
-                .and_then(|t| idle_clip(&install.0, *t, idle))
+                .and_then(|t| install.0.anim_node_clip(t.appearance, t.gender, idle))
                 .and_then(|file| node_of(acted, idle, file));
         } else if let Some(pose) = actor.pose {
             let name = format!("pose_{pose}");

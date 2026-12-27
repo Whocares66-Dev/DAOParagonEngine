@@ -51,11 +51,11 @@ impl Paired {
 ///
 /// Left: the bind record's put-back byte (+0x38, LoadCutscene's `PUSH 1` at 0x0066D4C1, stored at 0x007E328F), which
 /// the release works out itself ([`crate::conversation::cutscene::cutscene_player::CutscenePlayer::puts_back`]); the
-/// object's fade reset and its +0x23D cleared (0x007E30E1, 0x007E310B), the renderer's; and the player's henchman actor
+/// object's +0x23D cleared (0x007E310B), the renderer's; and the player's henchman actor
 /// taken where the creature's tag is the cut's henchman tag (0x007E319B..0x007E31CF,
 /// [`bind_object_to_actor_takes_henchman`]), which the host's bind asks for every object it binds.
 pub fn bind_object_id_to_actor_by_tag(
-    world: &World,
+    world: &mut World,
     names: &[&str],
     tag: &str,
     object: u32,
@@ -74,9 +74,10 @@ pub fn bind_object_id_to_actor_by_tag(
     bind_object_to_actor(world, object, actor)
 }
 
-/// `CutscenePlayer::BindObjectToActor` (0x007E30B0) given an object, on what it leaves on the actor (`actor`): a
-/// creature (the object's slot 0x10) is its mapped object (`SetMappedObject` 0x007CD140 at 0x007E3196), a placeable
-/// (slot 0x24) its placeable, whose model it takes (+0x1BC, 0x007E31E4); any other kind makes its model the null one
+/// `CutscenePlayer::BindObjectToActor` (0x007E30B0) given an object, on what it leaves on the actor (`actor`): resets
+/// the object's fade to opaque (`CCObject::ResetFade` 0x006951D0 at 0x007E30E1), then maps a creature (the object's
+/// slot 0x10) as its mapped object (`SetMappedObject` 0x007CD140 at 0x007E3196), a placeable (slot 0x24) as its
+/// placeable, whose model it takes (+0x1BC, 0x007E31E4); any other kind makes its model the null one
 /// (the `JZ` at 0x007E312D to 0x007E32F8) and binds nothing: no bind record, so `Actor::Bind` (0x007E36B0) calls no
 /// `BindObject` for it (the record's test at 0x007E39DD). True but for an id that is no object. Its two callers:
 /// LoadCutscene's pairs ([`bind_object_id_to_actor_by_tag`]) and `Actor::Bind` for the object its mapping tag resolved
@@ -91,16 +92,16 @@ pub fn bind_object_id_to_actor_by_tag(
 ///   here reads;
 /// - a placeable's model's entry names (`AppendEntryNames` 0x0054B600 at 0x007E3218) and the actor's model made the
 ///   placeable's (`SetModel` 0x007DE970 at 0x007E3229): the host draws the bound object's own entity;
-/// - the object's fade reset (`ResetFade` 0x006951D0 at 0x007E30E1) and its +0x23D cleared (0x007E310B), the
-///   renderer's;
+/// - the object's +0x23D cleared (0x007E310B), the renderer's;
 /// - the record's allocation failing (the `JZ` at 0x007E317D) and an actor id the player has not (the `JZ` at
 ///   0x007E30F6): no game state, both callers passing the id of an actor they hold (0x007E3330's from `FindActorByTag`,
 ///   `Actor::Bind`'s own).
-pub fn bind_object_to_actor(world: &World, object: u32, actor: &mut Paired) -> bool {
-    let Some(found) = world.object(object) else {
+pub fn bind_object_to_actor(world: &mut World, object: u32, actor: &mut Paired) -> bool {
+    let Some(kind) = world.object(object).map(|found| found.kind) else {
         return false;
     };
-    match found.kind {
+    crate::world::objects::scene::reset_fade(world, object); // CALL 0x006951D0 at 0x007E30E1
+    match kind {
         ObjectType::Creature => actor.creature = Some(object), // CALL 0x007CD140 at 0x007E3196
         ObjectType::Placeable => actor.placeable = Some(object), // 0x007E31E4
         _ => actor.null_model = true,                          // the `JZ` at 0x007E312D

@@ -197,6 +197,21 @@ impl Index {
         clip_file(tree_named(self, tree)?.find(node)?)
     }
 
+    /// A node's clip file by node name across a creature's own non-override blend trees
+    /// (`AnimBase::PlayAnimationByName` 0x00A5F860 -> `AnimBase::FindTreeNameForClip` 0x00A5E730): used for
+    /// `ApplyFollowerAniHack`'s `IdleAnimation` (e.g. Shale's `"humanpause"` in `C_SHALE_exp.anb`, which is a blend
+    /// tree node rather than an `anim_base` row).
+    pub fn anim_node_clip(&self, appearance: i32, gender: i32, node: &str) -> Option<String> {
+        let _phase = profile::phase("core anim_node_clip");
+        if node.is_empty() || node.contains('\0') {
+            return None;
+        }
+        let tables = super::Tables::of(self);
+        let appearances = tables.worksheet(self, APPEARANCES)?;
+        let trees = anim_trees_of(self, appearances, appearance, gender, false);
+        trees.into_iter().flatten().find_map(|tree| clip_file(tree.find(node)?))
+    }
+
     /// An animation's clip as a creature's trees give it, the combat trees first where `combat` (the shim's
     /// `AnimClipOf`).
     fn anim_clip_of(&self, appearance: i32, gender: i32, animation: i32, combat: bool, own: bool) -> Option<String> {

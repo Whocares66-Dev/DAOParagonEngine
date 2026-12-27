@@ -101,11 +101,11 @@ fn nulled() -> Paired {
 /// a `wstring::compare`): exact, with case, and never with the mapping tag.
 #[test]
 fn bind_object_id_to_actor_by_tag_0x007e3390_names_the_actor_exactly() {
-    let (world, _, a, _) = pair_world();
+    let (mut world, _, a, _) = pair_world();
     let names = ["guard", "Captain"];
     let mut paired = [Paired::default(); 2];
     assert!(bind_object_id_to_actor_by_tag(
-        &world,
+        &mut world,
         &names,
         "Captain",
         a,
@@ -115,7 +115,7 @@ fn bind_object_id_to_actor_by_tag_0x007e3390_names_the_actor_exactly() {
     let mut paired = [Paired::default(); 2];
     for tag in ["captain", "CAPTAIN", "Guard", " guard", "guard "] {
         assert!(
-            !bind_object_id_to_actor_by_tag(&world, &names, tag, a, &mut paired),
+            !bind_object_id_to_actor_by_tag(&mut world, &names, tag, a, &mut paired),
             "{tag}"
         );
     }
@@ -125,10 +125,10 @@ fn bind_object_id_to_actor_by_tag_0x007e3390_names_the_actor_exactly() {
 /// `FindActorByTag` (0x007D0510) answers the first actor of the name (the return at 0x007D056D): only it is paired.
 #[test]
 fn bind_object_id_to_actor_by_tag_0x007e3390_maps_the_first_actor_of_the_name() {
-    let (world, _, a, _) = pair_world();
+    let (mut world, _, a, _) = pair_world();
     let mut paired = [Paired::default(); 3];
     assert!(bind_object_id_to_actor_by_tag(
-        &world,
+        &mut world,
         &["x", "twin", "twin"],
         "twin",
         a,
@@ -141,17 +141,23 @@ fn bind_object_id_to_actor_by_tag_0x007e3390_maps_the_first_actor_of_the_name() 
 /// a creature (the id is not looked at).
 #[test]
 fn bind_object_id_to_actor_by_tag_0x007e3390_a_tag_no_actor_has_maps_nothing() {
-    let (world, _, a, _) = pair_world();
+    let (mut world, _, a, _) = pair_world();
     let mut paired = [Paired::default(); 1];
     for object in [a, crate::scripting::value::OBJECT_INVALID] {
         assert!(!bind_object_id_to_actor_by_tag(
-            &world,
+            &mut world,
             &["guard"],
             "nobody",
             object,
             &mut paired
         ));
-        assert!(!bind_object_id_to_actor_by_tag(&world, &[], "guard", object, &mut []));
+        assert!(!bind_object_id_to_actor_by_tag(
+            &mut world,
+            &[],
+            "guard",
+            object,
+            &mut []
+        ));
     }
     assert_eq!(paired, [Paired::default()]);
 }
@@ -161,11 +167,11 @@ fn bind_object_id_to_actor_by_tag_0x007e3390_a_tag_no_actor_has_maps_nothing() {
 /// is in the earlier one's place, each other actor its own.
 #[test]
 fn bind_object_id_to_actor_by_tag_0x007e3390_the_last_creature_for_an_actor_wins() {
-    let (world, _, a, b) = pair_world();
+    let (mut world, _, a, b) = pair_world();
     let names = ["first", "second"];
     let mut paired = [Paired::default(); 2];
     for (tag, o) in [("first", a), ("second", a), ("first", b)] {
-        assert!(bind_object_id_to_actor_by_tag(&world, &names, tag, o, &mut paired));
+        assert!(bind_object_id_to_actor_by_tag(&mut world, &names, tag, o, &mut paired));
     }
     assert_eq!(paired, [mapped_to(b), mapped_to(a)]);
     assert_eq!(paired[0].object(), Some(b));
@@ -176,14 +182,21 @@ fn bind_object_id_to_actor_by_tag_0x007e3390_the_last_creature_for_an_actor_wins
 /// earlier pair's work kept.
 #[test]
 fn bind_object_id_to_actor_by_tag_0x007e3390_an_id_of_no_object_changes_nothing() {
-    let (world, area, a, _) = pair_world();
+    let (mut world, area, a, _) = pair_world();
     let names = ["guard", "fresh"];
     let mut paired = [Paired::default(); 2];
-    assert!(bind_object_id_to_actor_by_tag(&world, &names, "guard", a, &mut paired));
-    for id in [9999, area, world.module()] {
+    assert!(bind_object_id_to_actor_by_tag(
+        &mut world,
+        &names,
+        "guard",
+        a,
+        &mut paired
+    ));
+    let module = world.module();
+    for id in [9999, area, module] {
         for tag in names {
             assert!(
-                !bind_object_id_to_actor_by_tag(&world, &names, tag, id, &mut paired),
+                !bind_object_id_to_actor_by_tag(&mut world, &names, tag, id, &mut paired),
                 "{tag} {id}"
             );
         }
@@ -196,13 +209,19 @@ fn bind_object_id_to_actor_by_tag_0x007e3390_an_id_of_no_object_changes_nothing(
 /// creature an earlier pair mapped stays (+0x1C0 is not written).
 #[test]
 fn bind_object_id_to_actor_by_tag_0x007e3390_no_object_nulls_the_model_and_answers_true() {
-    let (world, _, a, _) = pair_world();
+    let (mut world, _, a, _) = pair_world();
     let names = ["guard", "mapped"];
     let mut paired = [Paired::default(); 2];
-    assert!(bind_object_id_to_actor_by_tag(&world, &names, "mapped", a, &mut paired));
+    assert!(bind_object_id_to_actor_by_tag(
+        &mut world,
+        &names,
+        "mapped",
+        a,
+        &mut paired
+    ));
     for tag in names {
         assert!(bind_object_id_to_actor_by_tag(
-            &world,
+            &mut world,
             &names,
             tag,
             crate::scripting::value::OBJECT_INVALID,
@@ -231,7 +250,7 @@ fn bind_object_id_to_actor_by_tag_0x007e3390_an_object_of_another_kind_nulls_the
         let other = world.add(kind, "other", "other", area, Vec3::ZERO);
         let mut paired = [Paired::default(); 1];
         assert!(
-            bind_object_id_to_actor_by_tag(&world, &names, "guard", other, &mut paired),
+            bind_object_id_to_actor_by_tag(&mut world, &names, "guard", other, &mut paired),
             "{kind:?}"
         );
         assert_eq!(paired, [nulled()], "{kind:?}");
@@ -254,7 +273,7 @@ fn bind_object_id_to_actor_by_tag_0x007e3390_a_placeable_is_bound_where_no_creat
         ("after", chest),
         ("after", a),
     ] {
-        assert!(bind_object_id_to_actor_by_tag(&world, &names, tag, o, &mut paired));
+        assert!(bind_object_id_to_actor_by_tag(&mut world, &names, tag, o, &mut paired));
     }
     let placed = Paired {
         placeable: Some(chest),
@@ -276,26 +295,26 @@ fn bind_object_id_to_actor_by_tag_0x007e3390_a_placeable_is_bound_where_no_creat
 /// looked up.
 #[test]
 fn bind_object_id_to_actor_by_tag_0x007e3390_a_mapped_object_is_kept_out_of_the_bound_list() {
-    let (world, _, a, b) = pair_world();
+    let (mut world, _, a, b) = pair_world();
     let names = ["hero_actor", "other", "failed", "nulled"];
     let mut paired = [Paired::default(); 4];
     // Actor 0 (mapping tag "a") is mapped to b by its name.
     assert!(bind_object_id_to_actor_by_tag(
-        &world,
+        &mut world,
         &names,
         "hero_actor",
         b,
         &mut paired
     ));
     assert!(!bind_object_id_to_actor_by_tag(
-        &world,
+        &mut world,
         &names,
         "failed",
         9999,
         &mut paired
     ));
     assert!(bind_object_id_to_actor_by_tag(
-        &world,
+        &mut world,
         &names,
         "nulled",
         crate::scripting::value::OBJECT_INVALID,
@@ -359,13 +378,41 @@ fn bind_object_to_actor_0x007e30b0_a_creature_of_the_henchman_tag_takes_the_henc
 /// the place of a creature mapped before, and the answer is true (0x007E32F4).
 #[test]
 fn bind_object_to_actor_0x007e30b0_a_creature_becomes_the_mapped_object() {
-    let (world, _, a, b) = pair_world();
+    let (mut world, _, a, b) = pair_world();
     let mut actor = Paired::default();
-    assert!(bind_object_to_actor(&world, a, &mut actor));
+    assert!(bind_object_to_actor(&mut world, a, &mut actor));
     assert_eq!(actor, mapped_to(a));
-    assert!(bind_object_to_actor(&world, b, &mut actor));
+    assert!(bind_object_to_actor(&mut world, b, &mut actor));
     assert_eq!(actor, mapped_to(b));
     assert_eq!(actor.object(), Some(b));
+}
+
+/// 0x007E30E1: `BindObjectToActor` resets the object's fade (`CCObject::ResetFade` 0x006951D0), so an object
+/// caught mid-fade-in (e.g. activated right before `LoadCutscene`) or near-faded renders opaque in the cut.
+#[test]
+fn bind_object_to_actor_0x007e30b0_resets_fade_to_opaque() {
+    use crate::world::objects::scene::{Scene, draw_alpha, set_fade, set_visible};
+
+    let (mut world, _, a, b) = pair_world();
+    world.model_state_mut(a).unwrap().scene = Scene::gone();
+    set_visible(
+        &mut crate::scripting::delivery::functions(&mut world).game,
+        a,
+        true,
+        0.008,
+    );
+    assert!(draw_alpha(&world, a) < 0.05);
+
+    let mut actor = Paired::default();
+    assert!(bind_object_to_actor(&mut world, a, &mut actor));
+    assert_eq!(draw_alpha(&world, a), 1.0);
+    assert!(world.model_state(a).unwrap().scene.fade_target());
+
+    // Also through LoadCutscene's pair path (`BindObjectIdToActorByTag` 0x007E3390).
+    set_fade(&mut world, b, 0.05);
+    let mut paired = [Paired::default(); 1];
+    assert!(bind_object_id_to_actor_by_tag(&mut world, &["b"], "b", b, &mut paired));
+    assert_eq!(draw_alpha(&world, b), 1.0);
 }
 
 /// 0x007E31E4: a placeable (slot 0x10 null, slot 0x24 not) is the actor's placeable (+0x1BC) and maps no creature;
@@ -375,7 +422,7 @@ fn bind_object_to_actor_0x007e30b0_a_placeable_becomes_the_actors_placeable() {
     let (mut world, area, _, _) = pair_world();
     let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let mut actor = Paired::default();
-    assert!(bind_object_to_actor(&world, placeable, &mut actor));
+    assert!(bind_object_to_actor(&mut world, placeable, &mut actor));
     assert_eq!(
         actor,
         Paired {
@@ -399,16 +446,16 @@ fn bind_object_to_actor_0x007e30b0_any_other_object_nulls_the_model_and_keeps_wh
         ..Paired::default()
     };
     let mut actor = Paired::default();
-    assert!(bind_object_to_actor(&world, waypoint, &mut actor));
+    assert!(bind_object_to_actor(&mut world, waypoint, &mut actor));
     assert_eq!(actor, nulled());
     assert_eq!(actor.object(), None);
     let mut actor = mapped_to(a);
-    assert!(bind_object_to_actor(&world, waypoint, &mut actor));
+    assert!(bind_object_to_actor(&mut world, waypoint, &mut actor));
     assert_eq!(actor, kept);
     // No object: through the pair of the id -1.
     let mut paired = [mapped_to(a)];
     assert!(bind_object_id_to_actor_by_tag(
-        &world,
+        &mut world,
         &["x"],
         "x",
         crate::scripting::value::OBJECT_INVALID,
@@ -451,7 +498,7 @@ fn actor_bind_0x007e36b0_any_resolved_object_goes_into_the_bound_list() {
     let found = bound_object(&world, "mark", &[], &mut taken);
     assert_eq!(found, Some(mark));
     let mut actor = Paired::default();
-    bind_object_to_actor(&world, mark, &mut actor);
+    bind_object_to_actor(&mut world, mark, &mut actor);
     assert!(actor.null_model);
     assert_eq!(taken.bound, [mark]);
     assert_eq!(bound_object(&world, "mark", &[], &mut taken), None);
@@ -471,7 +518,7 @@ fn actor_bind_0x007e36b0_binds_what_its_tag_resolved_by_its_kind() {
     let mut bind = |tag: &str| {
         let mut actor = Paired::default();
         let found = bound_object(&world, tag, &[], &mut taken).unwrap();
-        assert!(bind_object_to_actor(&world, found, &mut actor));
+        assert!(bind_object_to_actor(&mut world, found, &mut actor));
         actor
     };
     let actor = bind("guard");

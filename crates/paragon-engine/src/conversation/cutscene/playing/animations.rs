@@ -42,21 +42,6 @@ fn ani_hacks_in(store: &Store) -> AniHacks {
     })
 }
 
-/// An animation's row by its `AnimName` for a stripped follower's idle: the clip of the creature's own trees
-/// (`ApplyFollowerAniHack` 0x007E3618 empties the actor's tree name +0x45C, so `AnimBase::PlayAnimationByName`
-/// 0x00A5F860 falls back to `FindTreeNameForClip`).
-pub(in super::super) fn idle_clip(
-    install: &paragon_assets::Index,
-    tree: crate::world::level::ClipTree,
-    idle: &str,
-) -> Option<String> {
-    let row = crate::movement::transition::row_named(install, idle);
-    if row == 0 {
-        return None;
-    }
-    install.anim_clip(tree.appearance, tree.gender, row)
-}
-
 impl Playing {
     /// The emitter sweep follows the times of [`rules::step::step_substeps`]. Each PlayAnimation
     /// update runs even on seeks, independently of pose weight and sound flags.
@@ -275,5 +260,28 @@ mod tests {
         assert_eq!(shale.idle, "shale_idle");
         assert!(shale.keeps("first_dup.ani"));
         assert!(shale.keeps("second_dup.ani"), "duplicate row ID preserved by index");
+    }
+
+    /// `Index::anim_node_clip` resolves a follower's `IdleAnimation` directly by blend-tree node name across the
+    /// creature's own non-override trees (`AnimBase::PlayAnimationByName` 0x00A5F860 -> `FindTreeNameForClip`
+    /// 0x00A5E730): Shale's `"humanpause"` in `follower_ani_hack_tags.gda` is a node in `C_SHALE_exp.anb`
+    /// (`mh.po_pose_a.ani`), not an `anim_base` row. Without it, Shale gets no base pose clip in cutscenes and her
+    /// `GOD` node stays at its 180° MMH rest rotation (facing backwards away from the Warden).
+    #[test]
+    fn anim_node_clip_resolves_shale_humanpause_from_model_blend_tree() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        if !install.has("C_SHALE_exp.anb") {
+            return;
+        }
+        assert_eq!(
+            install.anim_node_clip(10100, 0, "humanpause").as_deref(),
+            Some("mh.po_pose_a.ani")
+        );
+        assert_eq!(
+            install.anim_node_clip(10100, 0, "pause").as_deref(),
+            Some("c_shalea.p.ani")
+        );
     }
 }

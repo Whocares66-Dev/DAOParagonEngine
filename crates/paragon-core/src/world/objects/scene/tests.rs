@@ -338,3 +338,42 @@ fn deactivating_objects_are_excluded_from_scene_controlled_and_ai_level() {
     crate::world::objects::placeables::update_ai_level(&mut w, p);
     assert_eq!(ai_level(&w, p), -1);
 }
+
+/// `CCObject::ResetFade` (0x006951D0): snaps any in-progress fade-in, fade-out, camera near-fade, or corpse fade
+/// straight to opaque (`visibilityState = 1`, `visibilityTarget = 1`, `alpha = 1.0`), without changing `shown` or
+/// `listed`.
+#[test]
+fn reset_fade_0x006951d0_snaps_any_fade_to_opaque_and_settled() {
+    let (mut w, c) = creature_in_explore();
+    let hero = w.hero();
+    w.party_state_mut().selection.put(&[hero]);
+
+    // Mid-fade-in (e.g. inactive creature activated on the last Explore frame before Cutscene mode).
+    w.model_state_mut(c).unwrap().scene = Scene::gone();
+    set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, true, 0.008);
+    assert!(scene_alpha(&w, c) < 0.05);
+    assert!(w.model_state(c).unwrap().scene.shown());
+    assert!(w.model_state(c).unwrap().scene.listed());
+
+    reset_fade(&mut w, c);
+    assert_eq!(scene_alpha(&w, c), 1.0);
+    assert_eq!(draw_alpha(&w, c), 1.0);
+    assert!(w.model_state(c).unwrap().scene.fade_target());
+    assert!(w.model_state(c).unwrap().scene.shown());
+    assert!(w.model_state(c).unwrap().scene.listed());
+
+    // Mid-fade-out + camera fade + corpse fade all reset cleanly, and subsequent ticks hold at 1.0.
+    set_visibility_target(&mut w, c, false);
+    tick_scene(&mut w, 0.1);
+    assert!(scene_alpha(&w, c) < 1.0);
+    set_fade(&mut w, c, 0.05);
+    w.creature_mut(c).unwrap().decay.fade = Some(0.25);
+
+    reset_fade(&mut w, c);
+    assert_eq!(scene_alpha(&w, c), 1.0);
+    assert!(w.model_state(c).unwrap().scene.fade_target());
+    assert_eq!(w.creature(c).unwrap().decay.fade, None);
+    tick_scene(&mut w, 0.25);
+    assert_eq!(scene_alpha(&w, c), 1.0);
+    assert!(w.model_state(c).unwrap().scene.listed());
+}

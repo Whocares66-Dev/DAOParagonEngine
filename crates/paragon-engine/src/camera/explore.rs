@@ -299,7 +299,16 @@ pub(super) fn update_camera(
         find: &find,
     };
     let game = &mut *game;
-    if explore || !waiting.is_empty() {
+    // Explore target messages (`Entered`, `Switched`, `Snap`, `CenterBehind`, `ToggleTactical`) settle or retarget
+    // the explore controller and rig. Never drain them while another mode owns the rig (e.g., an area-enter
+    // conversation or cutscene that started before the controlled creature's drawing finished spawning): running
+    // `settle` in `Dialog`/`Cutscene` after `switch_mode` called `clear_behaviours` would re-install explore's
+    // `Orbit` and `LookAt` behaviours onto the rig, causing `CameraRig::set_orientation(..., 0.0, false)`'s
+    // `update_blends(0.0)` to override every cutscene camera's orientation back onto the hero. `GameMode::Loading`
+    // is still allowed to settle (`GameModeLoading::Enter` 0x006C5950 / `BeginFade` 0x006C60F0), because leaving
+    // `Loading` runs `switch_mode` -> `clear_behaviours`.
+    let accepts_targets = explore || controller.mode() == paragon_core::gui::GameMode::Loading;
+    if explore || (accepts_targets && !waiting.is_empty()) {
         let controlled = paragon_core::game::party::selection::controlled(&party_data);
         let install = followed.install.as_deref();
         let data = InstallData::of(install.map(|i| &*i.0));
@@ -1231,5 +1240,62 @@ mod tests {
         assert_eq!(game.rig.place, saved_eye);
         assert_eq!(game.rig.orientation, saved_orient);
         assert_eq!(game.rig.fov, saved_fov);
+    }
+
+    /// A delayed `CameraTarget::Entered` arriving while `GameMode::Dialog` (or `Cutscene`) is already active — e.g., an
+    /// area-enter conversation such as Wynne's camp collapse (`party_camp` line 359/360) starting before the controlled
+    /// creature's drawing finished spawning — must NOT run `settle` inside `Dialog`/`Cutscene`. Running `settle` after
+    /// `switch_mode` cleared behaviours would re-install explore's `Orbit` and `LookAt` onto the rig, causing every
+    /// `GameCamera::show` (`set_orientation(..., 0.0, false)` -> `update_blends(0.0)`) to override the cutscene camera's
+    /// orientation back onto the hero. Once the mode returns to `Explore`, the deferred `Entered` settles cleanly.
+    #[test]
+    fn camera_target_entered_in_dialog_does_not_install_look_at_and_settles_on_explore_return() {
+        let mut app = paused_app();
+        app.update();
+        app.world_mut().spawn((
+            crate::movement::follow::Controlled,
+            Transform::from_xyz(141.0, 111.3, -1.2),
+        ));
+        crate::modes::enter_for_test(app.world_mut(), GameMode::Dialog);
+        app.update();
+
+        // Cutscene camera aimed east-south at Wynne, NOT at the hero.
+        let eye = Vec3::new(141.19, 112.45, 0.46);
+        let way = Vec3::new(0.102, -0.984, -0.146).normalize();
+        app.world_mut()
+            .resource_mut::<GameCamera>()
+            .show_looking(eye.core(), way.core(), 21.875);
+        let shown = app.world().resource::<GameCamera>().rig.orientation;
+
+        // Delayed CameraTarget::Entered arrives while Dialog owns the rig.
+        app.world_mut().write_message(CameraTarget::Entered);
+        app.update();
+        {
+            let rig = &app.world().resource::<GameCamera>().rig;
+            assert!(!rig.has_orbit(), "Entered during Dialog must not install Orbit");
+            assert!(!rig.has_look_at(), "Entered during Dialog must not install LookAt");
+            assert_eq!(rig.place, [eye.x, eye.y, eye.z, 0.0]);
+            assert_eq!(rig.orientation, shown);
+        }
+
+        // Subsequent cutscene `show` calls keep the cutscene camera's exact orientation.
+        app.world_mut()
+            .resource_mut::<GameCamera>()
+            .show_looking(eye.core(), way.core(), 21.875);
+        assert_eq!(app.world().resource::<GameCamera>().rig.orientation, shown);
+
+        // Returning to Explore drains the deferred Entered and settles behind the hero.
+        app.world_mut().resource_mut::<Messages<RoofTest>>().clear();
+        crate::modes::enter_for_test(app.world_mut(), GameMode::Explore);
+        app.update();
+        let rig = &app.world().resource::<GameCamera>().rig;
+        assert!(rig.has_orbit() && rig.has_look_at());
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<RoofTest>>()
+                .drain()
+                .any(|test| test.reset),
+            "deferred Entered must settle when returning to Explore"
+        );
     }
 }
