@@ -126,5 +126,8 @@ fn mark_membership(world: &mut World, aoe: u32, creature: u32, enter: bool, queu
     list_in(world, creature, aoe, enter);
     if queue {
         queue_region_event(world, aoe, enter, creature);
+    } else if enter {
+        // Improvement over the exe (0x007E5950): remember the withheld AOE ENTER for release.
+        super::regions::withhold(world, creature, aoe);
     }
 }

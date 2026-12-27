@@ -33,7 +33,42 @@ pub(crate) fn creatures_in(world: &World, aoe: u32) -> Vec<u32> {
         .collect()
 }
 
+/// Improvement over the exe (0x006AE100, 0x007E5950): vanilla lists a dialogue participant in
+/// `+0xBA8` (`c.regions`) while withholding an AOE's ENTER (both in `ScanCreatures` and whenever a
+/// simultaneous trigger crossing flips `raised = true` in `UpdateTriggerSet`), permanently dropping
+/// the aura/AOE effect after dialogue ends (e.g., Rally across the city gates farewell). Track those
+/// withheld AOEs only for the duration of the dialogue binding and queue their ENTER on release if
+/// the creature is still inside.
+#[derive(bevy_ecs::component::Component)]
+struct WithheldEnters(Vec<u32>);
+
+pub(super) fn withhold(world: &mut World, creature: u32, region: u32) {
+    if let Some(held) = world.part_mut::<WithheldEnters>(creature) {
+        if !held.0.contains(&region) {
+            held.0.push(region);
+        }
+    } else {
+        world.insert_part(creature, WithheldEnters(vec![region]));
+    }
+}
+
+pub(crate) fn resume_enters(world: &mut World, creature: u32) {
+    if enter_withheld(world, creature) {
+        return;
+    }
+    if let Some(held) = world.remove_part::<WithheldEnters>(creature) {
+        for region in held.0 {
+            if listed(world, creature, region) && world.aoe(region).is_some() {
+                queue_region_event(world, region, true, creature);
+            }
+        }
+    }
+}
+
 pub(super) fn list_in(world: &mut World, creature: u32, region: u32, listed: bool) {
+    if !listed && let Some(held) = world.part_mut::<WithheldEnters>(creature) {
+        held.0.retain(|&id| id != region);
+    }
     if let Some(c) = world.creature_mut(creature) {
         c.regions.retain(|&x| x != region);
         if listed {
@@ -193,6 +228,7 @@ fn update_regions(world: &mut World, creature: u32, set: &mut Vec<u32>) {
         return;
     };
     let mut raised = false;
+    let mut withheld = Vec::new();
     // Queuing events leaves the creature's regions available for the rest of the diff.
     for i in 0..count {
         let region = world.creature(creature).unwrap().regions[i];
@@ -208,12 +244,26 @@ fn update_regions(world: &mut World, creature: u32, set: &mut Vec<u32>) {
         let Some(aoe) = world.get(region).map(|_| world.aoe(region).is_some()) else {
             continue;
         };
-        if !(aoe && enter_withheld(world, creature)) {
+        if aoe && enter_withheld(world, creature) {
+            withheld.push(region);
+        } else {
             raise_enter_or_exit_event(world, region, true, creature);
             raised = true;
         }
     }
-    if raised && let Some(c) = world.creature_mut(creature) {
+    // A withheld ENTER alone does not commit the region; the next refresh retries it normally.
+    // Improvement over the exe (0x006AE100): remember AOE crossings committed alongside another
+    // raised event so they are delivered on participant release.
+    if !raised {
+        return;
+    }
+    if let Some(held) = world.part_mut::<WithheldEnters>(creature) {
+        held.0.retain(|id| set.contains(id));
+    }
+    for region in withheld {
+        withhold(world, creature, region);
+    }
+    if let Some(c) = world.creature_mut(creature) {
         std::mem::swap(&mut c.regions, set);
     }
 }
