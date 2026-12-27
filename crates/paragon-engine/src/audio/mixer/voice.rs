@@ -352,11 +352,12 @@ impl Entry {
             pan.level *= self.modulation.pan;
             let (dry, stereo, d) = spatial_gains(listener, s, speakers, pan);
             // Dry gain + dry-only low-pass under direct occlusion and distance air absorption (INFERRED, occlusion.rs);
-            // the reverb occlusion is always 0 so wet sends remain un-muffled.
+            // the reverb occlusion is always 0 so wet sends remain un-muffled. Skip distance air absorption for
+            // non-occludable dialogue/narration voices so movie-cutscene VO emitters far from the camera stay crisp.
             live.controls.set_speakers(dry.map(|g| g * gain * (1.0 - occ)));
             wet_left *= stereo[0];
             wet_right *= stereo[1];
-            dry_lp = voice::dry_lowpass_hz(occ, d);
+            dry_lp = voice::dry_lowpass_hz(occ, if s.occludable { d } else { 0.0 });
         } else {
             let dry = live.controls.speakers.event_gains(spec.pan.speakers);
             live.controls.set_speakers(dry.map(|g| g * gain));

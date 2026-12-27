@@ -3096,3 +3096,99 @@ fn non_looping_voice_with_live_audio_sink_waits_for_sink_empty() {
     );
     assert!(app.world().get_entity(entity).is_err());
 }
+
+/// Regression test for #660 (`mnp100cs_loghain_event_1` / `mnp100cs_loghain_event_3`):
+/// `VOconversation` cutscene lines (`cutscene_loghain_1/VO/233639_m`, etc.) use `MODE_3D | MODE_CUSTOM_ROLLOFF`
+/// with a `(distance)` parameter `[0, 30]` and a flat `1.0` volume envelope, while their `MASTER` actor can sit
+/// beyond 30 m from the cutscene camera (31.9 m in `loghain_event_1`, 819 m in `loghain_event_3`). FMOD clamps
+/// `(distance)` to `[min, max]` (`fmod_event.dll` `0x1001d160`) and evaluates the distance envelope at `1.0`
+/// (`0x10009770`, `0x1000f338`), so the voice must start loading, stay audible, and stay un-muffled.
+#[test]
+fn custom_rolloff_vo_with_nonzero_floor_plays_and_stays_audible_past_max_distance() {
+    use paragon_core::audio::event::{MODE_3D, MODE_CUSTOM_ROLLOFF};
+    use paragon_formats::fev;
+
+    let mut mixer = test_mixer();
+    cache_test_sound(&mixer);
+    let mut ev = loop_event("cutscene_loghain_1/VO/233639_m");
+    {
+        let params = event_named("cutscene_loghain_1/VO/233639_m", &["(distance)"])
+            .event()
+            .parameters
+            .clone();
+        let e = &mut Arc::make_mut(&mut ev.fev).events[0].event;
+        e.parameters = params;
+        e.category = "VOconversation".into();
+        e.mode = MODE_3D | MODE_CUSTOM_ROLLOFF;
+        e.min_distance = 0.0;
+        e.max_distance = 30.0;
+        e.pan_level = 0.0;
+        e.parameters[0].min = 0.0;
+        e.parameters[0].max = 30.0;
+        e.layers[0].parameter = 0;
+        e.layers[0].instances[0].start = 0.0;
+        e.layers[0].instances[0].length = 1.0;
+        e.layers[0].envelopes.push(fev::Envelope {
+            parameter: -1,
+            dsp: String::new(),
+            unknown1: 0,
+            flags: 0x0c,
+            unknown2: 0,
+            points: vec![
+                fev::EnvelopePoint {
+                    x: 0.0,
+                    y: 1.0,
+                    curve: 1,
+                },
+                fev::EnvelopePoint {
+                    x: 1.0,
+                    y: 1.0,
+                    curve: 1,
+                },
+            ],
+            unknown3: [0, 0],
+        });
+    }
+
+    // Listener at 819 m from actor (matches mnp100cs_loghain_event_3's CamAnora -> MASTER distance).
+    let listener = Listener {
+        at: Vec3::new(819.0, 0.0, 0.0),
+        right: Vec3::X,
+        forward: Vec3::Y,
+        placed: true,
+    };
+    let ids = crate::audio::creature_sound::start_voice(&mut mixer, &listener, Some(&ev), Vec3::ZERO, "")
+        .expect("voice past 30 m must still start");
+    let id = ids[0];
+    assert!(
+        mixer.is_loading(id),
+        "clamped (distance) parameter must keep full-range [0, 1] layer active and start loading"
+    );
+    let source = mixer.voices[&id].spec.spatial.as_ref().expect("3D spatial voice");
+    assert!(!source.occludable, "VOconversation must remain non-occludable");
+    assert_eq!(
+        audibility(source, &listener, 1.0, 0.0),
+        1.0,
+        "flat 1.0 custom-rolloff volume envelope must remain full gain beyond 30 m"
+    );
+
+    // Drive once as a live voice to confirm non-occludable dialogue isn't air-absorbed at 819 m.
+    let mut app = driven(mixer);
+    *app.world_mut().resource_mut::<Listener>() = listener;
+    let entity = app.world_mut().spawn_empty().id();
+    app.world_mut()
+        .resource_mut::<Mixer>()
+        .voices
+        .get_mut(&id)
+        .unwrap()
+        .state = State::Live(sounding(entity, 5.0));
+    app.update();
+    let m = app.world().resource::<Mixer>();
+    assert_eq!(
+        live(m, id).controls.dry_lowpass(),
+        0.0,
+        "non-occludable VOconversation must not be muffled by distance air absorption"
+    );
+    let [l, r, ..] = live(m, id).controls.get();
+    assert!(l > 0.5 && r > 0.5, "expected audible stereo output, got [{l}, {r}]");
+}

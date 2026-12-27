@@ -277,6 +277,11 @@ pub fn parts(event: &EventRef, values: &[(&str, f32)]) -> Vec<Part> {
                 p.name.eq_ignore_ascii_case(name) || (distance_parameter(name) && distance_parameter(&p.name))
             })
             .map_or(p.min, |v| v.1);
+        let value = if p.min <= p.max {
+            value.clamp(p.min, p.max)
+        } else {
+            value
+        };
         instance_plays(p.min, p.max, inst.start, inst.length, value)
     })
 }

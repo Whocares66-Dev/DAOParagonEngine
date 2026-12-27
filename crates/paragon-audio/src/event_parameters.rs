@@ -112,7 +112,17 @@ impl ParameterState {
     /// (`EventParameter::setValue`, 0x005C358E), and a parameter with a seek speed goes there at that speed
     /// ([`Self::advance`]). Every caller in the exe passes it clear (`cutscene` 1.0 and 0.0, `walk/run`, the play
     /// parameters' named value).
+    ///
+    /// FMOD normalizes and clamps every parameter — both explicit (`fmod_event.dll` `EventParameterI::setValue`
+    /// `0x1001e8e9..0x1001e924`) and automatic `(distance)` (`EventParameterI::setValueInternal`
+    /// `0x1001d160..0x1001d1ae`, called at `0x1001e6ee`) — to `[min, max]`, so values past the range edge hold the
+    /// endpoint instead of falling outside full-range layer intervals (`[0.0, 1.0]`).
     pub fn set(&mut self, design: &ParameterDesign, value: f32, at_once: bool) {
+        let value = if design.min <= design.max {
+            value.clamp(design.min, design.max)
+        } else {
+            value
+        };
         self.target = value;
         if at_once || design.seek_speed == 0.0 {
             self.value = value;
@@ -284,6 +294,20 @@ mod tests {
         assert_eq!(state.value(), 3.0, "it does not pass the value set");
         state.set(&seeking, 1.0, true);
         assert_eq!(state.value(), 1.0, "at once whatever the seek speed");
+
+        // FMOD clamps set values to [min, max] (fmod_event.dll 0x1001e8e9, 0x1001d160).
+        let dist = ParameterDesign {
+            min: 0.0,
+            max: 30.0,
+            velocity: 0.0,
+            seek_speed: 0.0,
+            loops: false,
+        };
+        let mut d = ParameterState::started(&dist);
+        d.set(&dist, 31.94, true);
+        assert_eq!(d.value(), 30.0, "distance beyond max clamps to max");
+        d.set(&dist, -5.0, true);
+        assert_eq!(d.value(), 0.0, "value below min clamps to min");
     }
 
     #[test]

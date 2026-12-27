@@ -140,13 +140,18 @@ pub fn listener_offset(at: Vec3, listener: Vec3, relative: bool) -> Vec3 {
     if relative { at } else { at - listener }
 }
 
-/// Custom events end at their reach, even if a layer has no envelope. Inverse rolloff holds its final level.
+/// Distance attenuation at `d`: when a distance volume envelope (`curve`) is authored, FMOD clamps `(distance)` to
+/// `[0, reach]` (`fmod_event.dll` `EventParameterI::setValueInternal` `0x1001d160..0x1001d1ae`) and evaluates the
+/// envelope (`EventEnvelopeDef::getValue` `0x10009770..0x1000982b`), skipping built-in 3D rolloff for
+/// `FMOD_3D_CUSTOMROLLOFF` (`0x1000f338..0x1000f34c`) so curves ending at a non-zero floor (e.g. `VOconversation` and
+/// cutscene VO lines at `0.708`–`1.0`) stay audible past `reach` while curves ending at `0.0` still fall silent.
+/// Without a curve, custom rolloff ends at `reach` and inverse rolloff holds `min / reach`.
 pub fn rolloff(reach: f32, min: f32, custom: bool, curve: Option<&dyn Fn(f32) -> f32>, d: f32) -> f32 {
-    if (custom || curve.is_some()) && d >= reach {
-        return 0.0;
-    }
     if let Some(curve) = curve {
-        return curve(d / reach.max(f32::EPSILON));
+        return curve((d / reach.max(f32::EPSILON)).clamp(0.0, 1.0));
+    }
+    if custom && d >= reach {
+        return 0.0;
     }
     let min = min.max(NEAREST);
     min / d.min(reach).max(min)
@@ -471,6 +476,13 @@ mod tests {
         let curve = |x: f32| 1.0 - x;
         assert_eq!(rolloff(10.0, 1.0, true, Some(&curve), 5.0), 0.5);
         assert_eq!(rolloff(10.0, 1.0, true, Some(&curve), 10.0), 0.0);
+        assert_eq!(rolloff(10.0, 1.0, true, Some(&curve), 25.0), 0.0);
+        // Curves with a non-zero floor (e.g. VOconversation at 0.708 or cutscene_loghain_1 flat 1.0)
+        // evaluate at clamped x = 1.0 beyond reach rather than dropping silent (#660).
+        let floor = |x: f32| 1.0 - 0.3 * x;
+        assert!((rolloff(30.0, 0.0, true, Some(&floor), 31.94) - 0.7).abs() < 1e-6);
+        let flat = |_: f32| 1.0;
+        assert_eq!(rolloff(30.0, 0.0, true, Some(&flat), 819.0), 1.0);
         assert_eq!(rolloff(10.0, 4.0, false, None, 2.0), 1.0, "within the nearest distance");
         assert_eq!(rolloff(10.0, 4.0, false, None, 8.0), 0.5);
         assert_eq!(rolloff(10.0, 4.0, false, None, 30.0), 0.4);
