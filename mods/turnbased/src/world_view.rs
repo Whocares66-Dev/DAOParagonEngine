@@ -7,11 +7,12 @@
 //! eliminating hand-curated combat snapshot/sheet wrappers from the host ABI.
 
 use paragon_mod_sdk::engine::{
-    Abilities, ActiveHero, ActiveModule, Activity, CreatureData, EcsComponent, EffectClockControl, Effects, Holdings,
-    ItemData, ModelState, Object, Orders, PartyData, Place, PortraitNames,
+    Abilities, ActiveHero, ActiveModule, Activity, CreatureData, EcsComponent, EffectClockControl, Effects, GameMode,
+    Holdings, ItemData, ModelState, Object, Orders, PartyData, Place, PortraitNames,
 };
-use paragon_mod_sdk::{Vec3, ability, class, ecs, effect, property, table};
+use paragon_mod_sdk::{Vec3, ability, class, command, ecs, effect, property, table};
 
+use crate::core::rules::{HOLDING_EFFECT_TYPES, WeaponStyle, shot_seconds, swing_seconds};
 use crate::core::types::{
     CreatureSheetFacts, CreatureSnapshot, MovementEffectValues, RunningCooldownInfo, SheetPropertyValue, WeaponKind,
 };
@@ -20,6 +21,7 @@ use crate::core::types::{
 #[derive(Default)]
 pub struct FrameWorld {
     pub has_module: bool,
+    pub mode: GameMode,
     pub hero: u32,
     pub party: PartyData,
     pub portraits: PortraitNames,
@@ -34,6 +36,7 @@ impl FrameWorld {
         }
         Self {
             has_module: true,
+            mode: ecs::resource::<GameMode>().unwrap_or(GameMode::Explore),
             hero: ecs::resource::<ActiveHero>().map_or(0, |h| h.0),
             party: ecs::resource::<PartyData>().unwrap_or_default(),
             portraits: ecs::resource::<PortraitNames>().unwrap_or_default(),
@@ -88,17 +91,10 @@ impl FrameWorld {
         let mut disabled_remaining_secs = 0.0_f32;
         let mut movement_effects = MovementEffectValues::default();
         if let Some(ref effs) = effects {
-            const HOLDING: [i32; 5] = [
-                effect::STUN,
-                effect::PARALYZE,
-                effect::SLEEP,
-                effect::ROOT,
-                effect::KNOCKDOWN,
-            ];
             for e in effs.valid() {
                 if e.kind == effect::UPKEEP {
                     upkeep -= e.script.0.floats.first().copied().unwrap_or(0.0);
-                } else if HOLDING.contains(&e.kind) {
+                } else if HOLDING_EFFECT_TYPES.contains(&e.kind) {
                     disabled = true;
                     if let Some(rem_ms) = e.remaining_ms() {
                         disabled_remaining_secs = disabled_remaining_secs.max(rem_ms as f32 / 1000.0);
@@ -139,12 +135,23 @@ impl FrameWorld {
         let current_command = orders.as_ref().map_or(0, Orders::current_kind);
         let command_queue_len = orders.as_ref().map_or(0, |o| o.commands.len());
 
+        let is_hero = id != 0 && id == self.hero;
+        let in_party = self.party.in_party(id);
+        let holdings = ecs::component::<Holdings>(entity);
+        let (attack_cost_ms, has_staff) =
+            compute_attack_cost_ms(id, in_party && !is_hero, holdings.as_ref(), abilities.as_ref());
+        let own_mode_ability = if current_command == command::EXECUTE_EFFECT {
+            detect_own_mode(id, creature.as_ref(), effects.as_ref())
+        } else {
+            None
+        };
+
         CreatureSnapshot {
             id,
             name: obj.display_name(ecs::talk_string),
             tag: obj.tag.clone(),
-            hero: id != 0 && id == self.hero,
-            in_party: self.party.in_party(id),
+            hero: is_hero,
+            in_party,
             exists: true,
             active,
             dead,
@@ -170,6 +177,9 @@ impl FrameWorld {
             movement_effects,
             running_cooldowns,
             conjure_held: self.clocks.is_conjure_held(id),
+            attack_cost_ms,
+            has_staff,
+            own_mode_ability,
         }
     }
 }
@@ -466,4 +476,85 @@ fn classify_weapon_kind(base_type: Option<i32>) -> WeaponKind {
         6 => WeaponKind::Ranged,
         _ => WeaponKind::None,
     }
+}
+
+/// Computes `(attack_cost_ms, has_staff)` from equipped weapons, armor, and properties using
+/// `DAOTurnBased`'s exact `SwingSeconds` / `ShotSeconds` formulas (`Gate.cpp:705-777`).
+fn compute_attack_cost_ms(
+    id: u32,
+    is_follower: bool,
+    holdings: Option<&Holdings>,
+    abilities: Option<&Abilities>,
+) -> (i32, bool) {
+    const BASE_ITEM_STAFF: i32 = 16;
+    const BASE_ITEM_ARMOR_HEAVY: i32 = 11;
+    const BASE_ITEM_ARMOR_MASSIVE: i32 = 12;
+    const BASE_ITEM_ARMOR_SUPERMASSIVE: i32 = 22;
+    const ABILITY_MASTER_ARCHER: i32 = 35;
+
+    let main_base = equipped_base_item(holdings, 0);
+    let has_staff = main_base == Some(BASE_ITEM_STAFF);
+    let Some(base) = main_base else {
+        return (0, false);
+    };
+
+    let item_type = ecs::m2da_int(table::ITEMS, "Type", base, "").unwrap_or(0);
+    let is_ranged = matches!(item_type, 5 | 6)
+        || ecs::m2da_float(table::ITEMS, "Range", base, "").is_some_and(|r| r > 0.0 && r < 1000.0);
+
+    if is_ranged {
+        let chest_base = equipped_base_item(holdings, 4);
+        let heavy = chest_base == Some(BASE_ITEM_ARMOR_HEAVY);
+        let massive = matches!(chest_base, Some(BASE_ITEM_ARMOR_MASSIVE | BASE_ITEM_ARMOR_SUPERMASSIVE));
+        let master_archer = abilities.is_some_and(|ab| ab.holds(ABILITY_MASTER_ARCHER));
+        let aim_speed = ecs::get_creature_property(id, property::RANGED_AIM_SPEED).map_or(0.0, |p| p.total);
+        let aim_delay = ecs::m2da_float(table::ITEMSTATS, "BaseAimDelay", base, "").unwrap_or(0.0);
+        let secs = shot_seconds(
+            has_staff,
+            heavy,
+            massive,
+            master_archer,
+            is_follower,
+            aim_speed,
+            aim_delay,
+        );
+        return ((secs * 1000.0).round() as i32, has_staff);
+    }
+
+    let off_base = equipped_base_item(holdings, 1);
+    let style = if ecs::m2da_int(table::ITEMS, "EquippableSlots", base, "").unwrap_or(0) == 1 {
+        WeaponStyle::TwoHanded
+    } else if off_base.is_some_and(|b| ecs::m2da_int(table::ITEMS, "Type", b, "").unwrap_or(0) == 2) {
+        WeaponStyle::Dual
+    } else {
+        WeaponStyle::Single
+    };
+    let weapon_speed = ecs::m2da_float(table::ITEMSTATS, "dspeed", base, "").unwrap_or(0.0);
+    let speed_mod = ecs::get_creature_property(id, property::ATTACK_SPEED_MODIFIER).map_or(1.0, |p| p.total);
+    let secs = swing_seconds(style, weapon_speed, speed_mod);
+    let ms = if secs > 0.0 { (secs * 1000.0).round() as i32 } else { 0 };
+    (ms, has_staff)
+}
+
+/// Exact 4-part `DAOTurnBased::OwnModeAtItsCommand` check (`Rules.cpp:510`):
+/// an active sustained modal ability on `id` whose effect has `creator == id`, `modeOn`,
+/// `effects.gda` `Animation != 0`, and `abi_base.gda` `CostUpkeep > 0.0` (e.g. Captivating Song,
+/// Feign Death, Tentacle Ward).
+fn detect_own_mode(id: u32, creature: Option<&CreatureData>, effects: Option<&Effects>) -> Option<i32> {
+    let creature = creature?;
+    if creature.modal.is_empty() {
+        return None;
+    }
+    let effects = effects?;
+    for e in effects.valid() {
+        if e.creator == id
+            && e.ability > 0
+            && creature.modal.contains(&e.ability)
+            && ecs::m2da_int(table::EFFECTS, "Animation", e.kind, "").unwrap_or(0) != 0
+            && ecs::m2da_float(table::ABILITIES, "CostUpkeep", e.ability, "").unwrap_or(0.0) > 0.0
+        {
+            return Some(e.ability);
+        }
+    }
+    None
 }

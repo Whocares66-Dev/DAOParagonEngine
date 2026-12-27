@@ -13,8 +13,8 @@ mod tools;
 mod world_view;
 
 use paragon_mod_sdk::engine::{
-    Abilities, ActiveHero, ActiveModule, Activity, CreatureData, EffectClockControl, Effects, Holdings, InputFrame,
-    ItemData, ModelState, Object, Orders, PartyData, Place, PortraitNames,
+    Abilities, ActiveHero, ActiveModule, Activity, CreatureData, EffectClockControl, Effects, GameMode, Holdings,
+    InputFrame, ItemData, ModelState, Object, Orders, PartyData, Place, PortraitNames,
 };
 use paragon_mod_sdk::i18n::Catalog;
 use paragon_mod_sdk::{
@@ -81,7 +81,11 @@ impl TurnBasedMod {
             self.focused_creature = 0;
         }
         for ev in events::command_ended() {
-            self.machine.on_command_ended(ev.object_id, ev.kind);
+            self.machine.on_command_ended(ev.object_id, ev.kind, ev.status);
+        }
+        for ev in events::cooldown_started() {
+            self.machine
+                .on_cooldown_started(ev.creature, ev.ability, ev.item_tag, ev.duration);
         }
     }
 
@@ -119,7 +123,7 @@ impl TurnBasedMod {
     }
 
     fn sync_gate_enabled(&mut self) {
-        let want = self.machine.settings.enabled && self.machine.in_combat();
+        let want = self.machine.gate_active();
         if want != self.gate_enabled {
             self.gate_enabled = want;
             hooks::set_command_gate_enabled(want);
@@ -207,7 +211,13 @@ impl TurnBasedMod {
             }
         }
 
-        self.machine.tick(dt, &party_snaps, &hostile_snaps);
+        self.machine.tick(
+            dt,
+            &frame_world.mode,
+            input.any_screen_open,
+            &party_snaps,
+            &hostile_snaps,
+        );
         self.sync_gate_enabled();
 
         // Request live studio portraits for all active combatants (including enemies).
@@ -362,6 +372,7 @@ impl ParagonWasmMod for TurnBasedMod {
             SystemSpec::new("post_tick", ModStage::PostWorldTick)
                 .with_condition(SystemRunCondition::ALWAYS)
                 .read_res::<InputFrame>()
+                .read_res::<GameMode>()
                 .read_res::<ActiveModule>()
                 .read_res::<ActiveHero>()
                 .read_res::<PartyData>()
@@ -454,6 +465,16 @@ pub(crate) fn apply_directives(directives: &[MachineDirective], catalog: &Catalo
                 hooks::advance_creature_effects_ms(*creature, *ms)
             }
             MachineDirective::ReleaseConjure { creature } => hooks::release_conjure(*creature),
+            MachineDirective::SetCooldown {
+                creature,
+                ability,
+                item_tag,
+                remaining_secs,
+                total_secs,
+            } => actions::set_cooldown(*creature, *ability, item_tag, *remaining_secs, *total_secs),
+            MachineDirective::RemoveEffectType { creature, effect_type } => {
+                actions::remove_effect_type(*creature, *effect_type)
+            }
             MachineDirective::DisplayFloaty { target, text, color } => {
                 let localized = i18n::translate_floaty(catalog, text);
                 actions::display_floaty(*target, &localized, *color);

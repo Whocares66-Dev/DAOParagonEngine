@@ -51,6 +51,20 @@ pub struct CreatureSnapshot {
     pub movement_effects: MovementEffectValues,
     pub running_cooldowns: Vec<RunningCooldownInfo>,
     pub conjure_held: bool,
+    /// Precomputed plain weapon attack cost in ms (`0` falls back to default melee/ranged cost).
+    pub attack_cost_ms: i32,
+    /// Whether the creature currently holds a mage staff in its main hand.
+    pub has_staff: bool,
+    /// Active sustained modal ability holding this creature in `EXECUTE_EFFECT` (e.g. Captivating
+    /// Song, Feign Death), detected via `DAOTurnBased`'s 4-part `OwnModeAtItsCommand` rule.
+    pub own_mode_ability: Option<i32>,
+}
+
+impl CreatureSnapshot {
+    /// Whether the creature is currently executing or queuing a command, or physically walking.
+    pub fn is_busy(&self) -> bool {
+        self.moving || self.current_command != 0 || self.command_queue_len > 0
+    }
 }
 
 /// Weapon category for character sheet formatting.
@@ -138,11 +152,14 @@ pub struct Fighter {
     pub tactics_rank: i32,
     pub carry_ms: i32,
     pub delayed_this_round: bool,
+    /// Fallen party members stay in the turn order marked `down` so they can be revived mid-fight.
+    pub down: bool,
     pub last_snapshot: CreatureSnapshot,
 }
 
 impl Fighter {
     pub fn from_snapshot(snap: CreatureSnapshot, initiative: i32, tactics_rank: i32) -> Self {
+        let down = snap.dead;
         Self {
             id: snap.id,
             name: snap.name.clone(),
@@ -153,6 +170,7 @@ impl Fighter {
             tactics_rank,
             carry_ms: 0,
             delayed_this_round: false,
+            down,
             last_snapshot: snap,
         }
     }
@@ -164,15 +182,16 @@ pub enum TurnPhase {
     /// Out of combat (or mod disabled): real-time exploration runs untouched.
     #[default]
     Idle,
-    /// Active fighter is player-controlled and waiting for orders (world paused).
+    /// Active fighter is player-controlled and waiting for orders.
     AwaitingPlayer,
-    /// Active player fighter is executing an ordered move/attack/ability (world unpaused).
+    /// Active player fighter is executing an ordered move/attack/ability (or action-owned effect).
     ExecutingPlayer,
-    /// Active player fighter's action just ended; world runs briefly (`450 ms`, matching `DAOTurnBased`'s
-    /// `settleMs`) so the character finishes decelerating and blends into combat idle before pausing.
+    /// Active player fighter's action just ended; world runs briefly (`400 ms`) before pausing/awaiting.
     Settling,
-    /// Active AI or tactics-controlled fighter is taking its turn (world unpaused).
+    /// Active AI or tactics-controlled fighter is taking its turn.
     AiTurn,
+    /// Fight temporarily suspended during a mid-combat conversation, cutscene, or movie.
+    Suspended,
 }
 
 /// Reason a fighter's turn ended, governing rollover eligibility.
@@ -184,17 +203,19 @@ pub enum TurnEndReason {
     Completed,
     /// Fighter chose Delay to move to the end of the current round.
     Delayed,
-    /// Fighter was stunned/paralyzed/asleep/knocked down and skipped.
+    /// Fighter was stunned/paralyzed/asleep/knocked down or held by another's grab and skipped.
     Disabled,
+    /// Fighter froze its multi-turn grab/overwhelm at the end of its bar (`DAOTurnBased` issue 119).
+    Frozen,
     /// Fighter died or left the area.
     Gone,
-    /// Safety timeout on an unresponsive AI turn.
+    /// Safety timeout on an unresponsive AI turn (or repeated failed AI actions).
     TimedOut,
 }
 
 impl TurnEndReason {
     /// Rollover carries ONLY when a fighter ended its own turn cleanly — never when skipped,
-    /// stunned, dead, delayed, or timed out (exact `DAOTurnBased` rule).
+    /// stunned, dead, delayed, frozen, or timed out (exact `DAOTurnBased` rule).
     pub const fn grants_rollover(self) -> bool {
         matches!(self, Self::Voluntary | Self::Completed)
     }
@@ -266,22 +287,73 @@ pub struct HoverPreview {
 /// Side-effect directive emitted by [`super::machine::TurnMachine`] for the Bevy plugin layer.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MachineDirective {
-    SetPaused { paused: bool },
-    SelectControlled { creature: u32 },
-    FocusCamera { creature: u32 },
+    SetPaused {
+        paused: bool,
+    },
+    SelectControlled {
+        creature: u32,
+    },
+    FocusCamera {
+        creature: u32,
+    },
     ReleaseCamera,
-    ClearCommands { creature: u32, hard: bool },
-    PokeAi { creature: u32 },
-    FreezeAnimation { creature: u32, frozen: bool },
-    HoldEffects { held: bool },
-    SetOwnClock { creature: u32, own: bool },
-    AdvanceSharedEffectsMs { ms: u32 },
-    AdvanceCreatureEffectsMs { creature: u32, ms: u32 },
-    ReleaseConjure { creature: u32 },
-    DisplayFloaty { target: u32, text: String, color: u32 },
-    SetSpeedMultiplier { speed: Option<f32> },
-    SetDamageMultiplier { mult: f32 },
-    InterceptPauseKey { intercept: bool },
-    SuppressPauseBanner { suppress: bool },
-    SuppressScriptPause { suppress: bool },
+    ClearCommands {
+        creature: u32,
+        hard: bool,
+    },
+    PokeAi {
+        creature: u32,
+    },
+    FreezeAnimation {
+        creature: u32,
+        frozen: bool,
+    },
+    HoldEffects {
+        held: bool,
+    },
+    SetOwnClock {
+        creature: u32,
+        own: bool,
+    },
+    AdvanceSharedEffectsMs {
+        ms: u32,
+    },
+    AdvanceCreatureEffectsMs {
+        creature: u32,
+        ms: u32,
+    },
+    ReleaseConjure {
+        creature: u32,
+    },
+    SetCooldown {
+        creature: u32,
+        ability: i32,
+        item_tag: String,
+        remaining_secs: f32,
+        total_secs: f32,
+    },
+    RemoveEffectType {
+        creature: u32,
+        effect_type: i32,
+    },
+    DisplayFloaty {
+        target: u32,
+        text: String,
+        color: u32,
+    },
+    SetSpeedMultiplier {
+        speed: Option<f32>,
+    },
+    SetDamageMultiplier {
+        mult: f32,
+    },
+    InterceptPauseKey {
+        intercept: bool,
+    },
+    SuppressPauseBanner {
+        suppress: bool,
+    },
+    SuppressScriptPause {
+        suppress: bool,
+    },
 }

@@ -1,4 +1,4 @@
-//! Round & initiative order management with mid-combat joins and end-of-round Delay.
+//! Round & initiative order management with mid-combat joins, fallen party retention, and Delay.
 
 use crate::core::rules::{SplitMix64, effective_tactics_rank, roll_initiative};
 use crate::core::types::{CreatureSnapshot, Fighter, OrderSlot};
@@ -70,6 +70,14 @@ impl TurnOrder {
         self.active().map(|f| f.id)
     }
 
+    pub fn any_standing_party(&self) -> bool {
+        self.fighters.iter().any(|f| f.is_party && !f.down)
+    }
+
+    pub fn any_standing_hostile(&self) -> bool {
+        self.fighters.iter().any(|f| !f.is_party && !f.down)
+    }
+
     /// Initializes a brand-new encounter from `snapshots`, rolling initiative and sorting
     /// descending (party members win ties, then deterministic object ID).
     pub fn start_fight(&mut self, snapshots: Vec<CreatureSnapshot>) {
@@ -97,29 +105,34 @@ impl TurnOrder {
         self.fighters.push(Fighter::from_snapshot(snap, init, tactics));
     }
 
-    /// Updates cached snapshots for all fighters already in the order.
+    /// Updates cached snapshots for all fighters already in the order, including `down` state
+    /// (fallen party members stay in the order and automatically stand back up when revived).
     pub fn refresh_snapshots(&mut self, snapshots: &[CreatureSnapshot]) {
         for snap in snapshots {
             if let Some(f) = self.fighter_mut(snap.id) {
                 f.name.clone_from(&snap.name);
                 f.tactics_rank = effective_tactics_rank(snap.in_party, snap.tactics_rank, snap.rank);
+                f.down = snap.dead;
                 f.last_snapshot = snap.clone();
             }
         }
     }
 
-    /// Removes dead or disappeared fighters while keeping `active_index` pointing at the same
-    /// active fighter (or the next fighter if the active one died). Returns `true` if the active
-    /// fighter was removed.
-    pub fn remove_where(&mut self, mut should_remove: impl FnMut(&Fighter) -> bool) -> bool {
+    /// Removes dead enemies or vanished fighters while keeping `active_index` pointing at the same
+    /// active fighter (or the next fighter if the active one was removed). Returns
+    /// `(removed_ids, active_removed, wrapped_new_round)`.
+    pub fn remove_where(&mut self, mut should_remove: impl FnMut(&Fighter) -> bool) -> (Vec<u32>, bool, bool) {
         let active_id = self.active_id();
+        let mut removed = Vec::new();
         let mut active_removed = false;
         let mut idx = 0;
         while idx < self.fighters.len() {
             if should_remove(&self.fighters[idx]) {
-                if Some(self.fighters[idx].id) == active_id {
+                let id = self.fighters[idx].id;
+                if Some(id) == active_id {
                     active_removed = true;
                 }
+                removed.push(id);
                 self.fighters.remove(idx);
                 if idx < self.active_index {
                     self.active_index -= 1;
@@ -128,23 +141,28 @@ impl TurnOrder {
                 idx += 1;
             }
         }
+        let mut new_round = false;
         if self.fighters.is_empty() {
             self.active_index = 0;
         } else if self.active_index >= self.fighters.len() {
             self.active_index = 0;
             self.round += 1;
             self.begin_new_round_order();
+            new_round = true;
         }
-        active_removed
+        (removed, active_removed, new_round)
     }
 
-    /// Whether the active fighter can delay its turn (at least one other fighter remains later in
-    /// the current round and this fighter hasn't already delayed this round).
+    /// Whether the active fighter can delay its turn (at least one other standing fighter remains
+    /// later in the current round and this fighter hasn't already delayed this round).
     pub fn can_delay_active(&self) -> bool {
         let Some(active) = self.active() else {
             return false;
         };
-        !active.delayed_this_round && self.active_index + 1 < self.fighters.len()
+        if active.delayed_this_round || active.down {
+            return false;
+        }
+        self.fighters.iter().skip(self.active_index + 1).any(|f| !f.down)
     }
 
     /// Moves the active fighter to the end of the current round. Returns `true` if delayed.
@@ -178,9 +196,6 @@ impl TurnOrder {
 
     /// Builds the ordered sequence of upcoming cards for the Turn Order Bar, matching
     /// `DAOTurnBased::TurnOrder::Upcoming(order.size())`: each combatant appears at most once.
-    /// Shows the remaining fighters of the current round from `active_index` onward, followed (only
-    /// when `active_index > 0`, i.e., after the first fighter has acted) by the `(round + 1)`
-    /// divider and the fighters who already took their turn this round.
     pub fn upcoming_slots(&self, max_slots: usize) -> Vec<OrderSlot> {
         if self.fighters.is_empty() || max_slots == 0 {
             return Vec::new();
@@ -198,8 +213,7 @@ impl TurnOrder {
             });
         }
 
-        // Only wrap into next round for fighters who already acted this round — never duplicate
-        // anyone already shown above!
+        // Only wrap into next round for fighters who already acted this round.
         if self.active_index > 0 {
             if slots.len() < max_slots {
                 slots.push(OrderSlot::RoundDivider { round: self.round + 1 });

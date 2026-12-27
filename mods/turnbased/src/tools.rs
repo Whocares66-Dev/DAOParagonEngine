@@ -100,6 +100,7 @@ fn phase_name(phase: TurnPhase) -> &'static str {
         TurnPhase::ExecutingPlayer => "executing_player",
         TurnPhase::Settling => "settling",
         TurnPhase::AiTurn => "ai_turn",
+        TurnPhase::Suspended => "suspended",
     }
 }
 

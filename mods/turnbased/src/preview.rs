@@ -95,7 +95,11 @@ pub fn update_hover_preview(machine: &TurnMachine, frame_world: &FrameWorld, inp
                         (path.waypoints, trimmed_len, path.reachable)
                     };
                     let walk_ms = walk_cost_ms(walk_m, budget.free_step_left_m, budget.pace_mps);
-                    let atk_ms = attack_cost_ms(approach.ranged);
+                    let atk_ms = if active_snap.attack_cost_ms > 0 {
+                        active_snap.attack_cost_ms
+                    } else {
+                        attack_cost_ms(approach.ranged)
+                    };
                     let total_ms = walk_ms + atk_ms;
                     let affordable = reachable && total_ms <= budget.remaining_ms;
                     let verb = if approach.ranged { "Shoot" } else { "Attack" };
