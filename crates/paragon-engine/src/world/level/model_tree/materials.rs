@@ -340,6 +340,7 @@ mod tint_block_tests {
             crust_hook: None,
             mesh: None,
             trail: None,
+            anim_target: None,
         }
     }
 

@@ -935,6 +935,7 @@ mod tests {
                 is_vfx_mesh: false,
             }),
             trail: None,
+            anim_target: None,
         }
     }
 

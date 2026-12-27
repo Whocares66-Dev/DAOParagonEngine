@@ -62,6 +62,10 @@ pub struct Node {
     pub mesh: Option<MeshRef>,
     /// A weapon trail node's (wtrl) streak.
     pub trail: Option<WeaponTrail>,
+    /// Exported transform animation track target (`xprt` `_translation`/`_rotation` prefix, lowercased)
+    /// when a valid export slot (`controller_index != u32::MAX`) is present (`ModelAnimation::BindTracks`
+    /// 0x008164C0). `None` when no transform export exists (callers fall back to `name`).
+    pub anim_target: Option<String>,
 }
 
 /// A weapon trail node's material and how long a streak it draws (core's model::WeaponTrail).
@@ -97,6 +101,22 @@ pub struct MeshRef {
 
 /// A model's hierarchy (`.mmh`): its nodes, their meshes, trails and cloths, and its bones.
 pub struct Model(fmt_model::Hierarchy);
+
+/// Extracts the lowercased transform track target name from a node's `xprt` exports
+/// (`ModelAnimation::BindTracks` 0x008164C0 / `BuildExportValues` 0x005665B0).
+fn anim_target_of(exports: &[fmt_model::Export]) -> Option<String> {
+    exports.iter().find_map(|export| {
+        if export.controller_index == u32::MAX {
+            return None;
+        }
+        let lower = export.name.to_ascii_lowercase();
+        lower
+            .strip_suffix("_translation")
+            .or_else(|| lower.strip_suffix("_rotation"))
+            .filter(|prefix| !prefix.is_empty())
+            .map(str::to_owned)
+    })
+}
 
 /// The material a node names, as the shim kept one per node: its mesh's, else its trail's, else its cloth's.
 fn node_material(node: &fmt_model::Node) -> String {
@@ -245,6 +265,7 @@ impl Model {
                     crust_hook: n.crust_hook,
                     mesh,
                     trail,
+                    anim_target: anim_target_of(&n.exports),
                 }
             })
             .collect()
@@ -466,5 +487,29 @@ mod tests {
             (Some(0), Some("body.msh"))
         );
         assert!(!model.mesh_default_hidden(0));
+    }
+
+    #[test]
+    fn anim_target_of_extracts_valid_transform_xprt_prefix() {
+        let export = |name: &str, controller_index| fmt_model::Export {
+            name: name.to_owned(),
+            controller_type: 0,
+            variable_type: 1,
+            controller_index,
+        };
+        assert_eq!(
+            anim_target_of(&[
+                export("glow_agemapcolormultiplier", 0),
+                export("ignored_translation", u32::MAX),
+                export("P_Portcullis_01_translation", 3),
+                export("p_portcullis_01_rotation", 2),
+            ]),
+            Some("p_portcullis_01".to_owned())
+        );
+        assert_eq!(
+            anim_target_of(&[export("doorlow_rotation", 1)]),
+            Some("doorlow".to_owned())
+        );
+        assert_eq!(anim_target_of(&[export("birthrate", 0)]), None);
     }
 }

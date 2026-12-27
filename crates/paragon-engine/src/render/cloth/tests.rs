@@ -906,6 +906,7 @@ fn shape_held_vertices_pins_horizontal_streamer_only_at_pole_capsule() {
             crust_hook: None,
             mesh: None,
             trail: None,
+            anim_target: None,
         },
         Node {
             name: "Plane04".into(),
@@ -918,6 +919,7 @@ fn shape_held_vertices_pins_horizontal_streamer_only_at_pole_capsule() {
             crust_hook: None,
             mesh: None,
             trail: None,
+            anim_target: None,
         },
     ];
     // Vertical pole capsule on GOB at X = 0, Y = 0, Z in [0.5, 4.5] (local Y along world +Z via -90° around X).
@@ -1006,6 +1008,7 @@ fn shape_held_vertices_respects_named_shape_attachment() {
         crust_hook: None,
         mesh: None,
         trail: None,
+        anim_target: None,
     }];
     let phy = vec![
         PhysicsShape {

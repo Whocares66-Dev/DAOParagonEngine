@@ -207,11 +207,13 @@ pub(super) fn spawn_nodes(
         };
         // Attach animation target components to skeleton/placeable rig and mesh nodes (`NodeKind::Node` including
         // `GOB`/`GOD` for `god_rotation`, and `NodeKind::Mesh` such as door leaves and chest lids driven by
-        // placeable state clips), skipping only crust hooks and cloth nodes.
+        // placeable state clips), skipping only crust hooks and cloth nodes. Bind by the node's MMH `xprt`
+        // export target when present (`ModelAnimation::BindTracks` 0x008164C0), falling back to `node.name`.
         let animatable = skeleton && !matches!(node.kind, NodeKind::Crust | NodeKind::Cloth);
+        let anim_key = node.anim_target.as_deref().unwrap_or(key);
         let animated = animatable.then_some(animated_by).flatten().map(|player| {
             (
-                crate::creature::anim::target_of(key),
+                crate::creature::anim::target_of(anim_key),
                 bevy::animation::AnimatedBy(player),
             )
         });
@@ -251,6 +253,9 @@ pub(super) fn spawn_nodes(
                 assembly.root = Some(entity.id());
             }
             assembly.translations.entry_ref(key).insert(posed.translation);
+            if anim_key != key {
+                assembly.translations.entry_ref(anim_key).or_insert(posed.translation);
+            }
             assembly.rotations.entry_ref(key).insert(posed.rotation);
             assembly.rest.entry_ref(key).insert(rest);
             assembly.bones.entry_ref(key).insert(entity.id());
@@ -279,6 +284,7 @@ mod tests {
             crust_hook: None,
             mesh: None,
             trail: None,
+            anim_target: None,
         }
     }
 
@@ -303,6 +309,7 @@ mod tests {
                 is_vfx_mesh: false,
             }),
             trail: None,
+            anim_target: None,
         }
     }
 
@@ -399,6 +406,7 @@ mod tests {
                     duration: 0.2,
                     use_variation_tint: false,
                 }),
+                anim_target: None,
             },
             Node {
                 name: "ClothNode".to_owned(),
@@ -411,6 +419,7 @@ mod tests {
                 crust_hook: None,
                 mesh: None,
                 trail: None,
+                anim_target: None,
             },
         ];
 
@@ -454,6 +463,7 @@ mod tests {
                     duration: 0.2,
                     use_variation_tint: false,
                 }),
+                anim_target: None,
             },
             Node {
                 name: "ClothNode".to_owned(),
@@ -466,6 +476,7 @@ mod tests {
                 crust_hook: None,
                 mesh: None,
                 trail: None,
+                anim_target: None,
             },
         ];
 
@@ -596,6 +607,7 @@ mod tests {
                 crust_hook: Some(1),
                 mesh: None,
                 trail: None,
+                anim_target: None,
             },
         ];
         let player = world.spawn_empty().id();
@@ -662,6 +674,7 @@ mod tests {
                 crust_hook: None,
                 mesh: None,
                 trail: None,
+                anim_target: None,
             },
             mesh_node("GlovesM1", Some(0)),
         ];
@@ -697,6 +710,7 @@ mod tests {
                 crust_hook: None,
                 mesh: None,
                 trail: None,
+                anim_target: None,
             },
             mesh_node("GlovesM1_2", Some(0)),
         ];
@@ -710,5 +724,62 @@ mod tests {
         assert_eq!(lod2_spawned[2].0, Entity::PLACEHOLDER);
         assert_eq!(lod2_spawned[3].0, Entity::PLACEHOLDER);
         assert_ne!(lod2_spawned[4].0, Entity::PLACEHOLDER);
+    }
+
+    #[test]
+    fn sibling_meshes_sharing_xprt_anim_target_both_animate() {
+        use bevy::animation::{AnimationPlugin, AnimationTargetId};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin));
+
+        let mut uprights = mesh_node("P_Portcullis_01", Some(0));
+        uprights.anim_target = Some("p_portcullis_01".to_owned());
+        let mut boards = mesh_node("atr_plc_portcullis_boards", Some(0));
+        boards.anim_target = Some("p_portcullis_01".to_owned());
+        let nodes = vec![structural_node("GOB", None, [0.0; 3], None), uprights, boards];
+
+        let root = app.world_mut().spawn_empty().id();
+        let mut assembly = Assembly::default();
+        let spawned = {
+            let mut commands = app.world_mut().commands();
+            let spawned = spawn_nodes(&mut commands, root, Some(root), &mut assembly, true, &nodes);
+            app.world_mut().flush();
+            spawned
+        };
+
+        let expected = crate::creature::anim::target_of("p_portcullis_01");
+        assert_eq!(app.world().get::<AnimationTargetId>(spawned[1].0), Some(&expected));
+        assert_eq!(app.world().get::<AnimationTargetId>(spawned[2].0), Some(&expected));
+        assert_eq!(assembly.translations.get("p_portcullis_01"), Some(&Vec3::ZERO));
+
+        let clip = paragon_assets::Clip {
+            length: 0.033,
+            additive: false,
+            is_override: false,
+            ignore_scale: false,
+            channels: vec![paragon_assets::ClipChannel {
+                node: "p_portcullis_01".to_owned(),
+                what: "translation".to_owned(),
+                is_rotation: false,
+                keys: vec![(0.0, [0.0, 0.0, 4.04, 0.0])],
+            }],
+        };
+        let bevy_clip = crate::creature::anim::bevy_clip(&clip, &assembly.translations);
+        let clip_handle = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(bevy_clip);
+        let mut graph = AnimationGraph::new();
+        let clip_node = graph.add_clip(clip_handle, 1.0, graph.root);
+        let graph_handle = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
+        let mut player = AnimationPlayer::default();
+        player.play(clip_node).repeat();
+        app.world_mut()
+            .entity_mut(root)
+            .insert((player, AnimationGraphHandle(graph_handle)));
+
+        app.update();
+        app.update();
+        let upright_z = app.world().get::<Transform>(spawned[1].0).unwrap().translation.z;
+        let boards_z = app.world().get::<Transform>(spawned[2].0).unwrap().translation.z;
+        assert!((upright_z - 4.04).abs() < 1e-3, "uprights z = {upright_z}");
+        assert!((boards_z - 4.04).abs() < 1e-3, "boards z = {boards_z}");
     }
 }

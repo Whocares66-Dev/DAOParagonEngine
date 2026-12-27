@@ -264,16 +264,24 @@ pub(in crate::world::level) fn spawn(
             let room_animation = crate::world::room_anim::animation_of(loader.install, &placed, &mut room_trees);
             let animated = room_animation.is_some();
             if let Some(found) = room_animation {
+                let mut rest = bevy::platform::collections::HashMap::with_capacity(nodes.len());
+                for n in nodes {
+                    let t = Vec3::from_array(n.translation);
+                    let key = n.name.to_ascii_lowercase();
+                    rest.insert(key.clone(), t);
+                    if let Some(target) = n.anim_target.as_deref()
+                        && target != key
+                    {
+                        rest.entry_ref(target).or_insert(t);
+                    }
+                }
                 commands
                     .entity(placed_entity)
                     .insert(crate::world::room_anim::RoomAnimation {
                         clip: found.clip,
                         speed: found.speed,
                         looping: !found.no_loop,
-                        rest: nodes
-                            .iter()
-                            .map(|n| (n.name.to_ascii_lowercase(), Vec3::from_array(n.translation)))
-                            .collect(),
+                        rest,
                     });
             }
             spawned.clear();
@@ -312,7 +320,8 @@ pub(in crate::world::level) fn spawn(
                         ChildOf(spawn_parent),
                     ));
                     if animated {
-                        entity.insert(crate::world::room_anim::driven_by(placed_entity, &node.name));
+                        let anim_key = node.anim_target.as_deref().unwrap_or(&node.name);
+                        entity.insert(crate::world::room_anim::driven_by(placed_entity, anim_key));
                     }
                     entity.id()
                 };
