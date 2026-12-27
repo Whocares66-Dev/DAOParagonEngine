@@ -7,18 +7,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bevy_app::Update;
-use bevy_ecs::entity::Entity;
 use bevy_ecs::prelude::IntoScheduleConfigs;
 use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::{ScheduleCleanupPolicy, Schedules, SystemSet};
 use bevy_ecs::system::ScheduleSystem;
 use bevy_ecs::world::World;
 use paragon_core::game::commands::CommandData;
-use paragon_core::modding::{CommandDecision, CommandGate, CommandSource, EffectClockControl, ModHooks};
+use paragon_core::game::effects::EffectData;
+use paragon_core::modding::{
+    CommandDecision, CommandGate, CommandSource, EffectClockControl, EffectDecision, EffectGate, ModHooks,
+};
 use paragon_core::world::World as ParagonWorld;
 use paragon_core::world::game::Data;
 use paragon_plugin::camera::ModCameraDirector;
-use paragon_plugin::combat::ability_info_with_data;
+use paragon_plugin::combat::{ability_info_with_data, attack_approach_with_data};
 use paragon_plugin::gui::{Install, ModScaleform, ScaleformReply};
 use paragon_plugin::hooks::{ModHudOverrides, ModPauseGate, ModSpeedOverride, on_save_capture, on_save_restore};
 use paragon_plugin::manifest::{DiscoveredMod, ModManifest};
@@ -28,10 +30,11 @@ use wasmtime::component::{Component, Linker};
 use wasmtime::{Config, Engine, Store};
 
 use crate::abi::{
-    CommandGateHook, ParagonMod, ability_info_to_wit, command_decision_from_wit, command_source_to_wit,
-    scaleform_value_from_wit, scaleform_value_to_wit, stage_from_wit, types,
+    CommandGateHook, EffectGateHook, ParagonMod, ability_info_to_wit, attack_approach_to_wit,
+    command_decision_from_wit, command_source_to_wit, effect_decision_from_wit, scaleform_value_from_wit,
+    scaleform_value_to_wit, stage_from_wit, types, vec3_to_wit,
 };
-use crate::ecs::{ModOwnedEntity, refresh_event_inbox, refresh_input_frame_accumulate, refresh_input_frame_start};
+use crate::ecs::{refresh_event_inbox, refresh_input_frame_accumulate, refresh_input_frame_start};
 use crate::host::{OwnedModHandles, RegisteredWasmSystem, RemoteToolDescriptor, WasmModStoreData, with_scoped_world};
 use crate::paths::{
     default_mod_search_dirs, default_mods_state_path, discover_mods_across, load_mod_choices, save_mod_choices,
@@ -85,6 +88,8 @@ pub(crate) struct WasmInstanceInner {
     pub(crate) bindings: ParagonMod,
     /// Optional `paragon:modding/command-gate-guest` export, present only for mods that export it.
     pub(crate) command_gate: Option<CommandGateHook>,
+    /// Optional `paragon:modding/effect-gate-guest` export, present only for mods that export it.
+    pub(crate) effect_gate: Option<EffectGateHook>,
     pub(crate) faulted: Option<String>,
 }
 
@@ -593,6 +598,7 @@ impl WasmModManager {
         let bindings = ParagonMod::new(&mut store, &instance)
             .map_err(|e| format!("component does not export paragon:modding/guest: {e}"))?;
         let command_gate = CommandGateHook::new(&mut store, &instance).ok();
+        let effect_gate = EffectGateHook::new(&mut store, &instance).ok();
 
         let init_result = with_scoped_world(&mut store, world, |store| {
             bindings.paragon_modding_guest().call_init(store)
@@ -629,11 +635,15 @@ impl WasmModManager {
         let command_gate_priority = store.data().owned.command_gate_priority;
         let command_gate_enabled = Arc::clone(&store.data().command_gate_enabled);
         let has_command_gate_export = command_gate.is_some();
+        let effect_gate_priority = store.data().owned.effect_gate_priority;
+        let effect_gate_enabled = Arc::clone(&store.data().effect_gate_enabled);
+        let has_effect_gate_export = effect_gate.is_some();
 
         let shared = Arc::new(Mutex::new(WasmInstanceInner {
             store,
             bindings,
             command_gate,
+            effect_gate,
             faulted: None,
         }));
 
@@ -653,6 +663,26 @@ impl WasmModManager {
             } else {
                 bevy_log::warn!(
                     "[mod:{mod_id}] called register_command_gate({priority}) but does not export paragon:modding/command-gate-guest"
+                );
+            }
+        }
+
+        if let Some(priority) = effect_gate_priority {
+            if has_effect_gate_export {
+                let gate = Arc::new(WasmEffectGate {
+                    mod_id: mod_id.clone(),
+                    instance: Arc::clone(&shared),
+                    enabled: effect_gate_enabled,
+                    fuel_per_call: self.fuel_per_call,
+                });
+                world
+                    .get_resource_or_init::<ModHooks>()
+                    .add_effect_gate_keyed(mod_id.clone(), priority, gate);
+                let mut guard = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                guard.store.data_mut().owned.has_effect_gate = true;
+            } else {
+                bevy_log::warn!(
+                    "[mod:{mod_id}] called register_effect_gate({priority}) but does not export paragon:modding/effect-gate-guest"
                 );
             }
         }
@@ -817,6 +847,30 @@ impl CommandGate for WasmCommandGate {
             false
         };
         let target = command.objects.first().copied().unwrap_or(0);
+        let target_location = command.vectors.first().copied().map(vec3_to_wit);
+        let wait_seconds = if command.kind == paragon_types::constants::command::WAIT {
+            command.ints.first().copied().unwrap_or(0).max(0) as f32 / 1000.0
+        } else {
+            0.0
+        };
+        let approach = if command.kind == paragon_types::constants::command::ATTACK && target != 0 {
+            Some(attack_approach_to_wit(attack_approach_with_data(
+                world, tables, true, object, target,
+            )))
+        } else {
+            None
+        };
+        let req = types::CommandGateRequest {
+            object,
+            command_kind: command.kind,
+            source: command_source_to_wit(source),
+            ability,
+            ranged,
+            target,
+            target_location,
+            wait_seconds,
+            approach,
+        };
 
         let mut guard = self.instance.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.faulted.is_some() {
@@ -829,15 +883,10 @@ impl CommandGate for WasmCommandGate {
         let Some(gate_bindings) = command_gate.as_ref() else {
             return CommandDecision::Allow;
         };
-        match gate_bindings.paragon_modding_command_gate_guest().call_on_command_gate(
-            store,
-            object,
-            command.kind,
-            command_source_to_wit(source),
-            ability.as_ref(),
-            ranged,
-            target,
-        ) {
+        match gate_bindings
+            .paragon_modding_command_gate_guest()
+            .call_on_command_gate(store, &req)
+        {
             Ok(decision) => command_decision_from_wit(decision),
             Err(err) => {
                 let msg = format!("trap during on_command_gate: {err:#}");
@@ -849,11 +898,64 @@ impl CommandGate for WasmCommandGate {
     }
 }
 
+/// Synchronous [`EffectGate`] bridge forwarding effect application checks to a WASM mod's optional
+/// `paragon:modding/effect-gate-guest::on-effect-apply` export.
+struct WasmEffectGate {
+    mod_id: String,
+    instance: Arc<Mutex<WasmInstanceInner>>,
+    enabled: Arc<AtomicBool>,
+    fuel_per_call: u64,
+}
+
+impl EffectGate for WasmEffectGate {
+    fn on_effect(&self, _world: &ParagonWorld, _tables: &dyn Data, holder: u32, effect: &EffectData) -> EffectDecision {
+        // Fast atomic exit: zero mutex locks and zero WASM calls when idle/disabled.
+        if !self.enabled.load(Ordering::Relaxed) {
+            return EffectDecision::Allow;
+        }
+        let req = types::EffectGateRequest {
+            holder,
+            creator: effect.creator,
+            effect_type: effect.kind,
+            duration_type: effect.duration_type,
+            duration_secs: effect.duration_ms as f32 / 1000.0,
+            ability_id: effect.ability,
+            amount: effect.script.floats().first().copied().unwrap_or(0.0),
+            param_int: effect.script.ints().first().copied().unwrap_or(0),
+        };
+
+        let mut guard = self.instance.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.faulted.is_some() {
+            return EffectDecision::Allow;
+        }
+        let _ = guard.store.set_fuel(self.fuel_per_call);
+        let WasmInstanceInner { store, effect_gate, .. } = &mut *guard;
+        let Some(gate_bindings) = effect_gate.as_ref() else {
+            return EffectDecision::Allow;
+        };
+        match gate_bindings
+            .paragon_modding_effect_gate_guest()
+            .call_on_effect_apply(store, req)
+        {
+            Ok(decision) => effect_decision_from_wit(decision),
+            Err(err) => {
+                let msg = format!("trap during on_effect_apply: {err:#}");
+                bevy_log::error!("[mod:{}] {msg}", self.mod_id);
+                guard.faulted = Some(msg);
+                EffectDecision::Allow
+            }
+        }
+    }
+}
+
 /// Releases every host override, Scaleform movie/handler, modal keymap, option section, hook, and spawned entity owned by `mod_id`.
 pub(crate) fn cleanup_mod_resources(world: &mut World, mod_id: &str, owned: &OwnedModHandles) {
     if let Some(mut hooks) = world.get_resource_mut::<ModHooks>() {
         if owned.has_command_gate {
             hooks.remove_command_gate(mod_id);
+        }
+        if owned.has_effect_gate {
+            hooks.remove_effect_gate(mod_id);
         }
         if owned.set_damage_scale {
             hooks.set_damage_scale_factor(mod_id, 1.0);
@@ -904,14 +1006,5 @@ pub(crate) fn cleanup_mod_resources(world: &mut World, mod_id: &str, owned: &Own
         for id in &owned.fscommand_handler_ids {
             sf.remove_fscommand_handler(id);
         }
-    }
-    let mut query = world.query::<(Entity, &ModOwnedEntity)>();
-    let to_despawn: Vec<Entity> = query
-        .iter(world)
-        .filter(|(_, owner)| owner.mod_id == mod_id)
-        .map(|(entity, _)| entity)
-        .collect();
-    for entity in to_despawn {
-        let _ = world.despawn(entity);
     }
 }

@@ -61,6 +61,43 @@ pub fn spawn_mod_visual_effect(
     id
 }
 
+/// Applies an arbitrary gameplay effect to `target` through the full rules pipeline (`apply_effect_on_object`),
+/// returning the allocated effect ID.
+#[allow(clippy::too_many_arguments)]
+pub fn apply_mod_effect(
+    game: &mut Game<'_>,
+    target: u32,
+    creator: u32,
+    effect_type: i32,
+    duration_type: i32,
+    duration_secs: f32,
+    ability_id: i32,
+    ints: &[i32],
+    floats: &[f32],
+    strings: &[String],
+) -> i32 {
+    let mut e = super::record::new_effect(game.world, game.tables, effect_type, creator);
+    e.duration_type = duration_type;
+    e.duration_ms = if duration_type == DURATION_TEMPORARY && duration_secs.is_finite() && duration_secs > 0.0 {
+        (duration_secs * 1000.0).round() as i32
+    } else {
+        0
+    };
+    e.ability = ability_id;
+    if !ints.is_empty() {
+        e.script.set_ints(ints.to_vec());
+    }
+    if !floats.is_empty() {
+        e.script.set_floats(floats.to_vec());
+    }
+    if !strings.is_empty() {
+        e.script.set_strings(strings.to_vec());
+    }
+    let id = e.id;
+    super::life::apply_effect_on_object(game, target, e);
+    id
+}
+
 /// Removes a previously spawned visual effect on `target` by `vfx_row` and optional `tag` (`ability` slot).
 pub fn remove_mod_visual_effect(game: &mut Game<'_>, target: u32, vfx_row: i32, tag: Option<i32>) {
     let matches = |e: &super::EffectData| {

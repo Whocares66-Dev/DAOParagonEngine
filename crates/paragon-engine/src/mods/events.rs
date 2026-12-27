@@ -5,10 +5,9 @@ use std::sync::Arc;
 use bevy::prelude::*;
 use paragon_assets::Index;
 use paragon_core::modding::ModCoreEvents;
-use paragon_core::tables::TABLE_PROPERTIES;
 use paragon_core::world::game::Data;
 use paragon_data::tables::Tables;
-use paragon_plugin::combat::{ClassMeta, ModTableProvider, ModTables, PropertyMeta, TABLE_RULES_CLASSES};
+use paragon_plugin::combat::{ModTableProvider, ModTables};
 use paragon_plugin::hooks::{
     AreaChanged, CombatStateChanged, CommandEnded, CooldownStarted, CreatureDied, DamageDealt, DialogueLine,
     EffectApplied, EffectRemoved, GameLoaded, SpellCast,
@@ -17,7 +16,7 @@ use paragon_plugin::hooks::{
 use crate::conversation::dialogue::talks::Talks;
 use crate::world::level::Install;
 
-/// Owned `ModTableProvider` that serves 2DA and talk-table reads directly from `Install` + `Talks`.
+/// Owned `ModTableProvider` that serves 2DA, animation clip lengths, and talk-table reads directly from `Install` + `Talks`.
 struct OwnedTableProvider {
     install: Arc<Index>,
     talks: Talks,
@@ -31,6 +30,10 @@ impl OwnedTableProvider {
 
 impl Data for OwnedTableProvider {
     crate::scripting::install_data::forward_tables!(reader());
+
+    fn animation_length(&self, appearance: i32, gender: i32, row: i32) -> Option<f32> {
+        self.reader().animation_length(appearance, gender, row)
+    }
 }
 
 impl ModTableProvider for OwnedTableProvider {
@@ -44,73 +47,6 @@ impl ModTableProvider for OwnedTableProvider {
 
     fn worksheet_rows(&self, table: i32) -> Vec<i32> {
         self.install.worksheet_rows(table).unwrap_or_default()
-    }
-
-    fn property_table(&self) -> Vec<PropertyMeta> {
-        let data = self.reader();
-        let mut out = Vec::new();
-        for row in self.install.worksheet_rows(TABLE_PROPERTIES).unwrap_or_default() {
-            let name_ref = data.m2da_int(TABLE_PROPERTIES, "NameStrID", row, "");
-            let stat_name = data.m2da_string(TABLE_PROPERTIES, "Stat", row, "");
-            if name_ref.is_none() && stat_name.is_none() {
-                continue;
-            }
-            let label = name_ref
-                .and_then(|r| u32::try_from(r).ok())
-                .filter(|&r| r > 0)
-                .and_then(|r| self.talks.string(r))
-                .filter(|s| !s.is_empty())
-                .or(stat_name)
-                .unwrap_or_default();
-            if label.is_empty() {
-                continue;
-            }
-            let precision = data.m2da_int(TABLE_PROPERTIES, "Precision", row, "").unwrap_or(0);
-            let ui_mapping = data.m2da_int(TABLE_PROPERTIES, "UIMapping", row, "").unwrap_or(0);
-            out.push(PropertyMeta {
-                id: row,
-                label,
-                precision,
-                ui_mapping,
-            });
-        }
-        out
-    }
-
-    fn class_table(&self) -> Vec<ClassMeta> {
-        let data = self.reader();
-        let mut out = Vec::new();
-        for row in self.install.worksheet_rows(TABLE_RULES_CLASSES).unwrap_or_default() {
-            let name_ref = data.m2da_int(TABLE_RULES_CLASSES, "NameStrRef", row, "");
-            let fallback_label = data.m2da_string(TABLE_RULES_CLASSES, "Label", row, "");
-            if name_ref.is_none() && fallback_label.is_none() {
-                continue;
-            }
-            let name = name_ref
-                .and_then(|r| u32::try_from(r).ok())
-                .filter(|&r| r > 0)
-                .and_then(|r| self.talks.string(r))
-                .filter(|s| !s.is_empty())
-                .or(fallback_label)
-                .unwrap_or_default();
-            let base_class = data.m2da_int(TABLE_RULES_CLASSES, "BaseClass", row, "").unwrap_or(0);
-            let starting_ability = data
-                .m2da_int(TABLE_RULES_CLASSES, "StartingAbility1", row, "")
-                .unwrap_or(0);
-            let icon = data
-                .m2da_string(TABLE_RULES_CLASSES, "Icon", row, "")
-                .unwrap_or_default();
-            if !name.is_empty() || starting_ability > 0 {
-                out.push(ClassMeta {
-                    id: row,
-                    name,
-                    base_class,
-                    starting_ability,
-                    icon,
-                });
-            }
-        }
-        out
     }
 }
 
@@ -475,8 +411,14 @@ fn owned_table_provider_reads_sparse_dlc_rows_beyond_fixed_bounds() {
         make_gda(
             &["ID", "Worksheet"],
             &[
-                &[Cell::Int(i64::from(TABLE_PROPERTIES)), Cell::Text("properties".into())],
-                &[Cell::Int(i64::from(TABLE_RULES_CLASSES)), Cell::Text("cla_data".into())],
+                &[
+                    Cell::Int(i64::from(paragon_core::tables::TABLE_PROPERTIES)),
+                    Cell::Text("properties".into()),
+                ],
+                &[
+                    Cell::Int(i64::from(paragon_plugin::combat::TABLE_RULES_CLASSES)),
+                    Cell::Text("cla_data".into()),
+                ],
             ],
         ),
     );
@@ -513,13 +455,24 @@ fn owned_table_provider_reads_sparse_dlc_rows_beyond_fixed_bounds() {
         talks: Talks::new(index.clone()),
         install: index,
     };
-    let props = provider.property_table();
-    assert_eq!(props.len(), 1);
-    assert_eq!((props[0].id, props[0].label.as_str()), (250, "MOD_CUSTOM_STAT"));
-
-    let classes = provider.class_table();
-    assert_eq!(classes.len(), 1);
-    assert_eq!((classes[0].id, classes[0].name.as_str()), (20_001, "GUARDIAN"));
+    let tables = ModTables::new(Arc::new(provider));
+    assert_eq!(tables.worksheet_rows(paragon_core::tables::TABLE_PROPERTIES), vec![250]);
+    assert_eq!(
+        tables
+            .m2da_string(paragon_core::tables::TABLE_PROPERTIES, "Stat", 250)
+            .as_deref(),
+        Some("MOD_CUSTOM_STAT")
+    );
+    assert_eq!(
+        tables.worksheet_rows(paragon_plugin::combat::TABLE_RULES_CLASSES),
+        vec![20_001]
+    );
+    assert_eq!(
+        tables
+            .m2da_string(paragon_plugin::combat::TABLE_RULES_CLASSES, "Label", 20_001)
+            .as_deref(),
+        Some("GUARDIAN")
+    );
 }
 
 /// Inline dialogue text (`Talks::npc_text`) reaches mods via [`DialogueLine`], and bumping

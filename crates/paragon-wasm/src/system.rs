@@ -7,7 +7,7 @@
 
 use std::any::TypeId;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -23,6 +23,7 @@ use bevy_input::ButtonInput;
 use bevy_input::keyboard::KeyCode;
 use bevy_state::state::State;
 use paragon_core::modding::{EffectClockControl, ModHooks};
+use paragon_core::world::plots::Plots;
 use paragon_core::world::properties::set::CreatureProperties;
 use paragon_core::world::state::object_table::Objects;
 use paragon_plugin::actions::ModActions;
@@ -35,9 +36,9 @@ use paragon_plugin::world_draw::ModWorldDraw;
 use paragon_types::GameMode;
 
 use crate::abi::types::{self, CapabilityFlags as Cap, SystemRunCondition as Cond};
-use crate::ecs::{HostEngineAdapter, ModComponents, ModSharedResources, WasmEventInbox, WasmInputFrame};
+use crate::ecs::{HostEngineAdapter, ModSharedResources, WasmEventInbox, WasmInputFrame};
 use crate::host::{RegisteredWasmSystem, with_parallel_world};
-use crate::reflect_ecs::{ModReflectPolicy, is_custom_mod_type, resolve_type_registration};
+use crate::reflect_ecs::resolve_type_registration;
 use crate::runtime::{WasmInstanceInner, cleanup_mod_resources};
 
 /// Schedule tag applied to all dynamically installed WASM mod systems and their support snapshotters
@@ -51,13 +52,7 @@ pub struct WasmModSystemsSet;
 #[derive(Clone, Debug, Default)]
 pub struct ResolvedSystemAccess {
     pub read_resources: BTreeMap<TypeId, ComponentId>,
-    pub write_resources: BTreeMap<TypeId, ComponentId>,
     pub read_components: BTreeMap<TypeId, ComponentId>,
-    pub write_components: BTreeMap<TypeId, ComponentId>,
-    pub read_custom_resources: BTreeSet<String>,
-    pub write_custom_resources: BTreeSet<String>,
-    pub read_custom_components: BTreeSet<String>,
-    pub write_custom_components: BTreeSet<String>,
     pub capabilities: types::CapabilityFlags,
     /// True when the system declared `CapabilityFlags::COMBAT_QUERY`, granting non-exclusive read-only
     /// `&World` access (`set.read_all()`) while routing all host writes through deferred `CommandQueue`.
@@ -66,51 +61,11 @@ pub struct ResolvedSystemAccess {
 
 impl ResolvedSystemAccess {
     pub fn can_read_resource(&self, type_id: TypeId) -> Option<ComponentId> {
-        self.write_resources
-            .get(&type_id)
-            .or_else(|| self.read_resources.get(&type_id))
-            .copied()
-    }
-
-    pub fn can_write_resource(&self, type_id: TypeId) -> Option<ComponentId> {
-        self.write_resources.get(&type_id).copied()
+        self.read_resources.get(&type_id).copied()
     }
 
     pub fn can_read_component(&self, type_id: TypeId) -> Option<ComponentId> {
-        self.write_components
-            .get(&type_id)
-            .or_else(|| self.read_components.get(&type_id))
-            .copied()
-    }
-
-    pub fn can_write_component(&self, type_id: TypeId) -> Option<ComponentId> {
-        self.write_components.get(&type_id).copied()
-    }
-
-    pub fn can_read_custom_resource(&self, key: &str) -> bool {
-        self.write_custom_resources.contains(key)
-            || self.read_custom_resources.contains(key)
-            || self.write_custom_resources.contains("*")
-            || self.read_custom_resources.contains("*")
-    }
-
-    pub fn can_write_custom_resource(&self, key: &str) -> bool {
-        self.write_custom_resources.contains(key) || self.write_custom_resources.contains("*")
-    }
-
-    pub fn can_read_custom_component(&self, key: &str) -> bool {
-        self.write_custom_components.contains(key)
-            || self.read_custom_components.contains(key)
-            || self.write_custom_components.contains("*")
-            || self.read_custom_components.contains("*")
-    }
-
-    pub fn can_write_custom_component(&self, key: &str) -> bool {
-        self.write_custom_components.contains(key) || self.write_custom_components.contains("*")
-    }
-
-    pub fn has_mod_components_read(&self) -> bool {
-        !self.read_custom_components.is_empty() || !self.write_custom_components.is_empty()
+        self.read_components.get(&type_id).copied()
     }
 }
 
@@ -158,9 +113,8 @@ impl WasmBevySystem {
     }
 }
 
-/// Resolves a [`RegisteredWasmSystem`]'s declared reflected type paths and capabilities against
-/// `AppTypeRegistry` and `ModReflectPolicy`, returning the exact Bevy [`FilteredAccessSet`]
-/// and runtime validation table.
+/// Resolves a [`RegisteredWasmSystem`]'s declared reflected read paths and capabilities against
+/// `AppTypeRegistry`, returning the exact Bevy [`FilteredAccessSet`] and runtime validation table.
 pub(crate) fn resolve_and_build_access(
     world: &mut World,
     mod_id: &str,
@@ -173,19 +127,13 @@ pub(crate) fn resolve_and_build_access(
         ..ResolvedSystemAccess::default()
     };
     let mut set = FilteredAccessSet::default();
+    let registry_arc = world.get_resource_or_init::<AppTypeRegistry>().0.clone();
+
     if world_read_all {
         // Non-exclusive read-only access to the full World (runs in parallel with all other readers).
-        // All writes during this system execute via deferred `CommandQueue` so no mutable World borrow occurs.
+        // All capability writes execute via deferred `CommandQueue` so no mutable World borrow occurs.
         set.read_all();
-        // Still resolve declared read-only reflected resource/component IDs for host validation.
-        // Direct in-place writes (`write_resources`/`write_components`) are disallowed under `set.read_all()`;
-        // capability writes (`ACTIONS`, `HOOKS`, `SCALEFORM`, etc.) automatically defer through `CommandQueue`.
-        let registry_arc = world.get_resource_or_init::<AppTypeRegistry>().0.clone();
         for path in &spec.read_resources {
-            if is_custom_mod_type(path) {
-                resolved.read_custom_resources.insert(path.clone());
-                continue;
-            }
             let lookup = {
                 let registry = registry_arc.read();
                 resolve_type_registration(&registry, path).and_then(|reg| {
@@ -198,17 +146,7 @@ pub(crate) fn resolve_and_build_access(
                 resolved.read_resources.insert(type_id, comp_id);
             }
         }
-        for path in &spec.write_resources {
-            bevy_log::warn!(
-                "[mod:{mod_id}] system {:?} declared write_resource({path:?}) alongside COMBAT_QUERY; direct ECS writes are disabled in read-all systems",
-                spec.name
-            );
-        }
         for path in &spec.read_components {
-            if is_custom_mod_type(path) {
-                resolved.read_custom_components.insert(path.clone());
-                continue;
-            }
             let lookup = {
                 let registry = registry_arc.read();
                 resolve_type_registration(&registry, path)
@@ -219,36 +157,22 @@ pub(crate) fn resolve_and_build_access(
                 resolved.read_components.insert(type_id, comp_id);
             }
         }
-        for path in &spec.write_components {
-            bevy_log::warn!(
-                "[mod:{mod_id}] system {:?} declared write_component({path:?}) alongside COMBAT_QUERY; direct ECS writes are disabled in read-all systems",
-                spec.name
-            );
-        }
         if spec.capabilities.contains(Cap::INPUT) {
             let frame_id = world.register_component::<WasmInputFrame>();
             resolved.read_resources.insert(TypeId::of::<WasmInputFrame>(), frame_id);
         }
         return (resolved, set);
     }
+
     let mut comp_filter = FilteredAccess::default();
     let mut has_comp_access = false;
 
-    // Reflection metadata & write policy are always read-only during `Update`.
+    // Reflection metadata is always read-only during `Update`.
     let atr_id = world.register_component::<AppTypeRegistry>();
     set.add_resource_read(atr_id);
-    let policy_id = world.register_component::<ModReflectPolicy>();
-    set.add_resource_read(policy_id);
-
-    let registry_arc = world.get_resource_or_init::<AppTypeRegistry>().0.clone();
-    let policy = world.get_resource_or_init::<ModReflectPolicy>().clone();
 
     // 1. Declared resource reads.
     for path in &spec.read_resources {
-        if is_custom_mod_type(path) {
-            resolved.read_custom_resources.insert(path.clone());
-            continue;
-        }
         let lookup = {
             let registry = registry_arc.read();
             resolve_type_registration(&registry, path).and_then(|reg| {
@@ -268,44 +192,8 @@ pub(crate) fn resolve_and_build_access(
         }
     }
 
-    // 2. Declared resource writes.
-    for path in &spec.write_resources {
-        if is_custom_mod_type(path) {
-            resolved.write_custom_resources.insert(path.clone());
-            continue;
-        }
-        let lookup = {
-            let registry = registry_arc.read();
-            resolve_type_registration(&registry, path).and_then(|reg| {
-                reg.data::<ReflectResource>()?;
-                reg.data::<ReflectComponent>().cloned().map(|rc| (reg.type_id(), rc))
-            })
-        };
-        if let Some((type_id, reflect_comp)) = lookup {
-            if policy.is_resource_writable(type_id) {
-                let comp_id = reflect_comp.register_component(world);
-                set.add_resource_write(comp_id);
-                resolved.write_resources.insert(type_id, comp_id);
-            } else {
-                bevy_log::warn!(
-                    "[mod:{mod_id}] system {:?} requested write_resource({path:?}), which is read-only by policy",
-                    spec.name
-                );
-            }
-        } else {
-            bevy_log::warn!(
-                "[mod:{mod_id}] system {:?} declared write_resource({path:?}), which is not a registered reflected Resource",
-                spec.name
-            );
-        }
-    }
-
-    // 3. Declared component reads.
+    // 2. Declared component reads.
     for path in &spec.read_components {
-        if is_custom_mod_type(path) {
-            resolved.read_custom_components.insert(path.clone());
-            continue;
-        }
         let lookup = {
             let registry = registry_arc.read();
             resolve_type_registration(&registry, path)
@@ -322,56 +210,6 @@ pub(crate) fn resolve_and_build_access(
                 spec.name
             );
         }
-    }
-
-    // 4. Declared component writes.
-    for path in &spec.write_components {
-        if is_custom_mod_type(path) {
-            resolved.write_custom_components.insert(path.clone());
-            continue;
-        }
-        let lookup = {
-            let registry = registry_arc.read();
-            resolve_type_registration(&registry, path)
-                .and_then(|reg| reg.data::<ReflectComponent>().cloned().map(|rc| (reg.type_id(), rc)))
-        };
-        if let Some((type_id, reflect_comp)) = lookup {
-            let comp_id = reflect_comp.register_component(world);
-            if policy.is_component_writable(type_id, world.components()) {
-                comp_filter.add_write(comp_id);
-                has_comp_access = true;
-                resolved.write_components.insert(type_id, comp_id);
-            } else {
-                bevy_log::warn!(
-                    "[mod:{mod_id}] system {:?} requested write_component({path:?}), which is read-only or immutable",
-                    spec.name
-                );
-            }
-        } else {
-            bevy_log::warn!(
-                "[mod:{mod_id}] system {:?} declared write_component({path:?}), which is not a registered reflected Component",
-                spec.name
-            );
-        }
-    }
-
-    // Custom mod storage accesses.
-    if !resolved.write_custom_resources.is_empty() {
-        let id = world.register_component::<ModSharedResources>();
-        set.add_resource_write(id);
-    } else if !resolved.read_custom_resources.is_empty() {
-        let id = world.register_component::<ModSharedResources>();
-        set.add_resource_read(id);
-    }
-
-    if !resolved.write_custom_components.is_empty() {
-        let id = world.register_component::<ModComponents>();
-        comp_filter.add_write(id);
-        has_comp_access = true;
-    } else if !resolved.read_custom_components.is_empty() {
-        let id = world.register_component::<ModComponents>();
-        comp_filter.add_read(id);
-        has_comp_access = true;
     }
 
     // Run-condition resource reads.
@@ -401,6 +239,8 @@ pub(crate) fn resolve_and_build_access(
     if caps.contains(Cap::OBJECTS) {
         let objs_id = world.register_component::<Objects>();
         set.add_resource_read(objs_id);
+        let plots_id = world.register_component::<Plots>();
+        set.add_resource_read(plots_id);
         let props_id = world.register_component::<CreatureProperties>();
         comp_filter.add_read(props_id);
         has_comp_access = true;
@@ -444,6 +284,10 @@ pub(crate) fn resolve_and_build_access(
     }
     if caps.contains(Cap::WORLD_DRAW) {
         let id = world.register_component::<ModWorldDraw>();
+        set.add_resource_write(id);
+    }
+    if caps.contains(Cap::SHARED_STATE) {
+        let id = world.register_component::<ModSharedResources>();
         set.add_resource_write(id);
     }
     if caps.contains(Cap::SCALEFORM) {

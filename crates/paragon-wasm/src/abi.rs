@@ -19,7 +19,19 @@ pub mod command_gate_abi {
     });
 }
 
+/// Optional `effect-gate-hook` export bindings sharing `types` with [`ParagonMod`].
+pub mod effect_gate_abi {
+    wasmtime::component::bindgen!({
+        path: "../../wit",
+        world: "effect-gate-hook",
+        with: {
+            "paragon:modding/types": crate::abi::types,
+        },
+    });
+}
+
 pub use command_gate_abi::CommandGateHook;
+pub use effect_gate_abi::EffectGateHook;
 pub use exports::paragon::modding::guest;
 pub use paragon::modding::{
     host_actions, host_assets, host_camera, host_combat, host_ecs, host_events, host_hooks, host_hud, host_log,
@@ -27,9 +39,10 @@ pub use paragon::modding::{
 };
 
 use bevy_color::Color;
-use paragon_core::modding::{CommandDecision, CommandSource};
+use paragon_core::modding::{CommandDecision, CommandSource, EffectDecision};
 use paragon_math::math::Vec3;
 use paragon_plugin::ModStage;
+use paragon_plugin::actions::{EffectSpec, LocalVarValue};
 use paragon_plugin::combat::{AbilityInfo, AttackApproach};
 use paragon_plugin::gui::{ScaleformScaleMode, ScaleformValue};
 use paragon_plugin::options::{
@@ -143,6 +156,43 @@ pub(crate) fn command_decision_from_wit(decision: types::CommandDecision) -> Com
         types::CommandDecision::Allow => CommandDecision::Allow,
         types::CommandDecision::Block => CommandDecision::Block,
         types::CommandDecision::HoldConjure => CommandDecision::HoldConjure,
+    }
+}
+
+pub(crate) fn effect_decision_from_wit(decision: types::EffectDecision) -> EffectDecision {
+    match decision {
+        types::EffectDecision::Allow => EffectDecision::Allow,
+        types::EffectDecision::Block => EffectDecision::Block,
+        types::EffectDecision::Modify(m) => EffectDecision::Modify {
+            amount: m.amount,
+            duration_ms: m
+                .duration_secs
+                .filter(|s| s.is_finite() && *s >= 0.0)
+                .map(|s| (s * 1000.0).round() as i32),
+        },
+    }
+}
+
+pub(crate) fn local_value_from_wit(val: types::LocalValue) -> LocalVarValue {
+    match val {
+        types::LocalValue::IntVal(v) => LocalVarValue::Int(v),
+        types::LocalValue::FloatVal(v) => LocalVarValue::Float(v),
+        types::LocalValue::StrVal(v) => LocalVarValue::String(v),
+        types::LocalValue::ObjVal(v) => LocalVarValue::Object(v),
+    }
+}
+
+pub(crate) fn effect_spec_from_wit(spec: types::EffectSpec) -> EffectSpec {
+    EffectSpec {
+        target: spec.target,
+        creator: spec.creator,
+        effect_type: spec.effect_type,
+        duration_type: spec.duration_type,
+        duration_secs: spec.duration_secs,
+        ability_id: spec.ability_id,
+        ints: spec.ints,
+        floats: spec.floats,
+        strings: spec.strings,
     }
 }
 

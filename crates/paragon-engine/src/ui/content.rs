@@ -550,10 +550,7 @@ mod tests {
         cam.mark_placed_for_test();
         cam.rig.fov = 55.0;
         app.insert_resource(cam)
-            .insert_resource(crate::ui::loadscreen::LoadScreen::default())
-            .register_type::<crate::camera::GameCamera>()
-            .register_type::<crate::ui::loadscreen::Kind>()
-            .register_type::<crate::ui::loadscreen::LoadScreen>();
+            .insert_resource(crate::ui::loadscreen::LoadScreen::default());
 
         load_discovered_mods(app.world_mut());
         assert_eq!(

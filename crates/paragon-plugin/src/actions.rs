@@ -4,6 +4,29 @@
 use bevy_ecs::resource::Resource;
 use paragon_math::math::Vec3;
 
+/// Typed value stored in an object's `ScriptState::locals` table via [`ModAction::SetLocalVar`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum LocalVarValue {
+    Int(i32),
+    Float(f32),
+    String(String),
+    Object(u32),
+}
+
+/// Specification of a gameplay effect applied through the full rules pipeline (`apply_effect_on_object`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EffectSpec {
+    pub target: u32,
+    pub creator: u32,
+    pub effect_type: i32,
+    pub duration_type: i32,
+    pub duration_secs: f32,
+    pub ability_id: i32,
+    pub ints: Vec<i32>,
+    pub floats: Vec<f32>,
+    pub strings: Vec<String>,
+}
+
 /// One engine action requested by a mod.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ModAction {
@@ -77,6 +100,42 @@ pub enum ModAction {
         animation_id: i32,
         interruptible: bool,
     },
+    /// Sets a local variable on `object`'s `ScriptState` (updating lookup index and save dirty bit).
+    SetLocalVar {
+        object: u32,
+        name: String,
+        value: LocalVarValue,
+    },
+    /// Sets a plot flag through the full plot pipeline (plot script, map assists, journal, codex).
+    SetPlotFlag {
+        plot: String,
+        flag: i32,
+        value: bool,
+        call_script: bool,
+    },
+    /// Applies a gameplay effect (damage, heal, stun, buff, debuff, etc.) through `apply_effect_on_object`.
+    ApplyEffect(EffectSpec),
+    /// Spawns a creature/placeable from a `.utc`/`.utp` template via `create_object`.
+    SpawnObject {
+        object_type: i32,
+        template: String,
+        position: Vec3,
+        facing: f32,
+        override_script: String,
+    },
+    /// Destroys a game object through vanilla `DestroyObject` semantics (`delay_ms` in milliseconds).
+    DestroyObject { object: u32, delay_ms: i32 },
+    /// Creates `count` items from `resref` (`.uti`) in `target`'s inventory.
+    GiveItem {
+        target: u32,
+        resref: String,
+        count: i32,
+        tag: String,
+    },
+    /// Grants (`granted = true`) or removes (`granted = false`) an ability on `creature`.
+    SetAbility { creature: u32, ability: i32, granted: bool },
+    /// Executes a compiled `.ncs` script with `OBJECT_SELF = target`.
+    RunScript { script: String, target: u32 },
 }
 
 /// Buffered engine actions flushed by the mod host after [`crate::ModStage::PreWorldTick`] and
@@ -208,6 +267,72 @@ impl ModActions {
             creature,
             animation_id,
             interruptible,
+        });
+    }
+
+    pub fn set_local_var(&mut self, object: u32, name: impl Into<String>, value: LocalVarValue) {
+        self.push(ModAction::SetLocalVar {
+            object,
+            name: name.into(),
+            value,
+        });
+    }
+
+    pub fn set_plot_flag(&mut self, plot: impl Into<String>, flag: i32, value: bool, call_script: bool) {
+        self.push(ModAction::SetPlotFlag {
+            plot: plot.into(),
+            flag,
+            value,
+            call_script,
+        });
+    }
+
+    pub fn apply_effect(&mut self, spec: EffectSpec) {
+        self.push(ModAction::ApplyEffect(spec));
+    }
+
+    pub fn spawn_object(
+        &mut self,
+        object_type: i32,
+        template: impl Into<String>,
+        position: Vec3,
+        facing: f32,
+        override_script: impl Into<String>,
+    ) {
+        self.push(ModAction::SpawnObject {
+            object_type,
+            template: template.into(),
+            position,
+            facing,
+            override_script: override_script.into(),
+        });
+    }
+
+    pub fn destroy_object(&mut self, object: u32, delay_ms: i32) {
+        self.push(ModAction::DestroyObject { object, delay_ms });
+    }
+
+    pub fn give_item(&mut self, target: u32, resref: impl Into<String>, count: i32, tag: impl Into<String>) {
+        self.push(ModAction::GiveItem {
+            target,
+            resref: resref.into(),
+            count,
+            tag: tag.into(),
+        });
+    }
+
+    pub fn set_ability(&mut self, creature: u32, ability: i32, granted: bool) {
+        self.push(ModAction::SetAbility {
+            creature,
+            ability,
+            granted,
+        });
+    }
+
+    pub fn run_script(&mut self, script: impl Into<String>, target: u32) {
+        self.push(ModAction::RunScript {
+            script: script.into(),
+            target,
         });
     }
 

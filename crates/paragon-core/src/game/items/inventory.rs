@@ -35,9 +35,9 @@ pub(crate) use query::{
     backpack_then_plot, count_of, held, held_by_tag, held_iter, is_placeable, location_items, possessor,
     stored_equipment, stored_in,
 };
+pub use removal::for_script_destroy_object;
 pub(crate) use removal::{
-    consume_one, for_script_destroy_object, for_script_remove_items_by_tag, remove_by_tag, remove_item, take_count,
-    take_item,
+    consume_one, for_script_remove_items_by_tag, remove_by_tag, remove_item, take_count, take_item,
 };
 pub use templates::{LOCALIZED_NAME, UNREAD_ITEM_NAME, create_items, read_fields};
 pub(crate) use templates::{copy_from, items_from_template, make_item};

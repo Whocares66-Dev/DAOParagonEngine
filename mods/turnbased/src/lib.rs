@@ -18,8 +18,8 @@ use paragon_mod_sdk::engine::{
 };
 use paragon_mod_sdk::i18n::Catalog;
 use paragon_mod_sdk::{
-    AbilityInfo, CommandDecision, CommandSource, KeyChord, ModStage, OptionEntry, OptionSection, OptionsColumn,
-    OptionsTab, ParagonWasmMod, ScaleformValue, SystemRunCondition, SystemSpec, actions, camera, combat, ecs, events,
+    CommandDecision, CommandGateRequest, KeyChord, ModStage, OptionEntry, OptionSection, OptionsColumn, OptionsTab,
+    ParagonWasmMod, ScaleformValue, SystemRunCondition, SystemSpec, actions, camera, combat, ecs, events,
     export_paragon_mod, hooks, hud, options, schedule,
 };
 
@@ -434,17 +434,15 @@ impl ParagonWasmMod for TurnBasedMod {
         tools::handle_remote_tool(&mut self.machine, &self.catalog, name, args_json)
     }
 
-    fn on_command_gate(
-        &mut self,
-        object: u32,
-        command_kind: i32,
-        source: CommandSource,
-        ability: Option<&AbilityInfo>,
-        ranged: bool,
-        target: u32,
-    ) -> CommandDecision {
-        self.machine
-            .evaluate_command(object, command_kind, source, ability, ranged, target)
+    fn on_command_gate(&mut self, req: &CommandGateRequest) -> CommandDecision {
+        self.machine.evaluate_command(
+            req.object,
+            req.command_kind,
+            req.source,
+            req.ability.as_ref(),
+            req.ranged,
+            req.target,
+        )
     }
 }
 

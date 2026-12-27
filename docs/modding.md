@@ -1,6 +1,6 @@
 # Paragon Modding Guide (WASM + Reflection-Driven Bevy ECS)
 
-Paragon supports portable, sandboxed **WebAssembly Component Model (`.wasm`)** mods that plug directly into Paragon's Bevy ECS schedule, entities, reflected components and resources, dynamic mod components, Scaleform UI, options/keybindings, camera director, and asset override layering.
+Paragon supports portable, sandboxed **WebAssembly Component Model (`.wasm`)** mods that plug directly into Paragon's Bevy ECS schedule, read-only reflected components and resources, cross-mod shared state, engine action/hook coordinators, Scaleform UI, options/keybindings, camera director, and asset override layering.
 
 A single compiled `.wasm` mod runs identically on macOS (Apple Silicon / Intel), Windows x64, and Linux x64 without recompiling `paragon`. Every mod system runs as a real non-exclusive Bevy `System` (`SystemAccess::Shared(FilteredAccessSet)`)—never a `&mut World` barrier—so Bevy's multi-threaded scheduler executes non-conflicting mod and engine systems in parallel, and traps or runaway loops are isolated and automatically cleaned up without crashing the game.
 
@@ -90,8 +90,7 @@ impl ParagonWasmMod for MyMod {
             SystemSpec::new("tick", ModStage::PostWorldTick)
                 .read_resource("ActiveHero")
                 .read_component("Place")
-                .write_component("my_mod:tag")
-                .with_capabilities(CapabilityFlags::OBJECTS | CapabilityFlags::COMMANDS),
+                .with_capabilities(CapabilityFlags::OBJECTS | CapabilityFlags::SHARED_STATE),
         );
         log::info("my_mod initialized");
     }
@@ -101,7 +100,7 @@ impl ParagonWasmMod for MyMod {
             let hero_id: Option<u32> = ecs::get_resource("ActiveHero");
             if let Some(hero) = hero_id.and_then(ecs::entity_from_object) {
                 if let Some(place) = ecs::get_component::<PlaceView>(hero, "Place") {
-                    let _ = ecs::set_component(hero, "my_mod:tag", &format!("area:{}", place.area));
+                    ecs::set_shared("my_mod:area", &place.area);
                     let _ = place.position;
                 }
             }
@@ -128,21 +127,14 @@ This compiles each mod with `cargo build --target wasm32-wasip2 --release` (with
 
 ## 3. Reflection-Driven Bevy ECS & Parallel Scheduling
 
-Engine ECS data structures (`Object`, `Place`, `CreatureData`, `Placeable`, `Trigger`, `Waypoint`, `WorldClock`, `ActiveHero`, `PartyData`, `State<GameMode>`, `GameCamera`, `LoadScreen`, `WasmInputFrame`, etc.) are exposed **automatically** through Bevy's `Reflect` + `AppTypeRegistry` with zero hand-mirrored WIT boilerplate. Any new reflected `Component` or `Resource` registered in `paragon-core` or `paragon-engine` becomes immediately discoverable and usable by mods.
+Engine ECS data structures (`Object`, `Place`, `CreatureData`, `Orders`, `Effects`, `Abilities`, `Holdings`, `ItemData`, `ScriptState`, `Placeable`, `Trigger`, `Waypoint`, `WorldClock`, `ActiveHero`, `PartyData`, `State<GameMode>`, `GameCamera`, `LoadScreen`, `WasmInputFrame`, etc.) are exposed **automatically** through Bevy's `Reflect` + `AppTypeRegistry` with zero hand-mirrored WIT boilerplate. Any new reflected `Component` or `Resource` registered in `paragon-core` or `paragon-engine` becomes immediately discoverable and usable by mods.
 
-### Unified Component & Resource Naming
+### Read-Only Reflected ECS, Shared Mod State & Introspection
 
-Every `host-ecs` call accepts both native reflected Bevy types and dynamic mod types through one unified API:
-
-- **Native Bevy reflected types** (full Rust path or unique short name, e.g. `"Place"`, `"paragon_core::world::state::object::place::Place"`, `"WorldClock"`, `"State<GameMode>"`, `"GameCamera"`): resolved once against `AppTypeRegistry` into Bevy `ComponentId`s and registered into each system's non-exclusive `FilteredAccessSet`.
-- **Dynamic mod types** (namespaced with a single `:`, e.g. `"photo_cam:state"`, `"turn_based:combatant"`, `"photo_cam:active"`): stored on real Bevy entities (`ModComponents`) or `ModSharedResources` as JSON payloads and automatically cleaned up on despawn/unload.
-
-### Read / Write Policy & Introspection
-
-- **Introspection**: Call `ecs::list_types()` to enumerate all reflected components and resources, and `ecs::describe_type("Place")` to fetch a JSON schema listing the type's kind, fields, enum variants, and writability.
-- **Reads**: Any reflected `Component` or `Resource` registered in `AppTypeRegistry` can be declared in `read_component(...)` / `read_resource(...)` and deserialized with `ecs::get_component::<T>` / `ecs::get_resource::<T>`.
-- **Component writes**: Mutable reflected components (such as `Place` or `Waypoint`) can be updated in-place via `ecs::set_component` or nested field path patching (`ecs::patch_component(entity, "Place", "position.z", &42.5)`) inside parallel `Update` systems, respecting Bevy change detection.
-- **Resource writes**: Engine singleton resources (`WorldClock`, `State<GameMode>`, `GameCamera`, `LoadScreen`, `WasmInputFrame`) are read-only by default to protect engine invariants; mutate gameplay/UI state through the composable multi-mod coordinators below or write namespaced `"mod:key"` shared resources.
+- **Introspection**: Call `ecs::list_types()` to enumerate all reflected components and resources, and `ecs::describe_type("Place")` to fetch a JSON schema listing the type's kind, fields, and enum variants.
+- **Read-only native ECS**: Any reflected `Component` or `Resource` registered in `AppTypeRegistry` (matched by full Rust path or unique short name, e.g. `"Place"`, `"WorldClock"`, `"State<GameMode>"`, `"GameCamera"`) can be declared in `read_component(...)` / `read_resource(...)` and deserialized with `ecs::get_component::<T>` / `ecs::ComponentBatch::read` (batched single-FFI read) / `ecs::get_resource::<T>`. Static 2DA (`m2da_*`) and `talk_string` reads are cached automatically inside `paragon-mod-sdk`.
+- **Safe mutations only via engine APIs**: Reflected Bevy components and resources are strictly read-only so mods cannot bypass engine invariants (physics/walk-mesh stamps, perception, script state, combat rules). All gameplay, camera, UI, and world mutations go through the explicit coordinator interfaces below (`host-actions`, `host-hooks`, `host-camera`, `host-hud`, `host-scaleform`, etc.).
+- **Cross-mod shared state**: Mods that want to publish lightweight JSON state to other mods (for example `photocam` publishing `"photo_cam:active"`) declare `CapabilityFlags::SHARED_STATE` and use `ecs::get_shared::<T>` / `ecs::set_shared` / `ecs::remove_shared_state`.
 - **Zero-cost when unused**: If no `.wasm` mods are loaded, `WasmModsPlugin` installs **zero** systems into `Update`.
 
 ### Composable Multi-Mod Coordinators (`CapabilityFlags`)
@@ -152,7 +144,9 @@ Thin hand-curated WIT interfaces remain only for non-reflectable capabilities an
 - `host-schedule`: register named systems on `Startup`, `PreInput`, `InputDispatch`, `PreWorldTick`, `WorldTick`, `PostWorldTick`, `ModeUpdate`, `FrameStep`, `InterfaceUpdate`, `OnSaveCapture`, and `OnSaveRestore` with host-evaluated run conditions (`ALWAYS`, `EXPLORE_OR_COMBAT`, `ON_SAVE_CAPTURE`, `ON_SAVE_RESTORE`).
 - `host-camera` (`ModCameraDirector`): `set_free_view`, `focus_creature`, `pan_to`, `release`.
 - `host-hud` (`ModHudOverrides`, `ModPauseGate`, `ModSpeedOverride`): `set_hide_hud`, `set_suppress_pause_indicator`, `set_pause_intercept`, `set_speed_override`.
-- `host-actions` (`ModActions`, `ScreenshotRequest`): `set_paused`, `take_screenshot`, `clear_commands`, `select_controlled`, `poke_ai`, `queue_attack`, `queue_use_ability`, `queue_move_to_object`, `display_floaty`, `signal_module_event`, `set_cooldown`, `remove_effect_type`, `set_animation_frozen`, `face_target`, `spawn_vfx`, `remove_vfx`, `play_creature_animation`.
+- `host-actions` (`ModActions`, `ScreenshotRequest`): `set_paused`, `take_screenshot`, `clear_commands`, `select_controlled`, `poke_ai`, `queue_attack`, `queue_use_ability`, `queue_move_to_object`, `display_floaty`, `signal_module_event`, `set_cooldown`, `remove_effect_type`, `set_animation_frozen`, `face_target`, `spawn_vfx`, `remove_vfx`, `play_creature_animation`, `set_local_var`, `set_plot_flag`, `apply_effect`, `spawn_object`, `destroy_object`, `give_item`, `set_ability`, `run_script`.
+- `host-hooks` (`ModHooks`, `EffectClockControl`): optional synchronous `command-gate-guest` (`export_paragon_mod!(MyMod, command_gate)`) and `effect-gate-guest` (`export_paragon_mod!(MyMod, effect_gate)`) hooks with zero-overhead atomic enable/disable toggles, damage scaling, script pause suppression, and per-creature effect/regen/cooldown clocks.
+- `host-combat`: `is_hostile`, `attack_approach`, `find_path`, `room_shown`, `request_portrait`, `active_step_timing`, `creature_anim_seconds`.
 - `host-options` (`ModOptionsRegistry`, `ModCoSave`): declarative toggles, choices, global keybinds, modal keymaps patched into `optionsmenu.swf` + persisted to `Settings/mods/<mod_id>.ini` & `KeyBindings.ini`, plus per-save `<save>.cosave.json` co-saves.
 - `host-scaleform` (`ModScaleform`): standalone `.swf` movies (`hide_in_screenshots`), child `.swf` injection (`load_into`), `queue_invoke`, GUI sounds, and synchronous `ExternalInterface` / `fscommand` prefix handlers.
 - `host-events`: per-stage snapshotted typed gameplay events (`damage_dealt`, `spell_cast`, `effect_applied`, `effect_removed`, `creature_died`, `command_ended`, `cooldown_started`, `area_changed`, `combat_state_changed`, `dialogue_line`, `game_loaded`).
@@ -165,7 +159,7 @@ Thin hand-curated WIT interfaces remain only for non-reflectable capabilities an
 ## 4. Sandboxing, Fault Isolation & Hot-Reload
 
 - **Sandboxing**: WASI Preview 2 runs with no preopened host directories, no network access, and a per-call fuel budget (`PARAGON_MOD_FUEL`, default `50_000_000`).
-- **Crash isolation**: If a mod traps or runs out of fuel, Paragon catches the error, logs the Wasmtime backtrace, marks the mod `faulted`, and automatically releases its camera/HUD/pause/speed overrides, modal keymaps, Scaleform movies/handlers, and mod-spawned entities via deferred commands.
+- **Crash isolation**: If a mod traps or runs out of fuel, Paragon catches the error, logs the Wasmtime backtrace, marks the mod `faulted`, and automatically releases its camera/HUD/pause/speed overrides, hooks, modal keymaps, and Scaleform movies/handlers via deferred commands.
 - **Inspection & live reload**: With `--features remote` and `PARAGON_REMOTE=<port>`, call `paragon/mods` to inspect loaded WASM mods, registered systems, options, Scaleform movies/handlers, and fault status. Pass `{"reload": true}` to cleanly unload and reload both `.wasm` mods and `override/` folders from disk without restarting Paragon.
 
 See [`mods/photocam`](../mods/photocam) for the complete reference WASM mod.

@@ -1,11 +1,11 @@
 //! Sandboxed WebAssembly (Component Model) mod runtime integrated with Paragon's Bevy ECS.
 //!
-//! [`WasmModsPlugin`] installs [`WasmModManager`], reflection type registrations (`AppTypeRegistry`),
-//! [`ModReflectPolicy`], and dynamic mod ECS storage without adding any `&mut World` systems to
-//! `Update`. When [`load_discovered_mods`] loads `.wasm` mods, each mod's registered systems are
-//! added directly into Bevy's `Update` schedule as non-exclusive [`WasmBevySystem`]s returning
-//! [`bevy_ecs::system::SystemAccess::Shared`] with only their declared reflected resource/component
-//! accesses and capabilities so Bevy's multi-threaded scheduler runs them in parallel.
+//! [`WasmModsPlugin`] installs [`WasmModManager`], read-only reflection type registrations (`AppTypeRegistry`),
+//! and cross-mod shared state storage without adding any `&mut World` systems to `Update`. When
+//! [`load_discovered_mods`] loads `.wasm` mods, each mod's registered systems are added directly into Bevy's
+//! `Update` schedule as non-exclusive [`WasmBevySystem`]s returning [`bevy_ecs::system::SystemAccess::Shared`]
+//! with only their declared reflected reads and host capabilities so Bevy's multi-threaded scheduler runs them
+//! in parallel.
 
 pub mod abi;
 pub mod ecs;
@@ -21,24 +21,16 @@ use bevy_ecs::world::World;
 use paragon_plugin::ParagonModHostPlugin;
 
 pub use ecs::{
-    EngineHostAdapter, HeadlessEngineAdapter, HostEngineAdapter, HostPathResult, ModComponents, ModOwnedEntity,
-    ModSharedResources, WasmEventInbox, WasmInputFrame,
+    EngineHostAdapter, HeadlessEngineAdapter, HostEngineAdapter, HostPathResult, ModSharedResources, WasmEventInbox,
+    WasmInputFrame,
 };
 pub use host::{RegisteredWasmSystem, RemoteToolDescriptor};
 pub use paths::{
     default_mod_search_dirs, default_mods_state_path, discover_mods_across, load_mod_choices,
     resolve_sandboxed_mod_file, save_mod_choices,
 };
-pub use reflect_ecs::ModReflectPolicy;
 pub use runtime::{DEFAULT_CALL_FUEL, WasmModConfig, WasmModInfo, WasmModManager, WasmModStatus};
 pub use system::{ResolvedSystemAccess, WasmBevySystem, WasmModSystemsSet};
-
-/// Registers all reflected `paragon-core`, `paragon-plugin`, and `paragon-wasm` ECS types into `registry`.
-pub fn register_default_reflect_types(registry: &mut bevy_reflect::TypeRegistry) {
-    paragon_core::reflect::register_types(registry);
-    registry.register::<paragon_plugin::gui::PortraitNames>();
-    registry.register::<WasmInputFrame>();
-}
 
 /// Installs the WASM mod host runtime resources without adding any frame-loop barriers when unused.
 #[derive(Clone, Debug, Default)]
@@ -65,15 +57,9 @@ impl Plugin for WasmModsPlugin {
         {
             let registry = app.world().resource::<AppTypeRegistry>().0.clone();
             let mut guard = registry.write();
-            register_default_reflect_types(&mut guard);
-        }
-
-        if !app.world().contains_resource::<ModReflectPolicy>() {
-            let mut policy = ModReflectPolicy::default();
-            policy
-                .deny_component_write::<ModOwnedEntity>()
-                .deny_component_write::<ModComponents>();
-            app.insert_resource(policy);
+            guard.register_derived_types();
+            // Generic `State<S>` cannot be collected by inventory auto-registration.
+            guard.register::<bevy_state::state::State<paragon_types::GameMode>>();
         }
 
         if !app.world().contains_resource::<HostEngineAdapter>() {

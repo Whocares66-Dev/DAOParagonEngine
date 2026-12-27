@@ -9,6 +9,8 @@ use std::sync::Arc;
 use bevy_ecs::resource::Resource;
 
 use crate::game::commands::CommandData;
+use crate::game::data_arrays::Float;
+use crate::game::effects::EffectData;
 use crate::math::Vec3;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
@@ -96,6 +98,35 @@ pub trait CommandGate: Send + Sync {
     }
 }
 
+/// Decision returned by an [`EffectGate`] before an effect is applied to an object.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum EffectDecision {
+    /// Let the effect apply unchanged.
+    #[default]
+    Allow,
+    /// Refuse the effect before engine/script apply handlers run (`Applied::Refused`).
+    Block,
+    /// Modify the effect before application (`amount` replaces `script.float[0]`, e.g. damage/heal;
+    /// `duration_ms` replaces `effect.duration_ms`).
+    Modify {
+        amount: Option<f32>,
+        duration_ms: Option<i32>,
+    },
+}
+
+/// Synchronous effect-application interceptor called before an effect's engine or script handler runs.
+pub trait EffectGate: Send + Sync {
+    fn on_effect(&self, world: &World, tables: &dyn Data, holder: u32, effect: &EffectData) -> EffectDecision;
+}
+
+/// Keyed, prioritized effect-gate entry for multi-mod composition.
+#[derive(Clone)]
+struct KeyedEffectGate {
+    id: String,
+    priority: i32,
+    gate: Arc<dyn EffectGate>,
+}
+
 /// Keyed, prioritized command-gate entry for multi-mod composition.
 #[derive(Clone)]
 struct KeyedGate {
@@ -106,11 +137,12 @@ struct KeyedGate {
 
 /// Global gameplay hook state installed in [`World`].
 ///
-/// Supports multi-mod composition via keyed/prioritized command gates, keyed pause suppression, and multiplicative
-/// per-mod damage scaling factors.
+/// Supports multi-mod composition via keyed/prioritized command & effect gates, keyed pause suppression,
+/// and multiplicative per-mod damage scaling factors.
 #[derive(Resource)]
 pub struct ModHooks {
     gates: Vec<KeyedGate>,
+    effect_gates: Vec<KeyedEffectGate>,
     script_interceptors: Vec<KeyedScriptInterceptor>,
     /// Legacy global flag; combined with [`Self::script_pause_suppressors`].
     pub suppress_script_pause: bool,
@@ -124,6 +156,7 @@ impl Default for ModHooks {
     fn default() -> Self {
         Self {
             gates: Vec::new(),
+            effect_gates: Vec::new(),
             script_interceptors: Vec::new(),
             suppress_script_pause: false,
             script_pause_suppressors: HashSet::new(),
@@ -167,6 +200,38 @@ impl ModHooks {
     /// borrow on `ModHooks`.
     pub(crate) fn gates_snapshot(&self) -> Vec<Arc<dyn CommandGate>> {
         self.gates.iter().map(|entry| entry.gate.clone()).collect()
+    }
+
+    /// Registers or replaces a keyed effect gate with an explicit `priority` (lower runs first).
+    pub fn add_effect_gate_keyed(&mut self, id: impl Into<String>, priority: i32, gate: Arc<dyn EffectGate>) {
+        let id = id.into();
+        self.effect_gates.retain(|entry| entry.id != id);
+        self.effect_gates.push(KeyedEffectGate { id, priority, gate });
+        self.effect_gates.sort_by_key(|entry| entry.priority);
+    }
+
+    /// Removes a previously registered keyed effect gate.
+    pub fn remove_effect_gate(&mut self, id: &str) {
+        self.effect_gates.retain(|entry| entry.id != id);
+    }
+
+    /// Removes all registered effect gates.
+    pub fn clear_effect_gates(&mut self) {
+        self.effect_gates.clear();
+    }
+
+    /// Whether any effect gate is currently installed.
+    pub fn has_effect_gates(&self) -> bool {
+        !self.effect_gates.is_empty()
+    }
+
+    /// Returns registered effect gate `(id, priority)` entries for inspection/debugging.
+    pub fn effect_gate_descriptors(&self) -> Vec<(String, i32)> {
+        self.effect_gates.iter().map(|e| (e.id.clone(), e.priority)).collect()
+    }
+
+    pub(crate) fn effect_gates_snapshot(&self) -> Vec<Arc<dyn EffectGate>> {
+        self.effect_gates.iter().map(|entry| entry.gate.clone()).collect()
     }
 
     /// Registers or replaces a keyed NWScript command interceptor with `priority` (lower runs first).
@@ -765,6 +830,33 @@ impl World {
         }
         decision
     }
+
+    /// Evaluates all registered effect gates for an incoming effect in priority order.
+    /// Returns `false` if any gate blocks the effect; applies any [`EffectDecision::Modify`]
+    /// overrides directly to `effect`.
+    pub fn evaluate_effect_gates(&self, tables: &dyn Data, holder: u32, effect: &mut EffectData) -> bool {
+        if !self.mod_hooks().has_effect_gates() {
+            return true;
+        }
+        let gates = self.mod_hooks().effect_gates_snapshot();
+        for gate in &gates {
+            match gate.on_effect(self, tables, holder, effect) {
+                EffectDecision::Allow => {}
+                EffectDecision::Block => return false,
+                EffectDecision::Modify { amount, duration_ms } => {
+                    if let Some(val) = amount
+                        && val.is_finite()
+                    {
+                        effect.script.set(Float::at(0), val);
+                    }
+                    if let Some(ms) = duration_ms {
+                        effect.duration_ms = ms.max(0);
+                    }
+                }
+            }
+        }
+        true
+    }
 }
 
 #[cfg(test)]
@@ -1071,5 +1163,96 @@ mod tests {
         assert!(world.pending_events().iter().any(|&(to, q)| {
             to == aoe && q.event.plain == Some(crate::world::destroy::DESTROY_EVENT) && q.at == now + 4000
         }));
+    }
+
+    #[test]
+    fn effect_gates_can_modify_and_block_effects_in_priority_order() {
+        use crate::game::effects::{DURATION_TEMPORARY, TYPE_DAMAGE, engine_adds};
+        use crate::world::state::object::ObjectType;
+
+        struct ScaleDamage;
+        impl EffectGate for ScaleDamage {
+            fn on_effect(&self, _: &World, _: &dyn Data, _: u32, effect: &EffectData) -> EffectDecision {
+                if effect.kind == TYPE_DAMAGE {
+                    let cur = effect.script.floats().first().copied().unwrap_or(0.0);
+                    EffectDecision::Modify {
+                        amount: Some(cur * 0.5),
+                        duration_ms: Some(2500),
+                    }
+                } else {
+                    EffectDecision::Allow
+                }
+            }
+        }
+
+        struct BlockStun;
+        impl EffectGate for BlockStun {
+            fn on_effect(&self, _: &World, _: &dyn Data, _: u32, effect: &EffectData) -> EffectDecision {
+                if effect.kind == paragon_types::constants::effect::STUN {
+                    EffectDecision::Block
+                } else {
+                    EffectDecision::Allow
+                }
+            }
+        }
+
+        let mut world = World::default();
+        let target = world.add(ObjectType::Creature, "npc", "", world.module(), Vec3::ZERO);
+        let attacker = world.hero();
+        world
+            .mod_hooks_mut()
+            .add_effect_gate_keyed("scale", 0, Arc::new(ScaleDamage));
+        world
+            .mod_hooks_mut()
+            .add_effect_gate_keyed("block", 10, Arc::new(BlockStun));
+
+        // 1. Damage effect is halved and duration updated before reaching DamageDealtRecord.
+        {
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            engine_adds::apply_mod_effect(
+                &mut f.game,
+                target,
+                attacker,
+                TYPE_DAMAGE,
+                DURATION_TEMPORARY,
+                5.0,
+                10001,
+                &[1],
+                &[40.0],
+                &[],
+            );
+        }
+        let dmg = world.mod_core_events_mut().take_damage_dealt();
+        assert_eq!(dmg.len(), 1);
+        assert!((dmg[0].amount - 20.0).abs() < 1e-4);
+        assert_eq!(dmg[0].damage_type, 1);
+        let applied = world.mod_core_events_mut().take_effect_applied();
+        assert_eq!(applied.len(), 1);
+        assert!((applied[0].duration - 2.5).abs() < 1e-4);
+
+        // 2. Stun effect is blocked (marked invalid, never emitted as applied).
+        {
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            engine_adds::apply_mod_effect(
+                &mut f.game,
+                target,
+                attacker,
+                paragon_types::constants::effect::STUN,
+                DURATION_TEMPORARY,
+                3.0,
+                0,
+                &[],
+                &[],
+                &[],
+            );
+        }
+        assert!(world.mod_core_events_mut().take_effect_applied().is_empty());
+        assert!(
+            world
+                .effects(target)
+                .unwrap()
+                .valid()
+                .all(|e| e.kind != paragon_types::constants::effect::STUN)
+        );
     }
 }

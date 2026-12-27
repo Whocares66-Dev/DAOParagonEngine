@@ -9,8 +9,8 @@ use paragon_math::math::Vec3;
 
 pub use paragon_core::modding::{
     CommandDecision, CommandEndedRecord, CommandGate, CommandSource, CooldownSetRecord, CreatureDiedRecord,
-    DamageDealtRecord, EffectAppliedRecord, EffectClockControl, EffectRemovedRecord, ModCoreEvents, ModHooks,
-    ScriptCallDecision, ScriptCommandInterceptor, SpellCastRecord,
+    DamageDealtRecord, EffectAppliedRecord, EffectClockControl, EffectDecision, EffectGate, EffectRemovedRecord,
+    ModCoreEvents, ModHooks, ScriptCallDecision, ScriptCommandInterceptor, SpellCastRecord,
 };
 
 /// Bevy message emitted whenever any object's current command completes, fails, or is cleared.

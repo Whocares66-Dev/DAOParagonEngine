@@ -30,9 +30,6 @@ impl Plugin for ModsHostPlugin {
         if !app.is_plugin_added::<WasmModsPlugin>() {
             app.add_plugins(WasmModsPlugin::default());
         }
-        app.register_type::<crate::camera::GameCamera>()
-            .register_type::<crate::ui::loadscreen::Kind>()
-            .register_type::<crate::ui::loadscreen::LoadScreen>();
         #[cfg(feature = "gui")]
         app.add_systems(
             Startup,

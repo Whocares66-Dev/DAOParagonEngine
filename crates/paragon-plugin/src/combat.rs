@@ -1,17 +1,15 @@
-//! High-level combat, creature, ability, sheet, and pathfinding query helpers for Paragon mods.
+//! Minimal spatial, faction, table, ability, and animation query helpers for Paragon mods.
+//!
+//! Plain ECS fields (`Object`, `Place`, `CreatureData`, `Orders`, `Effects`, `Abilities`, `Holdings`,
+//! `ScriptState`, etc.) are read directly via Bevy ECS / `host-ecs` reflection instead of custom snapshot structs.
 
 use std::sync::Arc;
 
 use bevy_ecs::resource::Resource;
-use paragon_core::game::abilities::cooldowns::Standing as CooldownStanding;
-use paragon_core::game::combat::{HEALTH, MANA_STAMINA, attack::reach, hostile_to};
-use paragon_core::game::party::{membership, selection};
+use paragon_core::game::combat::{attack::reach, hostile_to};
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::World as ParagonWorld;
 use paragon_core::world::game::Data;
-use paragon_core::world::properties::PropertyValue;
-use paragon_core::world::state::object::ObjectType;
-use paragon_math::math::Vec3;
 
 /// Table IDs matching Dragon Age's `m2da_base.gda`.
 pub use paragon_core::tables::{
@@ -28,26 +26,7 @@ pub use paragon_types::constants::effect::{
     UPKEEP as EFFECT_TYPE_UPKEEP,
 };
 
-/// Property metadata from `properties.gda` (table 98).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PropertyMeta {
-    pub id: i32,
-    pub label: String,
-    pub precision: i32,
-    pub ui_mapping: i32,
-}
-
-/// Class or specialization metadata from `cla_data.gda` (table 3).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ClassMeta {
-    pub id: i32,
-    pub name: String,
-    pub base_class: i32,
-    pub starting_ability: i32,
-    pub icon: String,
-}
-
-/// Host-supplied read-only access to game 2DA tables and localized talk strings.
+/// Host-supplied read-only access to game 2DA tables, animation lengths, and localized talk strings.
 pub trait ModTableProvider: Send + Sync {
     fn as_data(&self) -> &dyn Data;
     fn talk_string(&self, strref: u32) -> Option<String>;
@@ -55,8 +34,6 @@ pub trait ModTableProvider: Send + Sync {
         let _ = table;
         Vec::new()
     }
-    fn property_table(&self) -> Vec<PropertyMeta>;
-    fn class_table(&self) -> Vec<ClassMeta>;
 }
 
 /// Resource exposing the loaded game install's 2DA tables and talk table to mods.
@@ -97,115 +74,11 @@ impl ModTables {
             .as_deref()
             .map_or_else(Vec::new, |p| p.worksheet_rows(table))
     }
-
-    pub fn property_table(&self) -> Vec<PropertyMeta> {
-        self.provider
-            .as_deref()
-            .map_or_else(Vec::new, ModTableProvider::property_table)
-    }
-
-    pub fn class_table(&self) -> Vec<ClassMeta> {
-        self.provider
-            .as_deref()
-            .map_or_else(Vec::new, ModTableProvider::class_table)
-    }
-}
-
-/// Running cooldown snapshot on a creature.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RunningCooldownInfo {
-    pub ability: i32,
-    pub item_tag: String,
-    pub remaining: f32,
-    pub total: f32,
-}
-
-/// Movement rate modifier effects standing on a creature.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct MovementEffectValues {
-    pub rates: Vec<f32>,
-    pub debuffs: Vec<f32>,
-}
-
-/// High-level read-only snapshot of a creature's combat, stats, perception, and command state.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CreatureSnapshot {
-    pub id: u32,
-    pub name: String,
-    pub tag: String,
-    pub hero: bool,
-    pub in_party: bool,
-    pub exists: bool,
-    pub active: bool,
-    pub dead: bool,
-    pub in_combat: bool,
-    pub rank: i32,
-    pub dexterity: f32,
-    pub combat_speed: f32,
-    pub health_current: f32,
-    pub health_total: f32,
-    pub energy_current: f32,
-    pub energy_total: f32,
-    pub energy_reserved: f32,
-    pub is_mage: bool,
-    pub tactics_rank: i32,
-    pub survival_rank: i32,
-    pub position: Vec3,
-    pub moving: bool,
-    pub current_command: i32,
-    pub command_queue_len: usize,
-    pub attack_target: Option<u32>,
-    pub disabled: bool,
-    pub disabled_remaining_secs: f32,
-    pub movement_effects: MovementEffectValues,
-    pub running_cooldowns: Vec<RunningCooldownInfo>,
-    pub conjure_held: bool,
-}
-
-/// Returns the hero's object ID.
-pub fn hero_id(world: &ParagonWorld) -> u32 {
-    world.hero()
-}
-
-/// Returns the currently controlled party member's object ID.
-pub fn controlled_id(world: &ParagonWorld) -> u32 {
-    selection::controlled(world.party_state())
-}
-
-/// Returns all active party member object IDs in party order.
-pub fn party_members(world: &ParagonWorld) -> Vec<u32> {
-    membership::members(world)
-}
-
-/// Returns all recruited party pool member IDs (active + camp).
-pub fn party_pool_members(world: &ParagonWorld) -> Vec<u32> {
-    let mut ids = membership::members(world);
-    for &id in world.party_state().membership.pool() {
-        if !ids.contains(&id) {
-            ids.push(id);
-        }
-    }
-    ids
 }
 
 /// True if `a` and `b` are hostile to each other by the engine's faction/allegiance rules.
 pub fn is_hostile(world: &ParagonWorld, a: u32, b: u32) -> bool {
     hostile_to(world, a, b)
-}
-
-/// True if creature `observer` currently has `target` in its perception list.
-pub fn perceives(world: &ParagonWorld, observer: u32, target: u32) -> bool {
-    world.creature(observer).is_some_and(|c| c.perception.perceives(target))
-}
-
-/// True if creature `observer` perceives any living creature hostile to it.
-pub fn perceives_hostiles(world: &ParagonWorld, observer: u32) -> bool {
-    let Some(c) = world.creature(observer) else {
-        return false;
-    };
-    c.perception
-        .perceived()
-        .any(|other| !world.is_dead(other) && hostile_to(world, observer, other))
 }
 
 /// 2D horizontal distance between two objects in meters (or `f32::INFINITY` if missing).
@@ -214,203 +87,6 @@ pub fn distance_between(world: &ParagonWorld, a: u32, b: u32) -> f32 {
         return f32::INFINITY;
     };
     (pa.position.x - pb.position.x).hypot(pa.position.y - pb.position.y)
-}
-
-/// Lists all creatures in the same area as `reference` (usually a living party member).
-pub fn creatures_in_area(world: &ParagonWorld, reference: u32) -> Vec<u32> {
-    let Some(area) = world.place(reference).map(|p| p.area) else {
-        return Vec::new();
-    };
-    world
-        .objects()
-        .filter(|o| o.kind == ObjectType::Creature)
-        .map(|o| o.id)
-        .filter(|&id| world.place(id).is_some_and(|p| p.area == area))
-        .collect()
-}
-
-/// Reads a creature property value (`Total`, `Base`, `Current`, `Modifier`), or `0.0` if missing.
-pub fn creature_property(world: &ParagonWorld, id: u32, prop: i32, kind: PropertyValue) -> f32 {
-    world.property(id, prop, kind)
-}
-
-/// Reads a creature's display name from its `Object` + `Talks`.
-pub fn creature_name(world: &ParagonWorld, tables: &ModTables, id: u32) -> String {
-    let Some(obj) = world.get(id) else {
-        return String::new();
-    };
-    let text = obj.name.get_text(|strref| tables.talk_string(strref));
-    if !text.is_empty() {
-        return text;
-    }
-    obj.tag.clone()
-}
-
-/// True if the creature's core class is Wizard (`CLASS_WIZARD = 2`).
-pub fn is_mage(world: &ParagonWorld, tables: &ModTables, id: u32) -> bool {
-    const PROPERTY_CURRENT_CLASS: i32 = 27;
-    const CLASS_WIZARD: i32 = 2;
-    let current = creature_property(world, id, PROPERTY_CURRENT_CLASS, PropertyValue::Total).round() as i32;
-    let base = tables.m2da_int(TABLE_RULES_CLASSES, "BaseClass", current).unwrap_or(0);
-    (if base != 0 { base } else { current }) == CLASS_WIZARD
-}
-
-/// Reads the highest rank (0..=4) of a skill chain (`Combat Tactics` or `Survival`) a creature holds.
-fn skill_ranks(world: &ParagonWorld, id: u32, abilities: &[i32; 4]) -> i32 {
-    let Some(held) = world.abilities(id) else {
-        return 0;
-    };
-    for rank in (1..=4).rev() {
-        if held.holds(abilities[rank - 1]) {
-            return rank as i32;
-        }
-    }
-    0
-}
-
-/// Builds a complete [`CreatureSnapshot`] for `id`.
-pub fn snapshot_creature(world: &ParagonWorld, tables: &ModTables, id: u32) -> CreatureSnapshot {
-    // Combat Tactics (100110..100113) and Survival (100051..100054) from abi_base / 2da_constants_h.nss.
-    const COMBAT_TACTICS: [i32; 4] = [100_110, 100_111, 100_112, 100_113];
-    const SURVIVAL: [i32; 4] = [100_051, 100_052, 100_053, 100_054];
-    const HOLDING: [i32; 5] = [
-        EFFECT_TYPE_STUN,
-        EFFECT_TYPE_PARALYZE,
-        EFFECT_TYPE_SLEEP,
-        EFFECT_TYPE_ROOT,
-        EFFECT_TYPE_KNOCKDOWN,
-    ];
-
-    let Some(obj) = world.get(id) else {
-        return CreatureSnapshot {
-            id,
-            name: String::new(),
-            tag: String::new(),
-            hero: false,
-            in_party: false,
-            exists: false,
-            active: false,
-            dead: true,
-            in_combat: false,
-            rank: 0,
-            dexterity: 10.0,
-            combat_speed: 4.66,
-            health_current: 0.0,
-            health_total: 1.0,
-            energy_current: 0.0,
-            energy_total: 1.0,
-            energy_reserved: 0.0,
-            is_mage: false,
-            tactics_rank: 0,
-            survival_rank: 0,
-            position: Vec3::ZERO,
-            moving: false,
-            current_command: 0,
-            command_queue_len: 0,
-            attack_target: None,
-            disabled: false,
-            disabled_remaining_secs: 0.0,
-            movement_effects: MovementEffectValues::default(),
-            running_cooldowns: Vec::new(),
-            conjure_held: false,
-        };
-    };
-
-    let active = world
-        .activity(id)
-        .is_some_and(paragon_core::world::state::activity::Activity::is_active);
-    let dead = world.is_dead(id);
-    let creature = world.creature(id);
-    let in_combat = creature.is_some_and(|c| c.combat.state().is_in_combat());
-    let rank = creature.map_or(2, |c| c.profile.rank);
-    let dexterity = creature_property(world, id, 2, PropertyValue::Total);
-    let appearance = world.model_state(id).map_or(0, |m| m.appearance);
-    let combat_speed = tables
-        .m2da_float(TABLE_APPEARANCE, "Game_CbtSpeed", appearance)
-        .filter(|&v| v.is_finite() && v > 0.0)
-        .unwrap_or(4.66);
-
-    let health_current = creature_property(world, id, HEALTH, PropertyValue::Current);
-    let health_total = creature_property(world, id, HEALTH, PropertyValue::Total).max(1.0);
-    let energy_current = creature_property(world, id, MANA_STAMINA, PropertyValue::Current);
-    let energy_total = creature_property(world, id, MANA_STAMINA, PropertyValue::Total);
-
-    let mut upkeep = 0.0_f32;
-    let mut disabled = false;
-    let mut disabled_remaining_secs = 0.0_f32;
-    let mut movement_effects = MovementEffectValues::default();
-    if let Some(effects) = world.effects(id) {
-        for e in effects.valid() {
-            if e.kind == EFFECT_TYPE_UPKEEP {
-                upkeep -= e.script.floats().first().copied().unwrap_or(0.0);
-            } else if HOLDING.contains(&e.kind) {
-                disabled = true;
-                if let Some(rem_ms) = e.remaining_ms() {
-                    disabled_remaining_secs = disabled_remaining_secs.max(rem_ms as f32 / 1000.0);
-                }
-            } else if e.kind == EFFECT_TYPE_MOVEMENT_RATE {
-                if let Some(&potency) = e.engine.floats().get(1) {
-                    movement_effects.rates.push(potency);
-                }
-            } else if e.kind == EFFECT_TYPE_MOVEMENT_RATE_DEBUFF
-                && let Some(&potency) = e.engine.floats().get(1)
-            {
-                movement_effects.debuffs.push(potency);
-            }
-        }
-    }
-    let energy_reserved = upkeep.max(0.0);
-
-    let running_cooldowns = world.abilities(id).map_or_default(|ab| {
-        ab.cooldowns()
-            .entries()
-            .iter()
-            .filter(|e| e.standing() == CooldownStanding::Running && e.left() > 0.0)
-            .map(|e| RunningCooldownInfo {
-                ability: e.ability(),
-                item_tag: e.tag().to_owned(),
-                remaining: e.left(),
-                total: e.duration().max(e.left()),
-            })
-            .collect()
-    });
-
-    let orders = world.orders(id);
-    let current_command = orders.and_then(|o| o.current.as_ref()).map_or(0, |c| c.kind);
-    let command_queue_len = orders.map_or(0, |o| o.commands.len());
-
-    CreatureSnapshot {
-        id,
-        name: creature_name(world, tables, id),
-        tag: obj.tag.clone(),
-        hero: world.is_hero(id),
-        in_party: membership::in_party(world, id),
-        exists: true,
-        active,
-        dead,
-        in_combat,
-        rank,
-        dexterity,
-        combat_speed,
-        health_current,
-        health_total,
-        energy_current,
-        energy_total,
-        energy_reserved,
-        is_mage: is_mage(world, tables, id),
-        tactics_rank: skill_ranks(world, id, &COMBAT_TACTICS),
-        survival_rank: skill_ranks(world, id, &SURVIVAL),
-        position: world.place(id).map_or(Vec3::ZERO, |p| p.position),
-        moving: creature.is_some_and(|c| c.movement_state == 1 || c.movement_state == 2),
-        current_command,
-        command_queue_len,
-        attack_target: creature.and_then(|c| c.combat.attack_target()),
-        disabled,
-        disabled_remaining_secs,
-        movement_effects,
-        running_cooldowns,
-        conjure_held: world.effect_clock().is_conjure_held(id),
-    }
 }
 
 /// Describes how an attacker would approach and strike a target.
@@ -424,15 +100,14 @@ pub struct AttackApproach {
     pub walk_needed: f32,
 }
 
-/// Evaluates melee or ranged approach reach for `attacker` against `target`.
-pub fn attack_approach(
+/// Evaluates melee or ranged approach reach for `attacker` against `target` using raw [`Data`] tables.
+pub fn attack_approach_with_data(
     world: &ParagonWorld,
-    tables: &ModTables,
+    data: &dyn Data,
     line_of_sight: bool,
     attacker: u32,
     target: u32,
 ) -> AttackApproach {
-    let data = tables.data().unwrap_or(&paragon_core::game::NoTables);
     let ranged = paragon_core::game::items::equipment::has_ranged_weapon(world, data, attacker);
     let straight_distance = distance_between(world, attacker, target);
     let strike_distance = if ranged {
@@ -464,23 +139,36 @@ pub fn attack_approach(
     }
 }
 
-fn equipped_base_item_type(world: &ParagonWorld, creature: u32, slot: i32) -> Option<i32> {
+/// Evaluates melee or ranged approach reach for `attacker` against `target`.
+pub fn attack_approach(
+    world: &ParagonWorld,
+    tables: &ModTables,
+    line_of_sight: bool,
+    attacker: u32,
+    target: u32,
+) -> AttackApproach {
+    let data = tables.data().unwrap_or(&paragon_core::game::NoTables);
+    attack_approach_with_data(world, data, line_of_sight, attacker, target)
+}
+
+/// Returns the main-hand equipped weapon's base item type (`bitm_base` row), if any.
+pub fn main_hand_base_item_type(world: &ParagonWorld, creature: u32) -> Option<i32> {
     let holdings = world.holdings(creature)?;
-    let item_id = holdings.equipped.get(&slot).copied()?;
+    let item_id = holdings.equipped.get(&0).copied()?;
     if item_id == OBJECT_INVALID {
         return None;
     }
     world.item(item_id).map(|i| i.base_item)
 }
 
-/// Returns the main-hand equipped weapon's base item type (`bitm_base` row), if any.
-pub fn main_hand_base_item_type(world: &ParagonWorld, creature: u32) -> Option<i32> {
-    equipped_base_item_type(world, creature, 0)
-}
-
-/// Returns the off-hand equipped item's base item type (`bitm_base` row), if any.
-pub fn off_hand_base_item_type(world: &ParagonWorld, creature: u32) -> Option<i32> {
-    equipped_base_item_type(world, creature, 1)
+/// Duration in seconds of animation row `anim_id` (`anim_base.gda`) in `creature`'s own animation tree.
+pub fn creature_anim_seconds(world: &ParagonWorld, tables: &ModTables, creature: u32, anim_id: i32) -> Option<f32> {
+    let appearance = world.model_state(creature)?.appearance;
+    let gender = world.creature(creature).map_or(0, |c| c.identity.gender);
+    tables
+        .data()?
+        .animation_length(appearance, gender, anim_id)
+        .filter(|&s| s.is_finite() && s > 0.0)
 }
 
 /// Ability metadata resolved from `abi_base.gda` + creature state.
@@ -524,186 +212,6 @@ pub fn ability_info_with_data(world: &ParagonWorld, data: &dyn Data, caster: u32
     }
 }
 
-/// Reads metadata for `ability` on `caster`.
-pub fn ability_info(world: &ParagonWorld, tables: &ModTables, caster: u32, ability: i32) -> AbilityInfo {
-    let data = tables.data().unwrap_or(&paragon_core::game::NoTables);
-    let mut info = ability_info_with_data(world, data, caster, ability);
-    if let Some(name) = tables
-        .m2da_int(TABLE_ABILITIES, "NameStrRef", ability)
-        .and_then(|r| u32::try_from(r).ok())
-        .and_then(|r| tables.talk_string(r))
-    {
-        info.name = name;
-    }
-    info
-}
-
-/// Weapon category for character sheet formatting.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum WeaponKind {
-    #[default]
-    None,
-    Melee,
-    Ranged,
-    Magic,
-}
-
-/// Property row with live creature values for a dynamic stat sheet.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SheetPropertyValue {
-    pub id: i32,
-    pub label: String,
-    pub precision: i32,
-    pub ui_mapping: i32,
-    pub total: f32,
-    pub modifier: f32,
-    pub current: f32,
-}
-
-/// Full dynamically-read creature stat sheet facts (matching `DAOTurnBased/src/game/Sheet.cpp`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct CreatureSheetFacts {
-    pub id: u32,
-    pub name: String,
-    pub level: i32,
-    pub rank: i32,
-    pub is_mage: bool,
-    pub energy_word: String,
-    pub crit_word: String,
-    pub penetration_word: String,
-    /// `(class_name, icon_resref)` pairs from `cla_data.gda`.
-    pub classes: Vec<(String, String)>,
-    pub properties: Vec<SheetPropertyValue>,
-    pub main_hand_kind: WeaponKind,
-    pub off_hand_kind: WeaponKind,
-}
-
-fn classify_weapon_kind(tables: &ModTables, base_type: Option<i32>) -> WeaponKind {
-    let Some(base) = base_type else {
-        return WeaponKind::None;
-    };
-    match tables.m2da_int(TABLE_ITEMS, "Type", base).unwrap_or(0) {
-        2 => WeaponKind::Melee,
-        5 => WeaponKind::Magic,
-        6 => WeaponKind::Ranged,
-        _ => WeaponKind::None,
-    }
-}
-
-/// Core fallback properties read even if `properties.gda` is unavailable in unit tests.
-const CORE_FALLBACK_PROPS: [(i32, &str, i32, i32); 20] = [
-    (1, "Strength", 0, 0),
-    (2, "Dexterity", 0, 0),
-    (3, "Willpower", 0, 0),
-    (4, "Magic", 0, 0),
-    (5, "Cunning", 0, 0),
-    (6, "Constitution", 0, 0),
-    (7, "Health", 0, 0),
-    (8, "Mana Stamina", 0, 0),
-    (9, "Attack", 0, 0),
-    (10, "Defense", 0, 0),
-    (11, "Armor", 0, 0),
-    (13, "Spellpower", 0, 0),
-    (15, "Level", 0, 0),
-    (21, "Critical Chance", 2, 0),
-    (23, "Ranged Critical Chance", 2, 0),
-    (24, "Mental Resistance", 0, 1),
-    (25, "Physical Resistance", 0, 1),
-    (49, "Damage (offhand)", 1, 0),
-    (50, "Damage (main hand)", 1, 0),
-    (53, "Armor Penetration", 0, 0),
-];
-
-/// Reads a creature's dynamic character sheet directly from `properties.gda`, `cla_data.gda`, and
-/// equipped items.
-pub fn read_creature_sheet(world: &ParagonWorld, tables: &ModTables, id: u32) -> Option<CreatureSheetFacts> {
-    world.get(id)?;
-    let name = creature_name(world, tables, id);
-    let mage = is_mage(world, tables, id);
-    let level = creature_property(world, id, 15, PropertyValue::Total).round().max(1.0) as i32;
-    let rank = world.creature(id).map_or(2, |c| c.profile.rank);
-
-    let mut classes = Vec::new();
-    let held_abilities = world.abilities(id);
-    let class_table = tables.class_table();
-    if let Some(ab) = held_abilities {
-        for cls in &class_table {
-            if cls.starting_ability > 0 && ab.holds(cls.starting_ability) && !cls.name.is_empty() {
-                classes.push((cls.name.clone(), cls.icon.clone()));
-            }
-        }
-    }
-    if classes.is_empty() {
-        let cur = creature_property(world, id, 27, PropertyValue::Total).round() as i32;
-        if let Some(cls) = class_table.iter().find(|c| c.id == cur && !c.name.is_empty()) {
-            classes.push((cls.name.clone(), cls.icon.clone()));
-        }
-    }
-
-    let mut properties: Vec<SheetPropertyValue> = tables
-        .property_table()
-        .into_iter()
-        .map(|meta| SheetPropertyValue {
-            id: meta.id,
-            label: meta.label,
-            precision: meta.precision,
-            ui_mapping: meta.ui_mapping,
-            total: creature_property(world, id, meta.id, PropertyValue::Total),
-            modifier: creature_property(world, id, meta.id, PropertyValue::Modifier),
-            current: creature_property(world, id, meta.id, PropertyValue::Current),
-        })
-        .collect();
-
-    // Ensure essential properties are always present even if a mod/test runs without full 2DAs.
-    for &(prop_id, fallback_label, precision, ui_mapping) in &CORE_FALLBACK_PROPS {
-        if !properties.iter().any(|p| p.id == prop_id) {
-            properties.push(SheetPropertyValue {
-                id: prop_id,
-                label: fallback_label.to_owned(),
-                precision,
-                ui_mapping,
-                total: creature_property(world, id, prop_id, PropertyValue::Total),
-                modifier: creature_property(world, id, prop_id, PropertyValue::Modifier),
-                current: creature_property(world, id, prop_id, PropertyValue::Current),
-            });
-        }
-    }
-
-    let energy_word = tables
-        .talk_string(if mage { 325_563 } else { 325_562 })
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| if mage { "Mana" } else { "Stamina" }.to_owned());
-    let crit_word = tables
-        .m2da_int(TABLE_ITEMSTATDEFINES, "NameStrRef", 5)
-        .and_then(|r| u32::try_from(r).ok())
-        .filter(|&r| r > 0)
-        .and_then(|r| tables.talk_string(r))
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Critical chance".to_owned());
-    let penetration_word = tables
-        .m2da_int(TABLE_ITEMSTATDEFINES, "NameStrRef", 6)
-        .and_then(|r| u32::try_from(r).ok())
-        .filter(|&r| r > 0)
-        .and_then(|r| tables.talk_string(r))
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Armor penetration".to_owned());
-
-    Some(CreatureSheetFacts {
-        id,
-        name,
-        level,
-        rank,
-        is_mage: mage,
-        energy_word,
-        crit_word,
-        penetration_word,
-        classes,
-        properties,
-        main_hand_kind: classify_weapon_kind(tables, main_hand_base_item_type(world, id)),
-        off_hand_kind: classify_weapon_kind(tables, off_hand_base_item_type(world, id)),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -725,8 +233,7 @@ mod tests {
         let mut ecs = bevy_ecs::world::World::new();
         let hero = ParagonWorld::install(&mut ecs).hero();
         let world = ParagonWorld::from_ecs(&ecs);
-        let tables = ModTables::default();
-        let info = ability_info(world, &tables, hero, 42);
+        let info = ability_info_with_data(world, &paragon_core::game::NoTables, hero, 42);
         assert_eq!(
             info,
             AbilityInfo {

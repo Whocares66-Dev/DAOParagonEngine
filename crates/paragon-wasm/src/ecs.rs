@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use bevy_ecs::component::Component;
 use bevy_ecs::message::{MessageCursor, Messages};
 use bevy_ecs::query::FilteredAccessSet;
 use bevy_ecs::reflect::ReflectResource;
@@ -24,39 +23,7 @@ use paragon_plugin::hooks::{
 };
 use paragon_plugin::ui::ModUiState;
 
-/// Real Bevy component storing dynamic per-entity JSON payloads attached by WASM mods under
-/// namespaced type names (e.g. `"photo_cam:state"`, `"turn_based:combatant"`).
-/// Automatically cleaned up by Bevy when the owning entity despawns.
-#[derive(Component, Default, Debug, Clone)]
-pub struct ModComponents {
-    entries: BTreeMap<String, String>,
-}
-
-impl ModComponents {
-    pub fn set(&mut self, type_name: String, json: String) {
-        self.entries.insert(type_name, json);
-    }
-
-    pub fn get(&self, type_name: &str) -> Option<&str> {
-        self.entries.get(type_name).map(String::as_str)
-    }
-
-    pub fn remove(&mut self, type_name: &str) -> bool {
-        self.entries.remove(type_name).is_some()
-    }
-
-    pub fn contains(&self, type_name: &str) -> bool {
-        self.entries.contains_key(type_name)
-    }
-}
-
-/// Marker component placed on every Bevy entity spawned by a WASM mod so unload/fault cleanup despawns them safely.
-#[derive(Component, Debug, Clone, PartialEq, Eq)]
-pub struct ModOwnedEntity {
-    pub mod_id: String,
-}
-
-/// Cross-mod shared ECS resource store (`"mod:key" -> JSON`), inspectable and composable across mods.
+/// Cross-mod shared state store (`"mod:key" -> JSON`), inspectable and composable across mods.
 #[derive(Resource, Default, Debug)]
 pub struct ModSharedResources {
     entries: BTreeMap<String, String>,

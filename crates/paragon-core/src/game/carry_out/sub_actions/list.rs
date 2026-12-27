@@ -48,6 +48,13 @@ impl SubActionList {
         &self.entries
     }
 
+    /// Timing of the front waiting sub-action: `(step_kind, spent_ms, length_ms, uninterruptible)`.
+    pub fn front_timing(&self) -> Option<(u32, i32, i32, bool)> {
+        self.entries
+            .first()
+            .map(|e| (e.action.number(), e.spent_ms, e.length_ms, e.uninterruptible))
+    }
+
     /// `CCCreature::ForScript_IsConjuring` (0x0073C7B0): the type of the list's front step (the record's +0, read
     /// through the queue's list at +0xC), none for an empty list (the null test at 0x0073C7C7). IsConjuring
     /// (0x00659CC0) asks it for the conjure, 7. The step whose handler runs is the front while it runs

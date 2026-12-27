@@ -824,6 +824,79 @@ impl EcsComponent for ItemData {
     const TYPE_PATH: &'static str = "ItemData";
 }
 
+/// Reflected view of `paragon_core::world::state::script_variables::Vars<T>`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Vars<T> {
+    #[serde(default)]
+    pub entries: Vec<(String, T, bool)>,
+}
+
+impl<T> Default for Vars<T> {
+    fn default() -> Self {
+        Self { entries: Vec::new() }
+    }
+}
+
+impl<T> Vars<T> {
+    pub fn get(&self, name: &str) -> Option<&T> {
+        self.entries.iter().find(|(k, _, _)| k == name).map(|(_, v, _)| v)
+    }
+}
+
+/// Reflected view of `paragon_core::world::state::script_variables::Locals`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Locals {
+    #[serde(default)]
+    pub ints: Vars<i32>,
+    #[serde(default)]
+    pub floats: Vars<f32>,
+    #[serde(default)]
+    pub strings: Vars<String>,
+    #[serde(default)]
+    pub objects: Vars<u32>,
+    #[serde(default)]
+    pub resources: Vars<String>,
+}
+
+/// Reflected view of `paragon_core::world::state::script_variables::ScriptState`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct ScriptState {
+    #[serde(default)]
+    pub script: String,
+    #[serde(default)]
+    pub locals: Locals,
+    #[serde(default)]
+    pub disabled_events: Vec<i32>,
+    #[serde(default)]
+    pub event_listeners: BTreeMap<i32, Vec<u32>>,
+}
+
+impl ScriptState {
+    pub fn int(&self, name: &str) -> Option<i32> {
+        self.locals.ints.get(name).copied()
+    }
+
+    pub fn float(&self, name: &str) -> Option<f32> {
+        self.locals.floats.get(name).copied()
+    }
+
+    pub fn string(&self, name: &str) -> Option<&str> {
+        self.locals.strings.get(name).map(String::as_str)
+    }
+
+    pub fn object(&self, name: &str) -> Option<u32> {
+        self.locals.objects.get(name).copied()
+    }
+
+    pub fn resource(&self, name: &str) -> Option<&str> {
+        self.locals.resources.get(name).map(String::as_str)
+    }
+}
+
+impl EcsComponent for ScriptState {
+    const TYPE_PATH: &'static str = "ScriptState";
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

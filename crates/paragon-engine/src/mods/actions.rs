@@ -2,17 +2,23 @@
 //! table context.
 
 use bevy::prelude::*;
-use paragon_core::game::commands::{self, CommandData};
+use paragon_core::game::abilities::giving::{Acquisition, add_ability, remove_creature_ability};
+use paragon_core::game::commands::{self, CommandData, Location};
 use paragon_core::game::effects::remove_effects_where;
+use paragon_core::game::items::inventory;
 use paragon_core::game::party::selection;
 use paragon_core::gui::FloatyRequest;
 use paragon_core::gui::tutorials::user_set_paused;
 use paragon_core::scripting::event_types::command_complete;
-use paragon_core::scripting::events::EventData;
+use paragon_core::scripting::events::{self, EventData};
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::World as RulesWorld;
 use paragon_core::world::creature::setters::set_animation_paused;
-use paragon_plugin::actions::{ModAction, ModActions};
+use paragon_core::world::destroy;
+use paragon_core::world::objects::create;
+use paragon_core::world::plots::flags;
+use paragon_core::world::state::object::ObjectType;
+use paragon_plugin::actions::{LocalVarValue, ModAction, ModActions};
 
 use crate::scripting::rules;
 
@@ -114,6 +120,7 @@ fn apply_action_with_scripts(f: &mut paragon_core::scripting::commands::Function
         | ModAction::SetCooldown { .. }
         | ModAction::SetAnimationFrozen { .. }
         | ModAction::FaceTarget { .. }
+        | ModAction::SetLocalVar { .. }
         | ModAction::SetPaused { by_player: false, .. } => apply_action_world_only(f.game.world, action),
         ModAction::SetPaused {
             paused,
@@ -174,6 +181,80 @@ fn apply_action_with_scripts(f: &mut paragon_core::scripting::commands::Function
             };
             commands::queue::queue_new_command(&mut f.game, *creature, cmd, -1, true);
         }
+        ModAction::SetPlotFlag {
+            plot,
+            flag,
+            value,
+            call_script,
+        } => {
+            let hero = f.game.world.hero();
+            flags::set_plot_flag(&mut f.game, plot, *flag, *value, hero, *call_script);
+        }
+        ModAction::ApplyEffect(spec) => {
+            paragon_core::game::effects::engine_adds::apply_mod_effect(
+                &mut f.game,
+                spec.target,
+                spec.creator,
+                spec.effect_type,
+                spec.duration_type,
+                spec.duration_secs,
+                spec.ability_id,
+                &spec.ints,
+                &spec.floats,
+                &spec.strings,
+            );
+        }
+        ModAction::SpawnObject {
+            object_type,
+            template,
+            position,
+            facing,
+            override_script,
+        } => {
+            let controlled = selection::controlled(f.game.world.party_state());
+            let area = f.game.world.place(controlled).map_or(OBJECT_INVALID, |p| p.area);
+            let loc = Location {
+                area,
+                position: *position,
+                facing: *facing,
+                orientation: None,
+            };
+            create::create_object(&mut f.game, *object_type, template, loc, override_script, true, 0);
+        }
+        ModAction::DestroyObject { object, delay_ms } => {
+            if let Some(obj) = f.game.world.object(*object) {
+                if obj.kind == ObjectType::Item {
+                    inventory::for_script_destroy_object(&mut f.game, *object, *delay_ms);
+                } else {
+                    destroy::queue(f.game.world, *object, *delay_ms);
+                }
+            }
+        }
+        ModAction::GiveItem {
+            target,
+            resref,
+            count,
+            tag,
+        } => {
+            inventory::create_items(&mut f.game, resref, *target, *count, tag, true);
+        }
+        ModAction::SetAbility {
+            creature,
+            ability,
+            granted,
+        } => {
+            if *granted {
+                add_ability(&mut f.game, *creature, *ability, None, Acquisition::Live);
+            } else {
+                remove_creature_ability(&mut f.game, *creature, *ability);
+            }
+        }
+        ModAction::RunScript { script, target } => {
+            let loaded = f.game.scripts.as_deref_mut().and_then(|scripts| scripts.load(script));
+            if let Some(loaded) = loaded {
+                let _ = events::run_event(f, &loaded, *target, EventData::new(0));
+            }
+        }
     }
 }
 
@@ -209,6 +290,24 @@ fn apply_action_world_only(world: &mut RulesWorld, action: &ModAction) {
         ModAction::FaceTarget { creature, target } => {
             face_target_creature(world, *creature, *target);
         }
+        ModAction::SetLocalVar { object, name, value } => {
+            if let Some(state) = world.script_state_mut(*object) {
+                match value {
+                    LocalVarValue::Int(v) => {
+                        state.locals.ints.insert(name.clone(), *v);
+                    }
+                    LocalVarValue::Float(v) => {
+                        state.locals.floats.insert(name.clone(), *v);
+                    }
+                    LocalVarValue::String(v) => {
+                        state.locals.strings.insert(name.clone(), v.clone());
+                    }
+                    LocalVarValue::Object(v) => {
+                        state.locals.objects.insert(name.clone(), *v);
+                    }
+                }
+            }
+        }
         ModAction::ClearCommands { .. }
         | ModAction::SelectControlled { .. }
         | ModAction::PokeAi { .. }
@@ -219,7 +318,14 @@ fn apply_action_world_only(world: &mut RulesWorld, action: &ModAction) {
         | ModAction::RemoveEffectType { .. }
         | ModAction::SpawnVfx { .. }
         | ModAction::RemoveVfx { .. }
-        | ModAction::PlayCreatureAnimation { .. } => {}
+        | ModAction::PlayCreatureAnimation { .. }
+        | ModAction::SetPlotFlag { .. }
+        | ModAction::ApplyEffect(_)
+        | ModAction::SpawnObject { .. }
+        | ModAction::DestroyObject { .. }
+        | ModAction::GiveItem { .. }
+        | ModAction::SetAbility { .. }
+        | ModAction::RunScript { .. } => {}
     }
 }
 
@@ -341,4 +447,81 @@ fn world_actions_with_and_without_scripts_preserve_effects_and_pause_source() {
             assert_eq!(w.user_paused(), scripted && by_player);
         }
     }
+}
+
+#[test]
+fn mod_actions_apply_locals_effects_abilities_scripts_and_destroy() {
+    use crate::scripting::ScriptCache;
+    use crate::world::level::Install;
+    use paragon_core::scripting::commands::names::SET_LOCAL_INT;
+    use paragon_core::scripting::machine::{Op, Script};
+    use paragon_core::scripting::value::Value;
+    use paragon_plugin::actions::EffectSpec;
+
+    let mut w = RulesWorld::default();
+    let npc = w.add(ObjectType::Creature, "npc", "", w.module(), default());
+    let hero = w.hero();
+    w.script_state_mut(npc)
+        .unwrap()
+        .locals
+        .ints
+        .declare("SCRIPT_RAN".into(), 0);
+    let cache = ScriptCache::holding(Script::assemble(
+        "mod_ping",
+        vec![
+            Op::Const(Value::Int(99)),
+            Op::Const(Value::String("SCRIPT_RAN".into())),
+            Op::SelfObject,
+            Op::Action {
+                command: SET_LOCAL_INT,
+                args: 3,
+            },
+            Op::Retn,
+        ],
+    ));
+    let ecs = w.ecs_mut();
+    ecs.insert_resource(Install(crate::test_support::empty_install()));
+    ecs.insert_resource(cache);
+    crate::scripting::refresh_script_host_now(ecs);
+
+    let mut actions = ModActions::default();
+    actions.set_local_var(npc, "COUNTER", LocalVarValue::Int(42));
+    actions.set_local_var(npc, "RATIO", LocalVarValue::Float(1.25));
+    actions.set_local_var(npc, "LABEL", LocalVarValue::String("boss".into()));
+    actions.set_local_var(npc, "MASTER", LocalVarValue::Object(hero));
+    actions.apply_effect(EffectSpec {
+        target: npc,
+        creator: hero,
+        effect_type: paragon_types::constants::effect::DAMAGE,
+        duration_type: paragon_types::constants::effect::DURATION_INSTANT,
+        duration_secs: 0.0,
+        ability_id: 10001,
+        ints: vec![4],
+        floats: vec![15.0],
+        strings: Vec::new(),
+    });
+    actions.run_script("mod_ping", npc);
+    actions.destroy_object(npc, 500);
+    ecs.insert_resource(actions);
+    flush_pre_tick_mod_actions(ecs);
+
+    let ss = w.script_state(npc).unwrap();
+    assert_eq!(ss.locals.ints.get("COUNTER"), Some(&42));
+    assert!(ss.locals.ints.is_changed("COUNTER"));
+    assert_eq!(ss.locals.floats.get("RATIO"), Some(&1.25));
+    assert_eq!(ss.locals.strings.get("LABEL").map(String::as_str), Some("boss"));
+    assert_eq!(ss.locals.objects.get("MASTER"), Some(&hero));
+    assert_eq!(ss.locals.ints.get("SCRIPT_RAN"), Some(&99));
+
+    let dmg = w.mod_core_events_mut().take_damage_dealt();
+    assert_eq!(dmg.len(), 1);
+    assert_eq!((dmg[0].attacker, dmg[0].target, dmg[0].damage_type), (hero, npc, 4));
+    assert!((dmg[0].amount - 15.0).abs() < 1e-4);
+
+    assert!(
+        w.pending_events()
+            .iter()
+            .any(|&(to, q)| to == npc && q.event.plain == Some(paragon_core::world::destroy::DESTROY_EVENT)),
+        "DestroyObject action must queue vanilla destroy event"
+    );
 }

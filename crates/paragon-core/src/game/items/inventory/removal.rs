@@ -24,7 +24,7 @@ use crate::world::destroy;
 /// move put out (`ItemMove::DestroyDisplacedItems` 0x007621E0). The exe deletes an item at once only in the
 /// inventory screen's destroy (`DropItemMessage` 0x006A72E0, [`crate::game::items::destroy_item`]) and in
 /// `Inventory::Add`'s money and recipe branches (0x00740950).
-pub(crate) fn for_script_destroy_object(game: &mut Game<'_>, item: u32, delay: i32) {
+pub fn for_script_destroy_object(game: &mut Game<'_>, item: u32, delay: i32) {
     if delay == 0 {
         take_item(game, item); // ForScript_RemoveItem(item, -1), CALL 0x00752CA7
     }

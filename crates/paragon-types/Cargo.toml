@@ -12,7 +12,7 @@ ecs = ["dep:bevy_ecs", "dep:bevy_reflect", "dep:bevy_state"]
 
 [dependencies]
 bevy_ecs = { optional = true, version = "=0.20.0", default-features = false, features = ["std", "bevy_reflect"] }
-bevy_reflect = { optional = true, version = "=0.20.0", default-features = false, features = ["std"] }
+bevy_reflect = { optional = true, version = "=0.20.0", default-features = false, features = ["std", "auto_register_inventory"] }
 bevy_state = { optional = true, version = "=0.20.0", default-features = false, features = ["std", "bevy_reflect"] }
 
 [lints]

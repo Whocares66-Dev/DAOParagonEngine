@@ -101,12 +101,17 @@ pub mod class {
 
 /// `script.ldf` `EFFECT_TYPE_*` and `EFFECT_DURATION_TYPE_*` constants commonly inspected by gameplay mods.
 pub mod effect {
+    pub const DURATION_INSTANT: i32 = 1;
     pub const DURATION_TEMPORARY: i32 = 2;
+    pub const DURATION_PERMANENT: i32 = 3;
 
+    pub const DEATH: i32 = 7;
     pub const PARALYZE: i32 = 8;
     pub const MOVEMENT_RATE: i32 = 9;
     pub const MOVEMENT_RATE_DEBUFF: i32 = 11;
     pub const ROOT: i32 = 1003;
+    pub const MODIFY_PROPERTY: i32 = 1012;
+    pub const DAMAGE: i32 = 1013;
     pub const KNOCKDOWN: i32 = 1014;
     pub const UPKEEP: i32 = 1016;
     pub const DAZE: i32 = 1020;

@@ -65,16 +65,42 @@ impl FrameWorld {
         obj: &Object,
         preloaded_place: Option<&Place>,
     ) -> CreatureSnapshot {
-        let active = ecs::component::<Activity>(entity).is_some_and(|a| a.is_active());
+        let batch = ecs::ComponentBatch::read(
+            entity,
+            if preloaded_place.is_some() {
+                &[
+                    Activity::TYPE_PATH,
+                    CreatureData::TYPE_PATH,
+                    ModelState::TYPE_PATH,
+                    Orders::TYPE_PATH,
+                    Effects::TYPE_PATH,
+                    Abilities::TYPE_PATH,
+                    Holdings::TYPE_PATH,
+                ]
+            } else {
+                &[
+                    Activity::TYPE_PATH,
+                    Place::TYPE_PATH,
+                    CreatureData::TYPE_PATH,
+                    ModelState::TYPE_PATH,
+                    Orders::TYPE_PATH,
+                    Effects::TYPE_PATH,
+                    Abilities::TYPE_PATH,
+                    Holdings::TYPE_PATH,
+                ]
+            },
+        );
+        let active = batch.get::<Activity>().is_some_and(|a| a.is_active());
         let place = preloaded_place
             .copied()
-            .or_else(|| ecs::component::<Place>(entity))
+            .or_else(|| batch.get::<Place>())
             .unwrap_or_default();
-        let creature = ecs::component::<CreatureData>(entity);
-        let model = ecs::component::<ModelState>(entity);
-        let orders = ecs::component::<Orders>(entity);
-        let effects = ecs::component::<Effects>(entity);
-        let abilities = ecs::component::<Abilities>(entity);
+        let creature = batch.get::<CreatureData>();
+        let model = batch.get::<ModelState>();
+        let orders = batch.get::<Orders>();
+        let effects = batch.get::<Effects>();
+        let abilities = batch.get::<Abilities>();
+        let holdings = batch.get::<Holdings>();
 
         let health = ecs::get_creature_property(id, property::HEALTH).unwrap_or_default();
         let energy = ecs::get_creature_property(id, property::MANA_STAMINA).unwrap_or_default();
@@ -137,7 +163,6 @@ impl FrameWorld {
 
         let is_hero = id != 0 && id == self.hero;
         let in_party = self.party.in_party(id);
-        let holdings = ecs::component::<Holdings>(entity);
         let (attack_cost_ms, has_staff) =
             compute_attack_cost_ms(id, in_party && !is_hero, holdings.as_ref(), abilities.as_ref());
         let own_mode_ability = if current_command == command::EXECUTE_EFFECT {
@@ -191,13 +216,14 @@ pub fn creatures_in_area(reference: u32) -> Vec<(u32, u64, Object, Place)> {
     };
     let mut out = Vec::new();
     for entity in ecs::query(&[Object::TYPE_PATH, Place::TYPE_PATH], &[]) {
-        let Some(place) = ecs::component::<Place>(entity) else {
+        let batch = ecs::ComponentBatch::read(entity, &[Place::TYPE_PATH, Object::TYPE_PATH]);
+        let Some(place) = batch.get::<Place>() else {
             continue;
         };
         if place.area != ref_place.area {
             continue;
         }
-        let Some(obj) = ecs::component::<Object>(entity) else {
+        let Some(obj) = batch.get::<Object>() else {
             continue;
         };
         if obj.is_creature() {

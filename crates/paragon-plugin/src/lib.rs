@@ -81,13 +81,11 @@ pub mod world_draw;
 /// Common SDK, Bevy and shared Paragon vocabulary. Engine crates retain their original names.
 /// Includes the standalone world resources installed by [`crate::prelude::ParagonWorld::install`].
 pub mod prelude {
-    pub use crate::actions::{ModAction, ModActions};
+    pub use crate::actions::{EffectSpec, LocalVarValue, ModAction, ModActions};
     pub use crate::camera::{CameraFocusTarget, FreeCameraPose, ModCameraDirector};
     pub use crate::combat::{
-        AbilityInfo, AttackApproach, CreatureSheetFacts, CreatureSnapshot, ModTables, ability_info,
-        ability_info_with_data, attack_approach, controlled_id, creature_name, creature_property, creatures_in_area,
-        distance_between, hero_id, is_hostile, is_mage, party_members, party_pool_members, perceives,
-        perceives_hostiles, read_creature_sheet, snapshot_creature,
+        AbilityInfo, AttackApproach, ModTables, ability_info_with_data, attack_approach, attack_approach_with_data,
+        creature_anim_seconds, distance_between, is_hostile,
     };
     pub use crate::ecs::{self, *};
     pub use crate::gui::{
@@ -97,9 +95,10 @@ pub mod prelude {
     };
     pub use crate::hooks::{
         AreaChanged, CombatStateChanged, CommandDecision, CommandEnded, CommandGate, CommandSource, CooldownStarted,
-        CreatureDied, DamageDealt, DialogueLine, EffectApplied, EffectClockControl, EffectRemoved, GameLoaded,
-        ModCoreEvents, ModHooks, ModHudOverrides, ModKeyActionFired, ModPauseGate, ModSaveLifecycle, ModSpeedOverride,
-        PauseKeyPressed, ScriptCallDecision, ScriptCommandInterceptor, SpellCast, on_save_capture, on_save_restore,
+        CreatureDied, DamageDealt, DialogueLine, EffectApplied, EffectClockControl, EffectDecision, EffectGate,
+        EffectRemoved, GameLoaded, ModCoreEvents, ModHooks, ModHudOverrides, ModKeyActionFired, ModPauseGate,
+        ModSaveLifecycle, ModSpeedOverride, PauseKeyPressed, ScriptCallDecision, ScriptCommandInterceptor, SpellCast,
+        on_save_capture, on_save_restore,
     };
     pub use crate::manifest::{
         DiscoveredMod, MOD_MANIFEST_FILENAME, ManifestDiscovery, ManifestError, ModManifest, discover_mod_manifests,

@@ -172,6 +172,17 @@ fn count_tree_out(world: &mut World, creature: u32, tables: &dyn Data, ability: 
     crate::animation::body_trees::apply_tree_order(world, tables, creature, TreeOrder::Apply { kind: 2, name });
 }
 
+/// Removes an ability from `creature` using the full rules removal pipeline (`Removal::Whole`).
+pub fn remove_creature_ability(game: &mut Game<'_>, creature: u32, ability: i32) {
+    if !crate::game::combat::is_creature(game.world, creature) {
+        return;
+    }
+    let Some(kind) = AbilityType::of_ability(game.tables, ability) else {
+        return;
+    };
+    remove_ability(game, creature, ability, kind, "", Removal::Whole);
+}
+
 /// An ability of type `kind` taken from a creature, `tag` the item tag it was given under (empty for none), in the
 /// mode `how` (the module's head; `CCCreatureStats::RemoveAbility` 0x0071EF00).
 pub(crate) fn remove_ability(

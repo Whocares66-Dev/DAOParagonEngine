@@ -63,6 +63,13 @@ pub(in crate::game::effects) fn apply_effect(
         e.invalid = true; // 0x007A0E80
         return Applied::Refused;
     }
+    if applying == Applying::HandedOver
+        && game.world.mod_hooks().has_effect_gates()
+        && !game.world.evaluate_effect_gates(game.tables, holder, e)
+    {
+        e.invalid = true;
+        return Applied::Refused;
+    }
     follow_with_camera(game.world, game.tables, holder, e);
     let engine_type = EngineType::of(e.kind);
     let applied = match engine_type {

@@ -30,12 +30,11 @@ use crate::world::game::Data;
 pub const EFFECT: u8 = 0x13;
 
 /// script.ldf's `EFFECT_DURATION_TYPE_INSTANT`, `_TEMPORARY` and `_DEATH`.
-pub const DURATION_INSTANT: i32 = 1;
-pub use paragon_types::constants::effect::DURATION_TEMPORARY;
+pub use paragon_types::constants::effect::{DURATION_INSTANT, DURATION_TEMPORARY};
 pub const DURATION_DEATH: i32 = 6;
 /// script.ldf's `EFFECT_DURATION_TYPE_PERMANENT` and `_EQUIPPED`: what `Prepare` makes a duration type the scripts may
 /// not give, and the kind (with DEATH and INNATE) the removals leave be.
-pub(crate) const DURATION_PERMANENT: i32 = 3;
+pub(crate) use paragon_types::constants::effect::DURATION_PERMANENT;
 pub(crate) const DURATION_EQUIPPED: i32 = 4;
 /// An effect of what the object is: a creature's crust effect, creature_core's on spawn.
 pub const DURATION_INNATE: i32 = 5;
@@ -59,11 +58,9 @@ pub const FLAG_DISABLE_INPUT: i32 = 128;
 /// give the same numbers).
 pub const TYPE_VISUAL_EFFECT: i32 = 4;
 pub const TYPE_AOE: i32 = 5;
-pub(crate) const TYPE_DEATH: i32 = 7;
-/// script.ldf's `EFFECT_TYPE_UPKEEP` (0x3F8, as the effects manager tests it).
-pub(crate) const TYPE_UPKEEP: i32 = 1016;
-pub(crate) const TYPE_MODIFY_PROPERTY: i32 = 1012;
-pub(crate) const TYPE_DAMAGE: i32 = 1013;
+pub(crate) use paragon_types::constants::effect::{
+    DAMAGE as TYPE_DAMAGE, DEATH as TYPE_DEATH, MODIFY_PROPERTY as TYPE_MODIFY_PROPERTY, UPKEEP as TYPE_UPKEEP,
+};
 pub(crate) const TYPE_IMPACT: i32 = 1024;
 pub(crate) const TYPE_DECREASE_PROPERTY: i32 = 1058;
 

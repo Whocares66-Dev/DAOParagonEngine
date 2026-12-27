@@ -16,7 +16,7 @@ bevy_asset = { version = "=0.20.0", default-features = false }
 bevy_camera = { version = "=0.20.0", default-features = false }
 bevy_color = { version = "=0.20.0", default-features = false, features = ["std"] }
 bevy_ecs = { version = "=0.20.0", default-features = false, features = ["std", "multi_threaded", "bevy_reflect"] }
-bevy_reflect = { version = "=0.20.0", default-features = false, features = ["std"] }
+bevy_reflect = { version = "=0.20.0", default-features = false, features = ["std", "auto_register_inventory"] }
 bevy_image = { version = "=0.20.0", default-features = false }
 bevy_input = { version = "=0.20.0", default-features = false, features = ["std"] }
 bevy_log = { version = "=0.20.0", default-features = false }

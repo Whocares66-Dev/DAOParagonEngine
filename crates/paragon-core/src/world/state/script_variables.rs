@@ -8,6 +8,7 @@ use crate::game::effects::EffectData;
 use crate::scripting::events::EventData;
 use crate::world::World;
 use crate::world::state::engine_structures::EngineData;
+use bevy_ecs::reflect::ReflectComponent;
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hash;
@@ -20,7 +21,8 @@ use std::sync::Arc;
 ///
 /// The rules reach it by the object's id ([`World::script_state`], [`World::script_state_mut`]); a host through
 /// `Query<&ScriptState>` on the object's entity. A write marks this component changed, not the object.
-#[derive(Clone, Debug, Default, bevy_ecs::component::Component)]
+#[derive(Clone, Debug, Default, bevy_ecs::component::Component, bevy_reflect::Reflect)]
+#[reflect(Component)]
 pub struct ScriptState {
     /// The script its events go to (`.ncs` without the extension); empty for none.
     pub script: String,
@@ -40,6 +42,7 @@ pub struct ScriptState {
     /// (0x00698828), so a script run on another object reads that object's own, none outside a delivery. Stored as a
     /// shared `Arc<EngineData>` so `GetCurrentEvent` clones only the handle while copy-on-write (`Arc::make_mut`)
     /// preserves value semantics on mutation. Set by [`run_event`](crate::scripting::events::run_event).
+    #[reflect(ignore)]
     pub current_event: Option<Arc<EngineData>>,
 }
 
@@ -138,22 +141,28 @@ impl World {
 
 /// An object's local variables by name, as `GetLocal*` and `SetLocal*` keep them: its template's
 /// VarTable's, then what scripts set. A variable never set reads as its type's zero.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, bevy_reflect::Reflect)]
 pub struct Locals {
     pub ints: Vars<i32>,
     pub floats: Vars<f32>,
     pub strings: Vars<String>,
     pub objects: Vars<u32>,
+    #[reflect(ignore)]
     pub events: HashMap<String, EventData>,
+    #[reflect(ignore)]
     pub effects: HashMap<String, EffectData>,
     /// Resources by name (`GetLocalResource`), held as their names.
     pub resources: Vars<String>,
+    #[reflect(ignore)]
     pub locations: HashMap<String, Location>,
     /// Players and item properties by name, as the handles the scripts gave (objects.rs). `GetSaveLabelForType`
     /// (0x007024A0) and `WriteValueField` (0x00702BC0) handle only int, float, string, object and resource, so these
     /// are not saved.
+    #[reflect(ignore)]
     pub players: HashMap<String, crate::scripting::value::Value>,
+    #[reflect(ignore)]
     pub commands: HashMap<String, CommandData>,
+    #[reflect(ignore)]
     pub item_properties: HashMap<String, crate::scripting::value::Value>,
 }
 
@@ -175,11 +184,12 @@ pub enum LocalKind {
 /// byte (the record's +0x10), as the exe's table setters do, so no writer can leave an engine-set value out of a save;
 /// `WriteToSave` writes only the changed ones. Only [`Vars::declare`], the template's declaration of a variable, leaves
 /// the byte clear. Reads are by name.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, bevy_reflect::Reflect)]
 pub struct Vars<T> {
     /// Each variable's name, value and changed byte, in the order it was made.
     entries: Vec<(String, T, bool)>,
     /// Each name's place in `entries`.
+    #[reflect(ignore)]
     index: HashMap<String, usize>,
 }
 

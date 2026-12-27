@@ -7,12 +7,12 @@ version.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bevy_app = { version = "=0.20.0", default-features = false, features = ["std"] }
+bevy_app = { version = "=0.20.0", default-features = false, features = ["std", "reflect_auto_register"] }
 bevy_color = { version = "=0.20.0", default-features = false, features = ["std"] }
-bevy_ecs = { version = "=0.20.0", default-features = false, features = ["std", "multi_threaded", "bevy_reflect"] }
+bevy_ecs = { version = "=0.20.0", default-features = false, features = ["std", "multi_threaded", "bevy_reflect", "reflect_auto_register"] }
 bevy_input = { version = "=0.20.0", default-features = false, features = ["std"] }
 bevy_log = { version = "=0.20.0", default-features = false }
-bevy_reflect = { version = "=0.20.0", default-features = false, features = ["std"] }
+bevy_reflect = { version = "=0.20.0", default-features = false, features = ["std", "auto_register_inventory"] }
 bevy_state = { version = "=0.20.0", default-features = false, features = ["std", "bevy_app", "bevy_reflect"] }
 bevy_time = { version = "=0.20.0", default-features = false, features = ["std"] }
 bevy_utils = { version = "=0.20.0", default-features = false }

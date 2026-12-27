@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use bevy_ecs::component::Mutable;
 use bevy_ecs::entity::Entity;
-use bevy_ecs::reflect::{AppTypeRegistry, ReflectComponent, ReflectResource};
+use bevy_ecs::reflect::{AppTypeRegistry, ReflectResource};
 use bevy_ecs::resource::Resource;
 use bevy_ecs::world::unsafe_world_cell::UnsafeWorldCell;
 use bevy_ecs::world::{CommandQueue, World};
@@ -18,6 +18,7 @@ use bevy_input::keyboard::KeyCode;
 use bevy_reflect::ReflectFromPtr;
 use paragon_core::modding::{EffectClockControl, ModHooks};
 use paragon_core::world::World as ParagonWorld;
+use paragon_core::world::plots::Plots;
 use paragon_core::world::properties::PropertyValue;
 use paragon_core::world::properties::set::CreatureProperties;
 use paragon_core::world::state::object_table::Objects;
@@ -31,17 +32,14 @@ use paragon_plugin::world_draw::ModWorldDraw;
 use wasmtime_wasi::{ResourceTable, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 use crate::abi::{
-    attack_approach_to_wit, color_from_wit, decal_kind_from_wit, host_actions, host_assets, host_camera, host_combat,
-    host_ecs, host_events, host_hooks, host_hud, host_log, host_options, host_remote, host_scaleform, host_schedule,
-    host_world_draw, option_section_from_wit, scaleform_scale_mode_from_wit, scaleform_value_from_wit, types,
-    vec3_from_wit, vec3_to_wit,
+    attack_approach_to_wit, color_from_wit, decal_kind_from_wit, effect_spec_from_wit, host_actions, host_assets,
+    host_camera, host_combat, host_ecs, host_events, host_hooks, host_hud, host_log, host_options, host_remote,
+    host_scaleform, host_schedule, host_world_draw, local_value_from_wit, option_section_from_wit,
+    scaleform_scale_mode_from_wit, scaleform_value_from_wit, types, vec3_from_wit, vec3_to_wit,
 };
-use crate::ecs::{HostEngineAdapter, ModComponents, ModOwnedEntity, ModSharedResources, WasmEventInbox};
+use crate::ecs::{HostEngineAdapter, ModSharedResources, WasmEventInbox};
 use crate::paths::resolve_sandboxed_mod_file;
-use crate::reflect_ecs::{
-    ModReflectPolicy, apply_field_patch, describe_type_schema, deserialize_reflect, is_custom_mod_type, list_ecs_types,
-    patch_json_field, resolve_type_registration, serialize_reflect,
-};
+use crate::reflect_ecs::{describe_type_schema, list_ecs_types, resolve_type_registration, serialize_reflect};
 use crate::system::ResolvedSystemAccess;
 
 use types::CapabilityFlags as Cap;
@@ -53,9 +51,7 @@ pub struct RegisteredWasmSystem {
     pub stage: types::ModStage,
     pub condition: types::SystemRunCondition,
     pub read_resources: Vec<String>,
-    pub write_resources: Vec<String>,
     pub read_components: Vec<String>,
-    pub write_components: Vec<String>,
     pub capabilities: types::CapabilityFlags,
 }
 
@@ -90,6 +86,8 @@ pub struct OwnedModHandles {
     pub fscommand_subscriptions: Vec<PrefixSubscription>,
     pub command_gate_priority: Option<i32>,
     pub has_command_gate: bool,
+    pub effect_gate_priority: Option<i32>,
+    pub has_effect_gate: bool,
     pub set_damage_scale: bool,
     pub suppressed_script_pause: bool,
     pub held_effects: bool,
@@ -123,6 +121,7 @@ pub struct WasmModStoreData {
     pub(crate) remote_tools: Vec<RemoteToolDescriptor>,
     pub(crate) owned: OwnedModHandles,
     pub(crate) command_gate_enabled: Arc<AtomicBool>,
+    pub(crate) effect_gate_enabled: Arc<AtomicBool>,
 }
 
 // SAFETY: `WasmModStoreData` is owned inside a `Mutex<WasmInstanceInner>` and `execution` is only
@@ -144,6 +143,7 @@ impl WasmModStoreData {
             remote_tools: Vec::new(),
             owned: OwnedModHandles::default(),
             command_gate_enabled: Arc::new(AtomicBool::new(true)),
+            effect_gate_enabled: Arc::new(AtomicBool::new(true)),
         }
     }
 
@@ -283,7 +283,7 @@ impl WasmModStoreData {
     }
 
     /// Returns a read-only `UnsafeWorldCell` unconditionally (safe for metadata like `AppTypeRegistry`,
-    /// `ModReflectPolicy`, `Components`, `Archetypes` which are always registered read-only).
+    /// `Components`, `Archetypes` which are always registered read-only).
     fn metadata_world_cell(&self) -> Option<UnsafeWorldCell<'_>> {
         match &self.execution {
             Some(ScopedExecution::Exclusive(ptr)) => {
@@ -300,6 +300,41 @@ impl WasmModStoreData {
             return None;
         }
         self.metadata_world_cell()
+    }
+
+    /// Reads one reflected component from an already-fetched `entity_cell` using an already-locked `registry`.
+    /// Shared by `get_component` and batched `get_components`.
+    fn read_entity_component(
+        &self,
+        cell: UnsafeWorldCell<'_>,
+        entity_cell: bevy_ecs::world::unsafe_world_cell::UnsafeEntityCell<'_>,
+        registry: &bevy_reflect::TypeRegistry,
+        type_path: &str,
+    ) -> Option<String> {
+        let reg = resolve_type_registration(registry, type_path)?;
+        let type_id = reg.type_id();
+        let reflect_from_ptr = reg.data::<ReflectFromPtr>()?;
+        let comp_id = match &self.execution {
+            Some(ScopedExecution::Exclusive(_)) => cell.components().get_valid_id(type_id)?,
+            Some(ScopedExecution::Parallel {
+                resolved, system_name, ..
+            }) => {
+                let Some(id) = resolved.can_read_component(type_id) else {
+                    bevy_log::warn!(
+                        "[mod:{}] system {system_name:?} called get_component({type_path:?}) without declaring read_components",
+                        self.mod_id
+                    );
+                    return None;
+                };
+                id
+            }
+            None => return None,
+        };
+        // SAFETY: Exclusive borrow or `resolved.can_read_component(type_id)` verified above.
+        let ptr = unsafe { entity_cell.get_by_id(comp_id) }?;
+        // SAFETY: `comp_id` corresponds to `type_id` == `reflect_from_ptr.type_id()`.
+        let reflect = unsafe { reflect_from_ptr.ptr_as_reflect(ptr) };
+        serialize_reflect(reflect, registry).ok()
     }
 }
 
@@ -380,9 +415,7 @@ impl host_schedule::Host for WasmModStoreData {
             stage: spec.stage,
             condition: spec.condition,
             read_resources: spec.read_resources,
-            write_resources: spec.write_resources,
             read_components: spec.read_components,
-            write_components: spec.write_components,
             capabilities: spec.capabilities,
         };
         if let Some(existing) = self
@@ -412,14 +445,11 @@ impl host_ecs::Host for WasmModStoreData {
 
     fn describe_type(&mut self, type_path: String) -> Option<String> {
         let cell = self.metadata_world_cell()?;
-        // SAFETY: `AppTypeRegistry` and `ModReflectPolicy` are always registered read-only.
+        // SAFETY: `AppTypeRegistry` is always registered read-only.
         let atr = unsafe { cell.get_resource::<AppTypeRegistry>() }?;
-        let policy = unsafe { cell.get_resource::<ModReflectPolicy>() }
-            .cloned()
-            .unwrap_or_default();
         let registry = atr.read();
         let reg = resolve_type_registration(&registry, &type_path)?;
-        Some(describe_type_schema(reg, &policy, cell.components()))
+        Some(describe_type_schema(reg))
     }
 
     fn entity_from_object(&mut self, object_id: u32) -> Option<u64> {
@@ -443,125 +473,38 @@ impl host_ecs::Host for WasmModStoreData {
         })
     }
 
-    fn spawn_entity(&mut self) -> u64 {
-        if !self.require_capability(Cap::COMMANDS, "spawn_entity") {
-            return 0;
-        }
-        let mod_id = self.mod_id.clone();
-        match &mut self.execution {
-            Some(ScopedExecution::Exclusive(ptr)) => {
-                // SAFETY: Exclusive borrow held during `init()`/`Startup`.
-                let world = unsafe { ptr.as_mut() };
-                world
-                    .spawn((ModOwnedEntity { mod_id }, ModComponents::default()))
-                    .id()
-                    .to_bits()
-            }
-            Some(ScopedExecution::Parallel {
-                world_cell, commands, ..
-            }) => {
-                let entity = world_cell.entity_allocator().alloc();
-                // SAFETY: `commands` points to this system's private `CommandQueue`.
-                let queue = unsafe { commands.as_mut() };
-                queue.push(move |world: &mut World| {
-                    let _ = world.spawn_at(entity, (ModOwnedEntity { mod_id }, ModComponents::default()));
-                });
-                entity.to_bits()
-            }
-            None => 0,
-        }
-    }
-
-    fn despawn_entity(&mut self, entity_id: u64) -> bool {
-        if !self.require_capability(Cap::COMMANDS, "despawn_entity") {
-            return false;
-        }
-        let entity = Entity::from_bits(entity_id);
-        let mod_id = self.mod_id.clone();
-        match &mut self.execution {
-            Some(ScopedExecution::Exclusive(ptr)) => {
-                // SAFETY: Exclusive borrow held during `init()`/`Startup`.
-                let world = unsafe { ptr.as_mut() };
-                let owned = world
-                    .get::<ModOwnedEntity>(entity)
-                    .is_some_and(|owner| owner.mod_id == mod_id);
-                owned && world.despawn(entity)
-            }
-            Some(ScopedExecution::Parallel { commands, .. }) => {
-                // SAFETY: `commands` points to this system's private `CommandQueue`.
-                let queue = unsafe { commands.as_mut() };
-                queue.push(move |world: &mut World| {
-                    let owned = world
-                        .get::<ModOwnedEntity>(entity)
-                        .is_some_and(|owner| owner.mod_id == mod_id);
-                    if owned {
-                        let _ = world.despawn(entity);
-                    }
-                });
-                true
-            }
-            None => false,
-        }
-    }
-
     fn query(&mut self, with_types: Vec<String>, without_types: Vec<String>) -> Vec<u64> {
         let Some(cell) = self.metadata_world_cell() else {
             return Vec::new();
         };
-
-        let mut with_native = Vec::new();
-        let mut with_custom = Vec::new();
-        let mut without_native = Vec::new();
-        let mut without_custom = Vec::new();
-
         // SAFETY: `AppTypeRegistry` is always registered read-only.
-        let atr = unsafe { cell.get_resource::<AppTypeRegistry>() };
-        let registry_guard = atr.map(|r| r.read());
+        let Some(atr) = (unsafe { cell.get_resource::<AppTypeRegistry>() }) else {
+            return Vec::new();
+        };
+        let registry = atr.read();
+
+        let mut with_native = Vec::with_capacity(with_types.len());
+        let mut without_native = Vec::with_capacity(without_types.len());
 
         for name in &with_types {
-            if is_custom_mod_type(name) {
-                with_custom.push(name.as_str());
-            } else {
-                let Some(registry) = registry_guard.as_deref() else {
-                    return Vec::new();
-                };
-                let Some(reg) = resolve_type_registration(registry, name) else {
-                    return Vec::new();
-                };
-                let Some(comp_id) = cell.components().get_valid_id(reg.type_id()) else {
-                    // Component type has never been spawned in this world yet -> zero matches.
-                    return Vec::new();
-                };
-                with_native.push(comp_id);
-            }
+            let Some(reg) = resolve_type_registration(&registry, name) else {
+                return Vec::new();
+            };
+            let Some(comp_id) = cell.components().get_valid_id(reg.type_id()) else {
+                // Component type has never been spawned in this world yet -> zero matches.
+                return Vec::new();
+            };
+            with_native.push(comp_id);
         }
         for name in &without_types {
-            if is_custom_mod_type(name) {
-                without_custom.push(name.as_str());
-            } else if let Some(registry) = registry_guard.as_deref()
-                && let Some(reg) = resolve_type_registration(registry, name)
+            if let Some(reg) = resolve_type_registration(&registry, name)
                 && let Some(comp_id) = cell.components().get_valid_id(reg.type_id())
             {
                 without_native.push(comp_id);
             }
         }
-        drop(registry_guard);
+        drop(registry);
 
-        let need_custom = !with_custom.is_empty() || !without_custom.is_empty();
-        if need_custom
-            && let Some(ScopedExecution::Parallel {
-                resolved, system_name, ..
-            }) = &self.execution
-            && !resolved.has_mod_components_read()
-        {
-            bevy_log::warn!(
-                "[mod:{}] system {system_name:?} queried custom mod components without declaring read_components/write_components for them",
-                self.mod_id
-            );
-            return Vec::new();
-        }
-
-        let id_custom = cell.components().component_id::<ModComponents>();
         let mut results = Vec::new();
         for archetype in cell.archetypes().iter() {
             if archetype.is_empty() {
@@ -573,33 +516,8 @@ impl host_ecs::Host for WasmModStoreData {
             if without_native.iter().any(|&id| archetype.contains(id)) {
                 continue;
             }
-            if !with_custom.is_empty() && !id_custom.is_some_and(|id| archetype.contains(id)) {
-                continue;
-            }
             for arch_entity in archetype.entities() {
-                let entity = arch_entity.id();
-                if need_custom {
-                    let custom = cell
-                        .get_entity(entity)
-                        .ok()
-                        // SAFETY: `has_mod_components_read` verified above whenever `need_custom` is true.
-                        .and_then(|ec| unsafe { ec.get::<ModComponents>() });
-                    if !with_custom.is_empty() {
-                        let Some(c) = custom else {
-                            continue;
-                        };
-                        if !with_custom.iter().all(|name| c.contains(name)) {
-                            continue;
-                        }
-                    }
-                    if !without_custom.is_empty()
-                        && let Some(c) = custom
-                        && without_custom.iter().any(|name| c.contains(name))
-                    {
-                        continue;
-                    }
-                }
-                results.push(entity.to_bits());
+                results.push(arch_entity.id().to_bits());
             }
         }
         results
@@ -607,492 +525,43 @@ impl host_ecs::Host for WasmModStoreData {
 
     fn get_component(&mut self, entity_id: u64, type_path: String) -> Option<String> {
         let entity = Entity::from_bits(entity_id);
-        if is_custom_mod_type(&type_path) {
-            return match &self.execution {
-                Some(ScopedExecution::Exclusive(ptr)) => {
-                    // SAFETY: Exclusive borrow held during `init()`/`Startup`.
-                    let world = unsafe { ptr.as_ref() };
-                    world
-                        .get::<ModComponents>(entity)
-                        .and_then(|c| c.get(&type_path))
-                        .map(ToOwned::to_owned)
-                }
-                Some(ScopedExecution::Parallel {
-                    world_cell,
-                    resolved,
-                    system_name,
-                    ..
-                }) => {
-                    if !resolved.can_read_custom_component(&type_path) {
-                        bevy_log::warn!(
-                            "[mod:{}] system {system_name:?} called get_component({type_path:?}) without declaring it",
-                            self.mod_id
-                        );
-                        return None;
-                    }
-                    let ec = world_cell.get_entity(entity).ok()?;
-                    // SAFETY: `resolved.can_read_custom_component` ensures `ModComponents` read/write in `FilteredAccessSet`.
-                    unsafe { ec.get::<ModComponents>() }
-                        .and_then(|c| c.get(&type_path))
-                        .map(ToOwned::to_owned)
-                }
-                None => None,
-            };
-        }
-
         let cell = self.metadata_world_cell()?;
+        let entity_cell = cell.get_entity(entity).ok()?;
         // SAFETY: `AppTypeRegistry` is always registered read-only.
         let atr = unsafe { cell.get_resource::<AppTypeRegistry>() }?;
         let registry = atr.read();
-        let reg = resolve_type_registration(&registry, &type_path)?;
-        let type_id = reg.type_id();
-        let reflect_from_ptr = reg.data::<ReflectFromPtr>()?;
+        self.read_entity_component(cell, entity_cell, &registry, &type_path)
+    }
 
-        let comp_id = match &self.execution {
-            Some(ScopedExecution::Exclusive(_)) => cell.components().get_valid_id(type_id)?,
-            Some(ScopedExecution::Parallel {
-                resolved, system_name, ..
-            }) => {
-                let Some(id) = resolved.can_read_component(type_id) else {
-                    bevy_log::warn!(
-                        "[mod:{}] system {system_name:?} called get_component({type_path:?}) without declaring read_components/write_components",
-                        self.mod_id
-                    );
-                    return None;
-                };
-                id
-            }
-            None => return None,
+    fn get_components(&mut self, entity_id: u64, type_paths: Vec<String>) -> Vec<Option<String>> {
+        if type_paths.is_empty() {
+            return Vec::new();
+        }
+        let Some(cell) = self.metadata_world_cell() else {
+            return vec![None; type_paths.len()];
         };
-
-        let entity_cell = cell.get_entity(entity).ok()?;
-        // SAFETY: Exclusive borrow or `resolved.can_read_component(type_id)` verified above.
-        let ptr = unsafe { entity_cell.get_by_id(comp_id) }?;
-        // SAFETY: `comp_id` corresponds to `type_id` == `reflect_from_ptr.type_id()`.
-        let reflect = unsafe { reflect_from_ptr.ptr_as_reflect(ptr) };
-        serialize_reflect(reflect, &registry).ok()
+        let Ok(entity_cell) = cell.get_entity(Entity::from_bits(entity_id)) else {
+            return vec![None; type_paths.len()];
+        };
+        // SAFETY: `AppTypeRegistry` is always registered read-only.
+        let Some(atr) = (unsafe { cell.get_resource::<AppTypeRegistry>() }) else {
+            return vec![None; type_paths.len()];
+        };
+        let registry = atr.read();
+        type_paths
+            .iter()
+            .map(|p| self.read_entity_component(cell, entity_cell, &registry, p))
+            .collect()
     }
 
-    fn set_component(&mut self, entity_id: u64, type_path: String, json: String) -> Result<(), String> {
-        let entity = Entity::from_bits(entity_id);
-        if is_custom_mod_type(&type_path) {
-            return match &mut self.execution {
-                Some(ScopedExecution::Exclusive(ptr)) => {
-                    // SAFETY: Exclusive borrow held during `init()`/`Startup`.
-                    let world = unsafe { ptr.as_mut() };
-                    let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
-                        return Err(format!("entity {entity_id} does not exist"));
-                    };
-                    if let Some(mut comps) = entity_mut.get_mut::<ModComponents>() {
-                        comps.set(type_path, json);
-                    } else {
-                        let mut comps = ModComponents::default();
-                        comps.set(type_path, json);
-                        entity_mut.insert(comps);
-                    }
-                    Ok(())
-                }
-                Some(ScopedExecution::Parallel {
-                    world_cell,
-                    resolved,
-                    commands,
-                    ..
-                }) => {
-                    let allowed_write = resolved.can_write_custom_component(&type_path);
-                    let allowed_cmd = resolved.capabilities.contains(Cap::COMMANDS);
-                    if !allowed_write && !allowed_cmd {
-                        return Err(format!(
-                            "system did not declare write_components({type_path:?}) or COMMANDS capability"
-                        ));
-                    }
-                    // If the entity already exists and has `ModComponents`, update immediately in-place when write access is held.
-                    if allowed_write
-                        && let Ok(ec) = world_cell.get_entity(entity)
-                        // SAFETY: `allowed_write` guarantees `ModComponents` write access in `FilteredAccessSet`.
-                        && let Some(mut comps) = unsafe { ec.get_mut::<ModComponents>() }
-                    {
-                        comps.set(type_path, json);
-                        return Ok(());
-                    }
-                    // Otherwise (newly spawned entity or missing `ModComponents`), attach via deferred `CommandQueue`.
-                    // SAFETY: `commands` points to this system's private `CommandQueue`.
-                    let queue = unsafe { commands.as_mut() };
-                    queue.push(move |world: &mut World| {
-                        if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
-                            if let Some(mut comps) = entity_mut.get_mut::<ModComponents>() {
-                                comps.set(type_path, json);
-                            } else {
-                                let mut comps = ModComponents::default();
-                                comps.set(type_path, json);
-                                entity_mut.insert(comps);
-                            }
-                        }
-                    });
-                    Ok(())
-                }
-                None => Err("no active ECS execution context".to_owned()),
-            };
-        }
-
-        // Native reflected Bevy component.
-        match &mut self.execution {
-            Some(ScopedExecution::Exclusive(ptr)) => {
-                // SAFETY: Exclusive borrow held during `init()`/`Startup`.
-                let world = unsafe { ptr.as_mut() };
-                let atr = world
-                    .get_resource::<AppTypeRegistry>()
-                    .cloned()
-                    .ok_or_else(|| "AppTypeRegistry not available".to_owned())?;
-                let policy = world.get_resource::<ModReflectPolicy>().cloned().unwrap_or_default();
-                let registry = atr.read();
-                let reg = resolve_type_registration(&registry, &type_path)
-                    .ok_or_else(|| format!("unknown reflected type {type_path:?}"))?;
-                let type_id = reg.type_id();
-                if !policy.is_component_writable(type_id, world.components()) {
-                    return Err(format!("component {type_path:?} is read-only or immutable"));
-                }
-                let reflect_comp = reg
-                    .data::<ReflectComponent>()
-                    .cloned()
-                    .ok_or_else(|| format!("type {type_path:?} is not a reflected Component"))?;
-                let reflect_from_ptr = reg
-                    .data::<ReflectFromPtr>()
-                    .cloned()
-                    .ok_or_else(|| format!("type {type_path:?} lacks ReflectFromPtr"))?;
-                let partial = deserialize_reflect(&json, reg, &registry)?;
-                let comp_id = world.components().get_valid_id(type_id);
-                if let Some(comp_id) = comp_id
-                    && let Some(mut mut_untyped) = world.get_mut_by_id(entity, comp_id)
-                {
-                    // SAFETY: `comp_id` matches `type_id`.
-                    let reflect_mut = unsafe { reflect_from_ptr.ptr_as_reflect_mut(mut_untyped.as_mut()) };
-                    return reflect_mut
-                        .try_apply(partial.as_ref())
-                        .map_err(|e| format!("failed to apply {type_path:?}: {e}"));
-                }
-                let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
-                    return Err(format!("entity {entity_id} does not exist"));
-                };
-                reflect_comp.insert(&mut entity_mut, partial.as_ref(), &registry);
-                Ok(())
-            }
-            Some(ScopedExecution::Parallel {
-                world_cell,
-                resolved,
-                commands,
-                ..
-            }) => {
-                // SAFETY: `AppTypeRegistry` and `ModReflectPolicy` are always registered read-only.
-                let atr = unsafe { world_cell.get_resource::<AppTypeRegistry>() }
-                    .ok_or_else(|| "AppTypeRegistry not available".to_owned())?;
-                let policy = unsafe { world_cell.get_resource::<ModReflectPolicy>() }
-                    .cloned()
-                    .unwrap_or_default();
-                let registry = atr.read();
-                let reg = resolve_type_registration(&registry, &type_path)
-                    .ok_or_else(|| format!("unknown reflected type {type_path:?}"))?;
-                let type_id = reg.type_id();
-                if !policy.is_component_writable(type_id, world_cell.components()) {
-                    return Err(format!("component {type_path:?} is read-only or immutable"));
-                }
-                let reflect_from_ptr = reg
-                    .data::<ReflectFromPtr>()
-                    .cloned()
-                    .ok_or_else(|| format!("type {type_path:?} lacks ReflectFromPtr"))?;
-                let reflect_comp = reg
-                    .data::<ReflectComponent>()
-                    .cloned()
-                    .ok_or_else(|| format!("type {type_path:?} is not a reflected Component"))?;
-                let partial = deserialize_reflect(&json, reg, &registry)?;
-
-                if let Some(comp_id) = resolved.can_write_component(type_id)
-                    && let Ok(ec) = world_cell.get_entity(entity)
-                    // SAFETY: `resolved.can_write_component(type_id)` verified write access in `FilteredAccessSet`.
-                    && let Ok(mut mut_untyped) = unsafe { ec.get_mut_by_id(comp_id) }
-                {
-                    let reflect_mut = unsafe { reflect_from_ptr.ptr_as_reflect_mut(mut_untyped.as_mut()) };
-                    return reflect_mut
-                        .try_apply(partial.as_ref())
-                        .map_err(|e| format!("failed to apply {type_path:?}: {e}"));
-                }
-
-                // Entity does not currently hold this component -> insert via deferred `CommandQueue`.
-                if !resolved.capabilities.contains(Cap::COMMANDS) {
-                    return Err(format!(
-                        "system did not declare write_components({type_path:?}) or COMMANDS capability"
-                    ));
-                }
-                // SAFETY: `commands` points to this system's private `CommandQueue`.
-                let queue = unsafe { commands.as_mut() };
-                queue.push(move |world: &mut World| {
-                    let Some(atr) = world.get_resource::<AppTypeRegistry>().cloned() else {
-                        return;
-                    };
-                    let registry = atr.read();
-                    if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
-                        reflect_comp.insert(&mut entity_mut, partial.as_ref(), &registry);
-                    }
-                });
-                Ok(())
-            }
-            None => Err("no active ECS execution context".to_owned()),
-        }
-    }
-
-    fn patch_component(
-        &mut self,
-        entity_id: u64,
-        type_path: String,
-        field_path: String,
-        json: String,
-    ) -> Result<(), String> {
-        let entity = Entity::from_bits(entity_id);
-        if is_custom_mod_type(&type_path) {
-            return match &mut self.execution {
-                Some(ScopedExecution::Exclusive(ptr)) => {
-                    // SAFETY: Exclusive borrow held during `init()`/`Startup`.
-                    let world = unsafe { ptr.as_mut() };
-                    let mut comps = world
-                        .get_mut::<ModComponents>(entity)
-                        .ok_or_else(|| format!("entity {entity_id} has no custom component {type_path:?}"))?;
-                    let existing = comps
-                        .get(&type_path)
-                        .ok_or_else(|| format!("entity {entity_id} has no custom component {type_path:?}"))?;
-                    let patched = patch_json_field(existing, &field_path, &json)?;
-                    comps.set(type_path, patched);
-                    Ok(())
-                }
-                Some(ScopedExecution::Parallel {
-                    world_cell, resolved, ..
-                }) => {
-                    if !resolved.can_write_custom_component(&type_path) {
-                        return Err(format!("system did not declare write_components({type_path:?})"));
-                    }
-                    let ec = world_cell
-                        .get_entity(entity)
-                        .map_err(|_| format!("entity {entity_id} does not exist"))?;
-                    // SAFETY: `can_write_custom_component` guarantees `ModComponents` write in `FilteredAccessSet`.
-                    let mut comps = unsafe { ec.get_mut::<ModComponents>() }
-                        .ok_or_else(|| format!("entity {entity_id} has no custom component {type_path:?}"))?;
-                    let existing = comps
-                        .get(&type_path)
-                        .ok_or_else(|| format!("entity {entity_id} has no custom component {type_path:?}"))?;
-                    let patched = patch_json_field(existing, &field_path, &json)?;
-                    comps.set(type_path, patched);
-                    Ok(())
-                }
-                None => Err("no active ECS execution context".to_owned()),
-            };
-        }
-
-        // Native reflected Bevy component patch.
-        match &mut self.execution {
-            Some(ScopedExecution::Exclusive(ptr)) => {
-                // SAFETY: Exclusive borrow held during `init()`/`Startup`.
-                let world = unsafe { ptr.as_mut() };
-                let atr = world
-                    .get_resource::<AppTypeRegistry>()
-                    .cloned()
-                    .ok_or_else(|| "AppTypeRegistry not available".to_owned())?;
-                let policy = world.get_resource::<ModReflectPolicy>().cloned().unwrap_or_default();
-                let registry = atr.read();
-                let reg = resolve_type_registration(&registry, &type_path)
-                    .ok_or_else(|| format!("unknown reflected type {type_path:?}"))?;
-                let type_id = reg.type_id();
-                if !policy.is_component_writable(type_id, world.components()) {
-                    return Err(format!("component {type_path:?} is read-only or immutable"));
-                }
-                let reflect_from_ptr = reg
-                    .data::<ReflectFromPtr>()
-                    .ok_or_else(|| format!("type {type_path:?} lacks ReflectFromPtr"))?;
-                let comp_id = world
-                    .components()
-                    .get_valid_id(type_id)
-                    .ok_or_else(|| format!("component {type_path:?} not present in world"))?;
-                let mut mut_untyped = world
-                    .get_mut_by_id(entity, comp_id)
-                    .ok_or_else(|| format!("entity {entity_id} does not have component {type_path:?}"))?;
-                // SAFETY: `comp_id` matches `type_id`.
-                let reflect_mut = unsafe { reflect_from_ptr.ptr_as_reflect_mut(mut_untyped.as_mut()) };
-                apply_field_patch(reflect_mut, &field_path, &json, &registry)
-            }
-            Some(ScopedExecution::Parallel {
-                world_cell, resolved, ..
-            }) => {
-                // SAFETY: `AppTypeRegistry` and `ModReflectPolicy` are always registered read-only.
-                let atr = unsafe { world_cell.get_resource::<AppTypeRegistry>() }
-                    .ok_or_else(|| "AppTypeRegistry not available".to_owned())?;
-                let policy = unsafe { world_cell.get_resource::<ModReflectPolicy>() }
-                    .cloned()
-                    .unwrap_or_default();
-                let registry = atr.read();
-                let reg = resolve_type_registration(&registry, &type_path)
-                    .ok_or_else(|| format!("unknown reflected type {type_path:?}"))?;
-                let type_id = reg.type_id();
-                if !policy.is_component_writable(type_id, world_cell.components()) {
-                    return Err(format!("component {type_path:?} is read-only or immutable"));
-                }
-                let comp_id = resolved
-                    .can_write_component(type_id)
-                    .ok_or_else(|| format!("system did not declare write_components({type_path:?})"))?;
-                let reflect_from_ptr = reg
-                    .data::<ReflectFromPtr>()
-                    .ok_or_else(|| format!("type {type_path:?} lacks ReflectFromPtr"))?;
-                let ec = world_cell
-                    .get_entity(entity)
-                    .map_err(|_| format!("entity {entity_id} does not exist"))?;
-                // SAFETY: `resolved.can_write_component(type_id)` guarantees exclusive write access.
-                let mut mut_untyped = unsafe { ec.get_mut_by_id(comp_id) }
-                    .map_err(|_| format!("entity {entity_id} does not have mutable component {type_path:?}"))?;
-                let reflect_mut = unsafe { reflect_from_ptr.ptr_as_reflect_mut(mut_untyped.as_mut()) };
-                apply_field_patch(reflect_mut, &field_path, &json, &registry)
-            }
-            None => Err("no active ECS execution context".to_owned()),
-        }
-    }
-
-    fn remove_component(&mut self, entity_id: u64, type_path: String) -> bool {
-        let entity = Entity::from_bits(entity_id);
-        if is_custom_mod_type(&type_path) {
-            return match &mut self.execution {
-                Some(ScopedExecution::Exclusive(ptr)) => {
-                    // SAFETY: Exclusive borrow held during `init()`/`Startup`.
-                    let world = unsafe { ptr.as_mut() };
-                    world
-                        .get_mut::<ModComponents>(entity)
-                        .is_some_and(|mut c| c.remove(&type_path))
-                }
-                Some(ScopedExecution::Parallel {
-                    world_cell,
-                    resolved,
-                    commands,
-                    ..
-                }) => {
-                    if resolved.can_write_custom_component(&type_path)
-                        && let Ok(ec) = world_cell.get_entity(entity)
-                        // SAFETY: `can_write_custom_component` guarantees `ModComponents` write access.
-                        && let Some(mut c) = unsafe { ec.get_mut::<ModComponents>() }
-                    {
-                        return c.remove(&type_path);
-                    }
-                    if !resolved.capabilities.contains(Cap::COMMANDS) {
-                        return false;
-                    }
-                    // SAFETY: `commands` points to this system's private `CommandQueue`.
-                    let queue = unsafe { commands.as_mut() };
-                    queue.push(move |world: &mut World| {
-                        if let Some(mut c) = world.get_mut::<ModComponents>(entity) {
-                            c.remove(&type_path);
-                        }
-                    });
-                    true
-                }
-                None => false,
-            };
-        }
-
-        // Native reflected component removal (requires writable policy + COMMANDS in parallel).
-        match &mut self.execution {
-            Some(ScopedExecution::Exclusive(ptr)) => {
-                // SAFETY: Exclusive borrow held during `init()`/`Startup`.
-                let world = unsafe { ptr.as_mut() };
-                let Some(atr) = world.get_resource::<AppTypeRegistry>().cloned() else {
-                    return false;
-                };
-                let policy = world.get_resource::<ModReflectPolicy>().cloned().unwrap_or_default();
-                let reflect_comp = {
-                    let registry = atr.read();
-                    let Some(reg) = resolve_type_registration(&registry, &type_path) else {
-                        return false;
-                    };
-                    if !policy.is_component_writable(reg.type_id(), world.components()) {
-                        return false;
-                    }
-                    reg.data::<ReflectComponent>().cloned()
-                };
-                let Some(reflect_comp) = reflect_comp else {
-                    return false;
-                };
-                let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
-                    return false;
-                };
-                reflect_comp.remove(&mut entity_mut);
-                true
-            }
-            Some(ScopedExecution::Parallel {
-                world_cell,
-                resolved,
-                commands,
-                ..
-            }) => {
-                if !resolved.capabilities.contains(Cap::COMMANDS) {
-                    return false;
-                }
-                // SAFETY: `AppTypeRegistry` and `ModReflectPolicy` are always registered read-only.
-                let Some(atr) = (unsafe { world_cell.get_resource::<AppTypeRegistry>() }) else {
-                    return false;
-                };
-                let policy = unsafe { world_cell.get_resource::<ModReflectPolicy>() }
-                    .cloned()
-                    .unwrap_or_default();
-                let reflect_comp = {
-                    let registry = atr.read();
-                    let Some(reg) = resolve_type_registration(&registry, &type_path) else {
-                        return false;
-                    };
-                    if !policy.is_component_writable(reg.type_id(), world_cell.components()) {
-                        return false;
-                    }
-                    reg.data::<ReflectComponent>().cloned()
-                };
-                let Some(reflect_comp) = reflect_comp else {
-                    return false;
-                };
-                // SAFETY: `commands` points to this system's private `CommandQueue`.
-                let queue = unsafe { commands.as_mut() };
-                queue.push(move |world: &mut World| {
-                    if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
-                        reflect_comp.remove(&mut entity_mut);
-                    }
-                });
-                true
-            }
-            None => false,
-        }
+    fn get_plot_flag(&mut self, plot: String, flag: i32) -> bool {
+        self.read_capability_resource::<Plots, _>(Cap::OBJECTS, "get_plot_flag", |plots| {
+            plots.manager.stored_flag(&plot, flag)
+        })
+        .unwrap_or(false)
     }
 
     fn get_resource(&mut self, type_path: String) -> Option<String> {
-        if is_custom_mod_type(&type_path) {
-            return match &self.execution {
-                Some(ScopedExecution::Exclusive(ptr)) => {
-                    // SAFETY: Exclusive borrow held during `init()`/`Startup`.
-                    unsafe { ptr.as_ref() }
-                        .get_resource::<ModSharedResources>()
-                        .and_then(|r| r.get(&type_path))
-                        .map(ToOwned::to_owned)
-                }
-                Some(ScopedExecution::Parallel {
-                    world_cell,
-                    resolved,
-                    system_name,
-                    ..
-                }) => {
-                    if !resolved.can_read_custom_resource(&type_path) {
-                        bevy_log::warn!(
-                            "[mod:{}] system {system_name:?} called get_resource({type_path:?}) without declaring it",
-                            self.mod_id
-                        );
-                        return None;
-                    }
-                    // SAFETY: `can_read_custom_resource` guarantees `ModSharedResources` read/write access.
-                    unsafe { world_cell.get_resource::<ModSharedResources>() }
-                        .and_then(|r| r.get(&type_path))
-                        .map(ToOwned::to_owned)
-                }
-                None => None,
-            };
-        }
-
         let cell = self.metadata_world_cell()?;
         // SAFETY: `AppTypeRegistry` is always registered read-only.
         let atr = unsafe { cell.get_resource::<AppTypeRegistry>() }?;
@@ -1109,7 +578,7 @@ impl host_ecs::Host for WasmModStoreData {
             }) => {
                 let Some(id) = resolved.can_read_resource(type_id) else {
                     bevy_log::warn!(
-                        "[mod:{}] system {system_name:?} called get_resource({type_path:?}) without declaring read_resources/write_resources",
+                        "[mod:{}] system {system_name:?} called get_resource({type_path:?}) without declaring read_resources",
                         self.mod_id
                     );
                     return None;
@@ -1126,228 +595,51 @@ impl host_ecs::Host for WasmModStoreData {
         serialize_reflect(reflect, &registry).ok()
     }
 
-    fn set_resource(&mut self, type_path: String, json: String) -> Result<(), String> {
-        if is_custom_mod_type(&type_path) {
-            return match &mut self.execution {
-                Some(ScopedExecution::Exclusive(ptr)) => {
-                    // SAFETY: Exclusive borrow held during `init()`/`Startup`.
-                    let world = unsafe { ptr.as_mut() };
-                    world.get_resource_or_init::<ModSharedResources>().set(type_path, json);
-                    Ok(())
-                }
-                Some(ScopedExecution::Parallel {
-                    world_cell, resolved, ..
-                }) => {
-                    if !resolved.can_write_custom_resource(&type_path) {
-                        return Err(format!("system did not declare write_resources({type_path:?})"));
-                    }
-                    // SAFETY: `can_write_custom_resource` guarantees `ModSharedResources` write access.
-                    let mut res = unsafe { world_cell.get_resource_mut::<ModSharedResources>() }
-                        .ok_or_else(|| "ModSharedResources not initialized".to_owned())?;
-                    res.set(type_path, json);
-                    Ok(())
-                }
-                None => Err("no active ECS execution context".to_owned()),
-            };
-        }
-
-        // Native reflected resource (must be opted-in via `ModReflectPolicy::allow_resource_write`).
-        match &mut self.execution {
-            Some(ScopedExecution::Exclusive(ptr)) => {
-                // SAFETY: Exclusive borrow held during `init()`/`Startup`.
-                let world = unsafe { ptr.as_mut() };
-                let atr = world
-                    .get_resource::<AppTypeRegistry>()
-                    .cloned()
-                    .ok_or_else(|| "AppTypeRegistry not available".to_owned())?;
-                let policy = world.get_resource::<ModReflectPolicy>().cloned().unwrap_or_default();
-                let registry = atr.read();
-                let reg = resolve_type_registration(&registry, &type_path)
-                    .ok_or_else(|| format!("unknown reflected type {type_path:?}"))?;
-                if reg.data::<ReflectResource>().is_none() {
-                    return Err(format!("type {type_path:?} is not a reflected Resource"));
-                }
-                let type_id = reg.type_id();
-                if !policy.is_resource_writable(type_id) {
-                    return Err(format!("resource {type_path:?} is read-only"));
-                }
-                let reflect_from_ptr = reg
-                    .data::<ReflectFromPtr>()
-                    .ok_or_else(|| format!("type {type_path:?} lacks ReflectFromPtr"))?;
-                let partial = deserialize_reflect(&json, reg, &registry)?;
-                let comp_id = world
-                    .components()
-                    .get_valid_id(type_id)
-                    .ok_or_else(|| format!("resource {type_path:?} does not exist in world"))?;
-                let mut mut_untyped = world
-                    .get_resource_mut_by_id(comp_id)
-                    .ok_or_else(|| format!("resource {type_path:?} is not present in world"))?;
-                let reflect_mut = unsafe { reflect_from_ptr.ptr_as_reflect_mut(mut_untyped.as_mut()) };
-                reflect_mut
-                    .try_apply(partial.as_ref())
-                    .map_err(|e| format!("failed to apply resource {type_path:?}: {e}"))
-            }
-            Some(ScopedExecution::Parallel {
-                world_cell, resolved, ..
-            }) => {
-                // SAFETY: `AppTypeRegistry` and `ModReflectPolicy` are always registered read-only.
-                let atr = unsafe { world_cell.get_resource::<AppTypeRegistry>() }
-                    .ok_or_else(|| "AppTypeRegistry not available".to_owned())?;
-                let policy = unsafe { world_cell.get_resource::<ModReflectPolicy>() }
-                    .cloned()
-                    .unwrap_or_default();
-                let registry = atr.read();
-                let reg = resolve_type_registration(&registry, &type_path)
-                    .ok_or_else(|| format!("unknown reflected type {type_path:?}"))?;
-                if reg.data::<ReflectResource>().is_none() {
-                    return Err(format!("type {type_path:?} is not a reflected Resource"));
-                }
-                let type_id = reg.type_id();
-                if !policy.is_resource_writable(type_id) {
-                    return Err(format!("resource {type_path:?} is read-only"));
-                }
-                let comp_id = resolved
-                    .can_write_resource(type_id)
-                    .ok_or_else(|| format!("system did not declare write_resources({type_path:?})"))?;
-                let reflect_from_ptr = reg
-                    .data::<ReflectFromPtr>()
-                    .ok_or_else(|| format!("type {type_path:?} lacks ReflectFromPtr"))?;
-                let partial = deserialize_reflect(&json, reg, &registry)?;
-                // SAFETY: `resolved.can_write_resource(type_id)` verified exclusive resource write access.
-                let mut mut_untyped = unsafe { world_cell.get_resource_mut_by_id(comp_id) }
-                    .ok_or_else(|| format!("resource {type_path:?} is not present in world"))?;
-                let reflect_mut = unsafe { reflect_from_ptr.ptr_as_reflect_mut(mut_untyped.as_mut()) };
-                reflect_mut
-                    .try_apply(partial.as_ref())
-                    .map_err(|e| format!("failed to apply resource {type_path:?}: {e}"))
-            }
-            None => Err("no active ECS execution context".to_owned()),
-        }
+    fn get_shared_state(&mut self, key: String) -> Option<String> {
+        self.read_capability_resource::<ModSharedResources, _>(Cap::SHARED_STATE, "get_shared_state", |res| {
+            res.get(&key).map(ToOwned::to_owned)
+        })
+        .flatten()
     }
 
-    fn patch_resource(&mut self, type_path: String, field_path: String, json: String) -> Result<(), String> {
-        if is_custom_mod_type(&type_path) {
-            return match &mut self.execution {
-                Some(ScopedExecution::Exclusive(ptr)) => {
-                    // SAFETY: Exclusive borrow held during `init()`/`Startup`.
-                    let world = unsafe { ptr.as_mut() };
-                    let mut res = world
-                        .get_resource_mut::<ModSharedResources>()
-                        .ok_or_else(|| "ModSharedResources not initialized".to_owned())?;
-                    let existing = res
-                        .get(&type_path)
-                        .ok_or_else(|| format!("custom resource {type_path:?} does not exist"))?;
-                    let patched = patch_json_field(existing, &field_path, &json)?;
-                    res.set(type_path, patched);
-                    Ok(())
-                }
-                Some(ScopedExecution::Parallel {
-                    world_cell, resolved, ..
-                }) => {
-                    if !resolved.can_write_custom_resource(&type_path) {
-                        return Err(format!("system did not declare write_resources({type_path:?})"));
-                    }
-                    // SAFETY: `can_write_custom_resource` guarantees `ModSharedResources` write access.
-                    let mut res = unsafe { world_cell.get_resource_mut::<ModSharedResources>() }
-                        .ok_or_else(|| "ModSharedResources not initialized".to_owned())?;
-                    let existing = res
-                        .get(&type_path)
-                        .ok_or_else(|| format!("custom resource {type_path:?} does not exist"))?;
-                    let patched = patch_json_field(existing, &field_path, &json)?;
-                    res.set(type_path, patched);
-                    Ok(())
-                }
-                None => Err("no active ECS execution context".to_owned()),
-            };
-        }
-
-        // Native reflected resource patch.
-        match &mut self.execution {
-            Some(ScopedExecution::Exclusive(ptr)) => {
-                // SAFETY: Exclusive borrow held during `init()`/`Startup`.
-                let world = unsafe { ptr.as_mut() };
-                let atr = world
-                    .get_resource::<AppTypeRegistry>()
-                    .cloned()
-                    .ok_or_else(|| "AppTypeRegistry not available".to_owned())?;
-                let policy = world.get_resource::<ModReflectPolicy>().cloned().unwrap_or_default();
-                let registry = atr.read();
-                let reg = resolve_type_registration(&registry, &type_path)
-                    .ok_or_else(|| format!("unknown reflected type {type_path:?}"))?;
-                if reg.data::<ReflectResource>().is_none() {
-                    return Err(format!("type {type_path:?} is not a reflected Resource"));
-                }
-                let type_id = reg.type_id();
-                if !policy.is_resource_writable(type_id) {
-                    return Err(format!("resource {type_path:?} is read-only"));
-                }
-                let reflect_from_ptr = reg
-                    .data::<ReflectFromPtr>()
-                    .ok_or_else(|| format!("type {type_path:?} lacks ReflectFromPtr"))?;
-                let comp_id = world
-                    .components()
-                    .get_valid_id(type_id)
-                    .ok_or_else(|| format!("resource {type_path:?} does not exist in world"))?;
-                let mut mut_untyped = world
-                    .get_resource_mut_by_id(comp_id)
-                    .ok_or_else(|| format!("resource {type_path:?} is not present in world"))?;
-                let reflect_mut = unsafe { reflect_from_ptr.ptr_as_reflect_mut(mut_untyped.as_mut()) };
-                apply_field_patch(reflect_mut, &field_path, &json, &registry)
-            }
-            Some(ScopedExecution::Parallel {
-                world_cell, resolved, ..
-            }) => {
-                // SAFETY: `AppTypeRegistry` and `ModReflectPolicy` are always registered read-only.
-                let atr = unsafe { world_cell.get_resource::<AppTypeRegistry>() }
-                    .ok_or_else(|| "AppTypeRegistry not available".to_owned())?;
-                let policy = unsafe { world_cell.get_resource::<ModReflectPolicy>() }
-                    .cloned()
-                    .unwrap_or_default();
-                let registry = atr.read();
-                let reg = resolve_type_registration(&registry, &type_path)
-                    .ok_or_else(|| format!("unknown reflected type {type_path:?}"))?;
-                if reg.data::<ReflectResource>().is_none() {
-                    return Err(format!("type {type_path:?} is not a reflected Resource"));
-                }
-                let type_id = reg.type_id();
-                if !policy.is_resource_writable(type_id) {
-                    return Err(format!("resource {type_path:?} is read-only"));
-                }
-                let comp_id = resolved
-                    .can_write_resource(type_id)
-                    .ok_or_else(|| format!("system did not declare write_resources({type_path:?})"))?;
-                let reflect_from_ptr = reg
-                    .data::<ReflectFromPtr>()
-                    .ok_or_else(|| format!("type {type_path:?} lacks ReflectFromPtr"))?;
-                // SAFETY: `resolved.can_write_resource(type_id)` verified exclusive resource write access.
-                let mut mut_untyped = unsafe { world_cell.get_resource_mut_by_id(comp_id) }
-                    .ok_or_else(|| format!("resource {type_path:?} is not present in world"))?;
-                let reflect_mut = unsafe { reflect_from_ptr.ptr_as_reflect_mut(mut_untyped.as_mut()) };
-                apply_field_patch(reflect_mut, &field_path, &json, &registry)
-            }
-            None => Err("no active ECS execution context".to_owned()),
-        }
+    fn set_shared_state(&mut self, key: String, json: String) {
+        self.write_capability_resource::<ModSharedResources>(Cap::SHARED_STATE, "set_shared_state", move |res| {
+            res.set(key, json);
+        });
     }
 
-    fn remove_resource(&mut self, type_path: String) -> bool {
-        if !is_custom_mod_type(&type_path) {
+    fn remove_shared_state(&mut self, key: String) -> bool {
+        if !self.require_capability(Cap::SHARED_STATE, "remove_shared_state") {
             return false;
         }
         match &mut self.execution {
             Some(ScopedExecution::Exclusive(ptr)) => {
-                // SAFETY: Exclusive borrow held during `init()`/`Startup`.
+                // SAFETY: Exclusive borrow held for the synchronous duration of `with_scoped_world`.
                 unsafe { ptr.as_mut() }
                     .get_resource_mut::<ModSharedResources>()
-                    .is_some_and(|mut r| r.remove(&type_path))
+                    .is_some_and(|mut res| res.remove(&key))
             }
             Some(ScopedExecution::Parallel {
-                world_cell, resolved, ..
+                world_cell,
+                resolved,
+                commands,
+                ..
             }) => {
-                if !resolved.can_write_custom_resource(&type_path) {
-                    return false;
+                if resolved.world_read_all {
+                    let existed = unsafe { world_cell.get_resource::<ModSharedResources>() }
+                        .is_some_and(|res| res.get(&key).is_some());
+                    // SAFETY: `commands` points to this system's private `CommandQueue`.
+                    unsafe { commands.as_mut() }.push(move |world: &mut World| {
+                        if let Some(mut res) = world.get_resource_mut::<ModSharedResources>() {
+                            res.remove(&key);
+                        }
+                    });
+                    existed
+                } else {
+                    // SAFETY: `Cap::SHARED_STATE` registers `ModSharedResources` write access.
+                    unsafe { world_cell.get_resource_mut::<ModSharedResources>() }
+                        .is_some_and(|mut res| res.remove(&key))
                 }
-                // SAFETY: `can_write_custom_resource` guarantees `ModSharedResources` write access.
-                unsafe { world_cell.get_resource_mut::<ModSharedResources>() }.is_some_and(|mut r| r.remove(&type_path))
             }
             None => false,
         }
@@ -1590,6 +882,63 @@ impl host_actions::Host for WasmModStoreData {
     fn play_creature_animation(&mut self, creature: u32, animation_id: i32, interruptible: bool) {
         self.write_capability_resource::<ModActions>(Cap::ACTIONS, "play_creature_animation", move |actions| {
             actions.play_creature_animation(creature, animation_id, interruptible);
+        });
+    }
+
+    fn set_local_var(&mut self, object: u32, name: String, value: types::LocalValue) {
+        let converted = local_value_from_wit(value);
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "set_local_var", move |actions| {
+            actions.set_local_var(object, name, converted);
+        });
+    }
+
+    fn set_plot_flag(&mut self, plot: String, flag: i32, value: bool, call_script: bool) {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "set_plot_flag", move |actions| {
+            actions.set_plot_flag(plot, flag, value, call_script);
+        });
+    }
+
+    fn apply_effect(&mut self, spec: types::EffectSpec) {
+        let converted = effect_spec_from_wit(spec);
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "apply_effect", move |actions| {
+            actions.apply_effect(converted);
+        });
+    }
+
+    fn spawn_object(
+        &mut self,
+        object_type: i32,
+        template: String,
+        position: types::Vec3,
+        facing: f32,
+        override_script: String,
+    ) {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "spawn_object", move |actions| {
+            actions.spawn_object(object_type, template, vec3_from_wit(position), facing, override_script);
+        });
+    }
+
+    fn destroy_object(&mut self, object: u32, delay_ms: i32) {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "destroy_object", move |actions| {
+            actions.destroy_object(object, delay_ms);
+        });
+    }
+
+    fn give_item(&mut self, target: u32, resref: String, count: i32, tag: String) {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "give_item", move |actions| {
+            actions.give_item(target, resref, count, tag);
+        });
+    }
+
+    fn set_ability(&mut self, creature: u32, ability: i32, granted: bool) {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "set_ability", move |actions| {
+            actions.set_ability(creature, ability, granted);
+        });
+    }
+
+    fn run_script(&mut self, script: String, target: u32) {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "run_script", move |actions| {
+            actions.run_script(script, target);
         });
     }
 }
@@ -1986,7 +1335,7 @@ impl host_assets::Host for WasmModStoreData {
 
     fn add_virtual_override(&mut self, filename: String, data: Vec<u8>) {
         let mod_id = self.mod_id.clone();
-        self.push_command(Cap::COMMANDS, "add_virtual_override", move |world| {
+        self.push_command(Cap::empty(), "add_virtual_override", move |world| {
             if let Some(install) = world.get_resource::<Install>() {
                 install.0.add_virtual_file(&mod_id, &filename, data);
             }
@@ -2061,6 +1410,14 @@ impl host_hooks::Host for WasmModStoreData {
 
     fn set_command_gate_enabled(&mut self, enabled: bool) {
         self.command_gate_enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    fn register_effect_gate(&mut self, priority: i32) {
+        self.owned.effect_gate_priority = Some(priority);
+    }
+
+    fn set_effect_gate_enabled(&mut self, enabled: bool) {
+        self.effect_gate_enabled.store(enabled, Ordering::Relaxed);
     }
 
     fn set_damage_scale(&mut self, multiplier: f32) {
@@ -2191,5 +1548,27 @@ impl host_combat::Host for WasmModStoreData {
                 .is_none_or(|adapter| adapter.0.room_shown(world, creature))
         })
         .unwrap_or(true)
+    }
+
+    fn query_active_step(&mut self, object: u32) -> Option<types::ActiveStepTiming> {
+        self.read_world(Cap::COMBAT_QUERY, "query_active_step", |world| {
+            let rules = ParagonWorld::from_ecs(world);
+            let (step_kind, spent_ms, length_ms, uninterruptible) = rules.orders(object)?.sub_actions.front_timing()?;
+            Some(types::ActiveStepTiming {
+                step_kind,
+                spent_ms,
+                length_ms,
+                uninterruptible,
+            })
+        })
+        .flatten()
+    }
+
+    fn creature_anim_seconds(&mut self, creature: u32, anim_id: i32) -> Option<f32> {
+        self.read_world(Cap::COMBAT_QUERY, "creature_anim_seconds", |world| {
+            let tables = world.get_resource::<ModTables>()?;
+            plugin_combat::creature_anim_seconds(ParagonWorld::from_ecs(world), tables, creature, anim_id)
+        })
+        .flatten()
     }
 }

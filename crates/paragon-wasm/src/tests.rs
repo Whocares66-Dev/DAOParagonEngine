@@ -24,7 +24,6 @@ use bevy_time::{Real, Time};
 use paragon_core::camera::{CameraController, CameraRig};
 use paragon_core::world::World as ParagonWorld;
 use paragon_core::world::state::object::place::Place;
-use paragon_core::world::state::timer::WorldClock;
 use paragon_math::math::{Quat, Vec3};
 use paragon_plugin::ModRegistry;
 use paragon_plugin::actions::{ModAction, ModActions};
@@ -35,9 +34,9 @@ use paragon_plugin::options::ModOptionsRegistry;
 use paragon_types::GameMode;
 
 use crate::{
-    EngineHostAdapter, HostEngineAdapter, ModComponents, ModOwnedEntity, ModReflectPolicy, ModSharedResources,
-    WasmModConfig, WasmModManager, WasmModStatus, WasmModsPlugin, call_discovered_mod_tool, load_discovered_mods,
-    reload_discovered_mods, resolve_sandboxed_mod_file, set_discovered_mod_enabled,
+    EngineHostAdapter, HostEngineAdapter, ModSharedResources, WasmModConfig, WasmModManager, WasmModStatus,
+    WasmModsPlugin, call_discovered_mod_tool, load_discovered_mods, reload_discovered_mods, resolve_sandboxed_mod_file,
+    set_discovered_mod_enabled,
 };
 
 #[derive(Default)]
@@ -209,10 +208,8 @@ fn sandboxed_mod_file_rejects_traversal_and_absolute_paths() {
 }
 
 #[test]
-fn reflection_introspection_and_field_patching_work_on_core_types() {
-    use crate::reflect_ecs::{
-        apply_field_patch, describe_type_schema, list_ecs_types, resolve_type_registration, serialize_reflect,
-    };
+fn reflection_introspection_and_serialization_work_on_core_types() {
+    use crate::reflect_ecs::{describe_type_schema, list_ecs_types, resolve_type_registration, serialize_reflect};
 
     let mut app = App::new();
     app.add_plugins((
@@ -227,7 +224,6 @@ fn reflection_introspection_and_field_patching_work_on_core_types() {
     ParagonWorld::install(app.world_mut());
 
     let atr = app.world().resource::<AppTypeRegistry>().0.clone();
-    let policy = app.world().resource::<ModReflectPolicy>().clone();
 
     // 1. Core components and resources appear automatically in `list_ecs_types`.
     let types = {
@@ -243,21 +239,17 @@ fn reflection_introspection_and_field_patching_work_on_core_types() {
     );
     assert!(types.iter().any(|t| t.contains("GameMode")), "types: {types:?}");
 
-    // 2. Schema introspection reports `Place` as writable component and `WorldClock` as read-only resource.
+    // 2. Schema introspection reports `Place` as a component and `WorldClock` as a resource.
     {
         let reg = atr.read();
         let place_reg = resolve_type_registration(&reg, "Place").expect("Place registered");
-        let place_schema: serde_json::Value =
-            serde_json::from_str(&describe_type_schema(place_reg, &policy, app.world().components())).unwrap();
+        let place_schema: serde_json::Value = serde_json::from_str(&describe_type_schema(place_reg)).unwrap();
         assert_eq!(place_schema["is_component"], true);
-        assert_eq!(place_schema["writable"], true);
         assert!(place_schema["fields"]["position"].is_string());
 
         let clock_reg = resolve_type_registration(&reg, "WorldClock").expect("WorldClock registered");
-        let clock_schema: serde_json::Value =
-            serde_json::from_str(&describe_type_schema(clock_reg, &policy, app.world().components())).unwrap();
+        let clock_schema: serde_json::Value = serde_json::from_str(&describe_type_schema(clock_reg)).unwrap();
         assert_eq!(clock_schema["is_resource"], true);
-        assert_eq!(clock_schema["writable"], false);
     }
 
     // 3. `State<GameMode>` serializes cleanly as a JSON string ("Explore").
@@ -268,17 +260,6 @@ fn reflection_introspection_and_field_patching_work_on_core_types() {
         let parsed: String = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, "Explore");
     }
-
-    // 4. Nested field patching updates `Place.position.z` directly in-place.
-    let entity = app.world_mut().spawn(Place::new(1, Vec3::new(1.0, 2.0, 3.0))).id();
-    {
-        let reg = atr.read();
-        let mut place = app.world_mut().get_mut::<Place>(entity).unwrap();
-        apply_field_patch(place.as_mut(), "position.z", "42.5", &reg).unwrap();
-    }
-    let updated = app.world().get::<Place>(entity).unwrap();
-    assert!((updated.position.z - 42.5).abs() < 1e-5);
-    assert!((updated.position.x - 1.0).abs() < 1e-5);
 }
 
 #[test]
@@ -326,14 +307,6 @@ fn photocam_wasm_mod_runs_end_to_end_in_bevy_ecs() {
     .init_resource::<Time<Real>>()
     .add_message::<MouseWheel>();
     ParagonWorld::install(app.world_mut());
-
-    // Register the reflected GameCamera and LoadScreen stand-ins in `AppTypeRegistry`.
-    {
-        let atr = app.world().resource::<AppTypeRegistry>().0.clone();
-        let mut reg = atr.write();
-        reg.register::<GameCamera>();
-        reg.register::<LoadScreen>();
-    }
 
     // Dynamically discover & initialize photo_cam.wasm from disk.
     load_and_enable(&mut app, &["photocam"]);
@@ -747,14 +720,6 @@ fn fault_cleanup_releases_all_mod_overrides_scaleform_and_entities() {
         sf.load_into("navbar", "Bad_mc", "bad_child.swf");
         sf.add_external_handler("wasm:bad_mod:ext:Bad_", 0, Arc::new(|_, _, _| None));
     }
-    let spawned = world
-        .spawn((
-            ModOwnedEntity {
-                mod_id: "bad_mod".to_owned(),
-            },
-            ModComponents::default(),
-        ))
-        .id();
 
     let mut owned = OwnedModHandles::default();
     owned.movies.insert("bad_movie".to_owned());
@@ -784,7 +749,6 @@ fn fault_cleanup_releases_all_mod_overrides_scaleform_and_entities() {
     assert!(sf.child_swf("bad_child.swf").is_none());
     assert!(sf.child_loads_for("navbar").is_empty());
     assert!(sf.external_handler_descriptors().is_empty());
-    assert!(world.get_entity(spawned).is_err());
 }
 
 #[test]
@@ -815,69 +779,53 @@ fn wasm_systems_use_shared_parallel_access_and_add_zero_barriers_when_empty() {
         "empty mod set must schedule zero WASM systems in Update"
     );
 
-    // 2. Two WASM systems declaring disjoint reflected component writes + resources have compatible
+    // 2. Two WASM systems declaring read-only ECS access + disjoint capabilities have compatible
     // `FilteredAccessSet`s, proving Bevy's multi-threaded scheduler runs them in parallel.
-    let spec_place_writer = RegisteredWasmSystem {
-        name: "move_places".to_owned(),
+    let spec_camera_mod = RegisteredWasmSystem {
+        name: "camera_tick".to_owned(),
         stage: ModStage::FrameStep,
         condition: Cond::ALWAYS,
         read_resources: vec!["WorldClock".to_owned()],
-        write_resources: Vec::new(),
-        read_components: Vec::new(),
-        write_components: vec!["Place".to_owned()],
+        read_components: vec!["Place".to_owned()],
         capabilities: Cap::CAMERA_DIRECTOR,
     };
-    let spec_waypoint_writer = RegisteredWasmSystem {
-        name: "edit_waypoints".to_owned(),
+    let spec_draw_mod = RegisteredWasmSystem {
+        name: "draw_tick".to_owned(),
         stage: ModStage::FrameStep,
         condition: Cond::ALWAYS,
         read_resources: vec!["WorldClock".to_owned()],
-        write_resources: Vec::new(),
-        read_components: Vec::new(),
-        write_components: vec!["Waypoint".to_owned()],
+        read_components: vec!["Place".to_owned(), "Waypoint".to_owned()],
         capabilities: Cap::WORLD_DRAW,
     };
-    let (_, access_a) = resolve_and_build_access(app.world_mut(), "mod_a", &spec_place_writer);
-    let (_, access_b) = resolve_and_build_access(app.world_mut(), "mod_b", &spec_waypoint_writer);
+    let (_, access_a) = resolve_and_build_access(app.world_mut(), "mod_a", &spec_camera_mod);
+    let (_, access_b) = resolve_and_build_access(app.world_mut(), "mod_b", &spec_draw_mod);
     assert!(
         access_a.is_compatible(&access_b),
-        "disjoint reflected component writers sharing a read-only WorldClock must be parallel-compatible"
+        "disjoint capability writers sharing read-only ECS components/resources must be parallel-compatible"
     );
 
-    // 3. Two WASM systems writing the same reflected component (`Place`) properly conflict.
-    let spec_place_writer_2 = RegisteredWasmSystem {
-        name: "move_places_2".to_owned(),
+    // 3. Two WASM systems declaring the same writable capability (`SHARED_STATE`) properly conflict.
+    let spec_shared_1 = RegisteredWasmSystem {
+        name: "shared_1".to_owned(),
         stage: ModStage::FrameStep,
         condition: Cond::ALWAYS,
         read_resources: Vec::new(),
-        write_resources: Vec::new(),
         read_components: Vec::new(),
-        write_components: vec!["Place".to_owned()],
-        capabilities: Cap::empty(),
+        capabilities: Cap::SHARED_STATE,
     };
-    let (_, access_c) = resolve_and_build_access(app.world_mut(), "mod_c", &spec_place_writer_2);
-    assert!(
-        !access_a.is_compatible(&access_c),
-        "conflicting writers to reflected Place component must be serialized by Bevy"
-    );
-
-    // 4. Requesting write access to a read-only engine resource (`WorldClock`) is denied by policy.
-    let spec_illegal_clock_write = RegisteredWasmSystem {
-        name: "bad_clock".to_owned(),
+    let spec_shared_2 = RegisteredWasmSystem {
+        name: "shared_2".to_owned(),
         stage: ModStage::FrameStep,
         condition: Cond::ALWAYS,
         read_resources: Vec::new(),
-        write_resources: vec!["WorldClock".to_owned()],
         read_components: Vec::new(),
-        write_components: Vec::new(),
-        capabilities: Cap::empty(),
+        capabilities: Cap::SHARED_STATE,
     };
-    let (resolved_bad, _) = resolve_and_build_access(app.world_mut(), "mod_bad", &spec_illegal_clock_write);
+    let (_, access_s1) = resolve_and_build_access(app.world_mut(), "mod_s1", &spec_shared_1);
+    let (_, access_s2) = resolve_and_build_access(app.world_mut(), "mod_s2", &spec_shared_2);
     assert!(
-        resolved_bad
-            .can_write_resource(std::any::TypeId::of::<WorldClock>())
-            .is_none(),
-        "read-only engine resource WorldClock must not grant write access"
+        !access_s1.is_compatible(&access_s2),
+        "two systems writing ModSharedResources via SHARED_STATE must be serialized by Bevy"
     );
 }
 
@@ -1196,4 +1144,109 @@ fn built_in_wasm_mods_localize_options_and_scaleform_words_for_ru_ru() {
     }
 
     let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn batched_components_script_state_plot_flag_step_timing_and_effect_gate_cleanup() {
+    use crate::abi::{host_combat, host_ecs};
+    use crate::host::{OwnedModHandles, WasmModStoreData, with_scoped_world};
+    use crate::runtime::cleanup_mod_resources;
+    use paragon_core::game::carry_out::{Entry, SubAction};
+    use paragon_core::modding::{EffectDecision, EffectGate, ModHooks};
+    use paragon_core::world::state::object::ObjectType;
+
+    struct DummyEffectGate;
+    impl EffectGate for DummyEffectGate {
+        fn on_effect(
+            &self,
+            _: &ParagonWorld,
+            _: &dyn paragon_core::world::game::Data,
+            _: u32,
+            _: &paragon_core::game::effects::EffectData,
+        ) -> EffectDecision {
+            EffectDecision::Allow
+        }
+    }
+
+    let mut app = App::new();
+    app.add_plugins((
+        StatesPlugin,
+        WasmModsPlugin::with_config(WasmModConfig {
+            search_dirs: Vec::new(),
+            state_file: None,
+            fuel_per_call: crate::DEFAULT_CALL_FUEL,
+        }),
+    ))
+    .init_state::<GameMode>();
+    ParagonWorld::install(app.world_mut());
+
+    let (npc, npc_entity) = {
+        let rules = ParagonWorld::from_ecs_mut(app.world_mut());
+        let area = rules.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let npc = rules.add(ObjectType::Creature, "npc", "npc", area, Vec3::new(1.0, 2.0, 3.0));
+        let ss = rules.script_state_mut(npc).unwrap();
+        ss.script = "npc_ai".to_owned();
+        ss.locals.ints.insert("HP_PHASE".to_owned(), 2);
+        let mut wait_entry = Entry::new(SubAction::Wait { ms: 2000 }, true);
+        wait_entry.spent_ms = 500;
+        wait_entry.length_ms = 2000;
+        rules.orders_mut(npc).unwrap().sub_actions.push(wait_entry);
+        rules
+            .plots_mut()
+            .manager
+            .load(&[("plot_demo".to_owned(), [1 << 5, 0, 0, 0])]);
+        let ent = rules.entity_of(npc).unwrap();
+        (npc, ent)
+    };
+
+    // Exercise host-ecs::get_components, get_plot_flag, and host-combat::query_active_step directly.
+    let engine = wasmtime::Engine::default();
+    let mut store = wasmtime::Store::new(
+        &engine,
+        WasmModStoreData::new("test_mod".to_owned(), PathBuf::new(), "en-us".to_owned()),
+    );
+    with_scoped_world(&mut store, app.world_mut(), |store| {
+        let data = store.data_mut();
+        let batch = host_ecs::Host::get_components(
+            data,
+            npc_entity.to_bits(),
+            vec!["Place".to_owned(), "ScriptState".to_owned(), "ItemData".to_owned()],
+        );
+        assert_eq!(batch.len(), 3);
+        let place_val: serde_json::Value = serde_json::from_str(batch[0].as_deref().unwrap()).unwrap();
+        assert_eq!(place_val["position"]["x"], 1.0);
+        let ss_val: serde_json::Value = serde_json::from_str(batch[1].as_deref().unwrap()).unwrap();
+        assert_eq!(ss_val["script"], "npc_ai");
+        assert!(batch[2].is_none(), "creature does not have ItemData");
+
+        assert!(host_ecs::Host::get_plot_flag(data, "plot_demo".to_owned(), 5));
+        assert!(!host_ecs::Host::get_plot_flag(data, "plot_demo".to_owned(), 6));
+
+        host_ecs::Host::set_shared_state(data, "test_mod:flag".to_owned(), "true".to_owned());
+        assert_eq!(
+            host_ecs::Host::get_shared_state(data, "test_mod:flag".to_owned()).as_deref(),
+            Some("true")
+        );
+        assert!(host_ecs::Host::remove_shared_state(data, "test_mod:flag".to_owned()));
+        assert!(!host_ecs::Host::remove_shared_state(data, "test_mod:flag".to_owned()));
+        assert_eq!(host_ecs::Host::get_shared_state(data, "test_mod:flag".to_owned()), None);
+
+        let timing = host_combat::Host::query_active_step(data, npc).expect("active Wait sub-action");
+        assert_eq!(timing.step_kind, paragon_core::game::commands::SUBACTION_WAIT);
+        assert_eq!(timing.spent_ms, 500);
+        assert_eq!(timing.length_ms, 2000);
+        assert!(timing.uninterruptible);
+    });
+
+    // Verify effect gate cleanup removes mod-registered effect gates on unload/fault.
+    app.world_mut()
+        .resource_mut::<ModHooks>()
+        .add_effect_gate_keyed("bad_mod", 0, Arc::new(DummyEffectGate));
+    assert!(app.world().resource::<ModHooks>().has_effect_gates());
+    let owned = OwnedModHandles {
+        has_effect_gate: true,
+        ..OwnedModHandles::default()
+    };
+    cleanup_mod_resources(app.world_mut(), "bad_mod", &owned);
+    assert!(!app.world().resource::<ModHooks>().has_effect_gates());
 }

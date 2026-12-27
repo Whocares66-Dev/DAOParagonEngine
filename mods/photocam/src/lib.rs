@@ -122,7 +122,7 @@ impl PhotoCamMod {
     }
 
     fn publish_active_flag(&self) {
-        let _ = ecs::set_resource(RESOURCE_ACTIVE, &self.session.active());
+        ecs::set_shared(RESOURCE_ACTIVE, &self.session.active());
     }
 
     fn read_camera_snapshot(loading: bool) -> GameCameraSnapshot {
@@ -444,7 +444,7 @@ impl ParagonWasmMod for PhotoCamMod {
                 .read_res::<WorldClock>()
                 .read_res::<GameCamera>()
                 .read_res::<LoadScreen>()
-                .write_resource(RESOURCE_ACTIVE)
+                .with_shared_state()
                 .with_input()
                 .with_camera()
                 .with_hud()

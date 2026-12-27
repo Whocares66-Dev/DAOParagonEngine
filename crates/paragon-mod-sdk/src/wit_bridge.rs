@@ -22,7 +22,21 @@ pub mod command_gate_world {
     });
 }
 
+/// Composable hook world bindings for mods that also export optional `paragon:modding/effect-gate-guest`.
+pub mod effect_gate_world {
+    wit_bindgen::generate!({
+        path: "../../wit",
+        world: "effect-gate-hook",
+        pub_export_macro: true,
+        export_macro_name: "export_wit_effect_gate",
+        with: {
+            "paragon:modding/types@0.1.0": crate::wit_bridge::wit_types,
+        },
+    });
+}
+
 pub use command_gate_world::exports::paragon::modding::command_gate_guest::Guest as WitCommandGateGuest;
+pub use effect_gate_world::exports::paragon::modding::effect_gate_guest::Guest as WitEffectGateGuest;
 pub use exports::paragon::modding::guest::Guest as WitGuest;
 pub use paragon::modding::{
     host_actions, host_assets, host_camera, host_combat, host_ecs, host_events, host_hooks, host_hud, host_log,
@@ -138,7 +152,7 @@ pub(crate) fn capabilities_to_wit(c: CapabilityFlags) -> wit_types::CapabilityFl
         (C::OPTIONS_WRITE, W::OPTIONS_WRITE),
         (C::SCALEFORM, W::SCALEFORM),
         (C::WORLD_DRAW, W::WORLD_DRAW),
-        (C::COMMANDS, W::COMMANDS),
+        (C::SHARED_STATE, W::SHARED_STATE),
         (C::COMBAT_QUERY, W::COMBAT_QUERY),
         (C::HOOKS, W::HOOKS),
     ];
@@ -251,5 +265,74 @@ pub(crate) fn path_result_from_wit(p: wit_types::PathResult) -> PathResult {
         reachable: p.reachable,
         waypoints: p.waypoints.into_iter().map(vec3_from_wit).collect(),
         length: p.length,
+    }
+}
+
+pub fn command_gate_request_from_wit(req: wit_types::CommandGateRequest) -> CommandGateRequest {
+    CommandGateRequest {
+        object: req.object,
+        command_kind: req.command_kind,
+        source: command_source_from_wit(req.source),
+        ability: req.ability.map(ability_info_from_wit),
+        ranged: req.ranged,
+        target: req.target,
+        target_location: req.target_location.map(vec3_from_wit),
+        wait_seconds: req.wait_seconds,
+        approach: req.approach.map(attack_approach_from_wit),
+    }
+}
+
+pub fn effect_gate_request_from_wit(req: wit_types::EffectGateRequest) -> EffectGateRequest {
+    EffectGateRequest {
+        holder: req.holder,
+        creator: req.creator,
+        effect_type: req.effect_type,
+        duration_type: req.duration_type,
+        duration_secs: req.duration_secs,
+        ability_id: req.ability_id,
+        amount: req.amount,
+        param_int: req.param_int,
+    }
+}
+
+pub fn effect_decision_to_wit(dec: EffectDecision) -> wit_types::EffectDecision {
+    match dec {
+        EffectDecision::Allow => wit_types::EffectDecision::Allow,
+        EffectDecision::Block => wit_types::EffectDecision::Block,
+        EffectDecision::Modify { amount, duration_secs } => {
+            wit_types::EffectDecision::Modify(wit_types::EffectModification { amount, duration_secs })
+        }
+    }
+}
+
+pub(crate) fn active_step_timing_from_wit(t: wit_types::ActiveStepTiming) -> ActiveStepTiming {
+    ActiveStepTiming {
+        step_kind: t.step_kind,
+        spent_ms: t.spent_ms,
+        length_ms: t.length_ms,
+        uninterruptible: t.uninterruptible,
+    }
+}
+
+pub(crate) fn local_value_to_wit(val: LocalValue) -> wit_types::LocalValue {
+    match val {
+        LocalValue::Int(v) => wit_types::LocalValue::IntVal(v),
+        LocalValue::Float(v) => wit_types::LocalValue::FloatVal(v),
+        LocalValue::String(v) => wit_types::LocalValue::StrVal(v),
+        LocalValue::Object(v) => wit_types::LocalValue::ObjVal(v),
+    }
+}
+
+pub(crate) fn effect_spec_to_wit(spec: EffectSpec) -> wit_types::EffectSpec {
+    wit_types::EffectSpec {
+        target: spec.target,
+        creator: spec.creator,
+        effect_type: spec.effect_type,
+        duration_type: spec.duration_type,
+        duration_secs: spec.duration_secs,
+        ability_id: spec.ability_id,
+        ints: spec.ints,
+        floats: spec.floats,
+        strings: spec.strings,
     }
 }

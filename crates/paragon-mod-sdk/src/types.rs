@@ -527,7 +527,7 @@ impl CapabilityFlags {
     pub const OPTIONS_WRITE: Self = Self(1 << 8);
     pub const SCALEFORM: Self = Self(1 << 9);
     pub const WORLD_DRAW: Self = Self(1 << 10);
-    pub const COMMANDS: Self = Self(1 << 11);
+    pub const SHARED_STATE: Self = Self(1 << 11);
     pub const COMBAT_QUERY: Self = Self(1 << 12);
     pub const HOOKS: Self = Self(1 << 13);
 
@@ -557,9 +557,7 @@ pub struct SystemSpec {
     pub stage: ModStage,
     pub condition: SystemRunCondition,
     pub read_resources: Vec<String>,
-    pub write_resources: Vec<String>,
     pub read_components: Vec<String>,
-    pub write_components: Vec<String>,
     pub capabilities: CapabilityFlags,
 }
 
@@ -570,9 +568,7 @@ impl SystemSpec {
             stage,
             condition: SystemRunCondition::ALWAYS,
             read_resources: Vec::new(),
-            write_resources: Vec::new(),
             read_components: Vec::new(),
-            write_components: Vec::new(),
             capabilities: CapabilityFlags::EMPTY,
         }
     }
@@ -587,18 +583,8 @@ impl SystemSpec {
         self
     }
 
-    pub fn write_resource(mut self, type_path: impl Into<String>) -> Self {
-        self.write_resources.push(type_path.into());
-        self
-    }
-
     pub fn read_component(mut self, type_path: impl Into<String>) -> Self {
         self.read_components.push(type_path.into());
-        self
-    }
-
-    pub fn write_component(mut self, type_path: impl Into<String>) -> Self {
-        self.write_components.push(type_path.into());
         self
     }
 
@@ -607,19 +593,9 @@ impl SystemSpec {
         self.read_resource(T::TYPE_PATH)
     }
 
-    /// Declares write access to a typed reflected engine resource ([`crate::engine::EcsResource`]).
-    pub fn write_res<T: crate::engine::EcsResource>(self) -> Self {
-        self.write_resource(T::TYPE_PATH)
-    }
-
     /// Declares read access to a typed reflected engine component ([`crate::engine::EcsComponent`]).
     pub fn read_comp<T: crate::engine::EcsComponent>(self) -> Self {
         self.read_component(T::TYPE_PATH)
-    }
-
-    /// Declares write access to a typed reflected engine component ([`crate::engine::EcsComponent`]).
-    pub fn write_comp<T: crate::engine::EcsComponent>(self) -> Self {
-        self.write_component(T::TYPE_PATH)
     }
 
     pub fn with_capabilities(mut self, capabilities: CapabilityFlags) -> Self {
@@ -671,8 +647,8 @@ impl SystemSpec {
         self.with_capabilities(CapabilityFlags::WORLD_DRAW)
     }
 
-    pub fn with_commands(self) -> Self {
-        self.with_capabilities(CapabilityFlags::COMMANDS)
+    pub fn with_shared_state(self) -> Self {
+        self.with_capabilities(CapabilityFlags::SHARED_STATE)
     }
 
     pub fn with_combat_query(self) -> Self {
@@ -821,4 +797,87 @@ pub struct PathResult {
     pub reachable: bool,
     pub waypoints: Vec<Vec3>,
     pub length: f32,
+}
+
+/// Context passed synchronously to [`crate::ParagonWasmMod::on_command_gate`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommandGateRequest {
+    pub object: u32,
+    pub command_kind: i32,
+    pub source: CommandSource,
+    pub ability: Option<AbilityInfo>,
+    pub ranged: bool,
+    pub target: u32,
+    pub target_location: Option<Vec3>,
+    pub wait_seconds: f32,
+    pub approach: Option<AttackApproach>,
+}
+
+/// Context passed synchronously to [`crate::ParagonWasmMod::on_effect_apply`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EffectGateRequest {
+    pub holder: u32,
+    pub creator: u32,
+    pub effect_type: i32,
+    pub duration_type: i32,
+    pub duration_secs: f32,
+    pub ability_id: i32,
+    /// First script float (`script.float[0]`): damage/heal amount for `TYPE_DAMAGE` / `TYPE_HEAL`.
+    pub amount: f32,
+    /// First script int (`script.int[0]`): damage type for `TYPE_DAMAGE`, property/param for others.
+    pub param_int: i32,
+}
+
+/// Decision returned by a synchronous effect gate ([`crate::ParagonWasmMod::on_effect_apply`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum EffectDecision {
+    #[default]
+    Allow,
+    Block,
+    Modify {
+        amount: Option<f32>,
+        duration_secs: Option<f32>,
+    },
+}
+
+/// Timing of an object's currently executing front command sub-action (`Orders::sub_actions`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ActiveStepTiming {
+    pub step_kind: u32,
+    pub spent_ms: i32,
+    pub length_ms: i32,
+    pub uninterruptible: bool,
+}
+
+impl ActiveStepTiming {
+    pub fn remaining_ms(self) -> i32 {
+        if self.length_ms > 0 {
+            (self.length_ms - self.spent_ms).max(0)
+        } else {
+            0
+        }
+    }
+}
+
+/// Typed value written to an object's `ScriptState::locals` table via [`crate::actions::set_local_var`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum LocalValue {
+    Int(i32),
+    Float(f32),
+    String(String),
+    Object(u32),
+}
+
+/// Specification of a gameplay effect applied via [`crate::actions::apply_effect`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EffectSpec {
+    pub target: u32,
+    pub creator: u32,
+    pub effect_type: i32,
+    pub duration_type: i32,
+    pub duration_secs: f32,
+    pub ability_id: i32,
+    pub ints: Vec<i32>,
+    pub floats: Vec<f32>,
+    pub strings: Vec<String>,
 }

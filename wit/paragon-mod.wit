@@ -162,25 +162,24 @@ interface types {
         options-write,
         scaleform,
         world-draw,
-        commands,
+        shared-state,
         combat-query,
         hooks,
     }
 
     /// Declarative registration of a named ECS system belonging to this mod.
     ///
-    /// Type names in `read-*` / `write-*` may be either registered Bevy reflected type paths / unique
-    /// short names (e.g. `"Place"`, `"WorldClock"`, `"State<GameMode>"`, `"GameCamera"`) or namespaced
-    /// dynamic mod types containing a single `:` (e.g. `"photo_cam:state"`, `"photo_cam:active"`).
+    /// Type names in `read-*` are registered Bevy reflected type paths or unique short names
+    /// (e.g. `"Place"`, `"WorldClock"`, `"State<GameMode>"`, `"GameCamera"`). Reflected engine ECS
+    /// state is strictly read-only; all game mutations go through `host-actions`, `host-hooks`,
+    /// `host-camera`, `host-hud`, `host-options`, `host-scaleform`, or `host-world-draw`.
     /// Bevy's scheduler builds a non-exclusive `FilteredAccessSet` directly from these declarations.
     record system-spec {
         name: string,
         stage: mod-stage,
         condition: system-run-condition,
         read-resources: list<string>,
-        write-resources: list<string>,
         read-components: list<string>,
-        write-components: list<string>,
         capabilities: capability-flags,
     }
 
@@ -305,6 +304,78 @@ interface types {
         waypoints: list<vec3>,
         length: f32,
     }
+
+    /// Context passed synchronously to `command-gate-guest::on-command-gate`.
+    record command-gate-request {
+        object: u32,
+        command-kind: s32,
+        source: command-source,
+        ability: option<ability-info>,
+        ranged: bool,
+        target: u32,
+        /// Target world position for ground-targeted abilities / move-to-location commands.
+        target-location: option<vec3>,
+        /// Wait duration in seconds for `WAIT` commands (`0.0` otherwise).
+        wait-seconds: f32,
+        /// Melee/ranged reach evaluation for `ATTACK` commands (line-of-sight defaults to `true`).
+        approach: option<attack-approach>,
+    }
+
+    /// Context passed synchronously to `effect-gate-guest::on-effect-apply`.
+    record effect-gate-request {
+        holder: u32,
+        creator: u32,
+        effect-type: s32,
+        duration-type: s32,
+        duration-secs: f32,
+        ability-id: s32,
+        /// First script float (`script.float[0]`): damage/heal amount for `TYPE_DAMAGE` / `TYPE_HEAL`.
+        amount: f32,
+        /// First script int (`script.int[0]`): damage type for `TYPE_DAMAGE`, property/param for others.
+        param-int: s32,
+    }
+
+    /// Modifies an incoming effect's amount and/or duration before application.
+    record effect-modification {
+        amount: option<f32>,
+        duration-secs: option<f32>,
+    }
+
+    /// Decision returned by a synchronous effect gate.
+    variant effect-decision {
+        allow,
+        block,
+        modify(effect-modification),
+    }
+
+    /// Timing of an object's currently executing front command sub-action (`Orders::sub_actions`).
+    record active-step-timing {
+        step-kind: u32,
+        spent-ms: s32,
+        length-ms: s32,
+        uninterruptible: bool,
+    }
+
+    /// Typed value written to an object's `ScriptState::locals` table via `host-actions::set-local-var`.
+    variant local-value {
+        int-val(s32),
+        float-val(f32),
+        str-val(string),
+        obj-val(u32),
+    }
+
+    /// Specification of a gameplay effect applied through the full rules pipeline (`apply_effect_on_object`).
+    record effect-spec {
+        target: u32,
+        creator: u32,
+        effect-type: s32,
+        duration-type: s32,
+        duration-secs: f32,
+        ability-id: s32,
+        ints: list<s32>,
+        floats: list<f32>,
+        strings: list<string>,
+    }
 }
 
 /// Structured host logging tagged with this mod's ID.
@@ -322,14 +393,14 @@ interface host-schedule {
     register-system: func(spec: system-spec);
 }
 
-/// Reflection-driven Bevy ECS world access, dynamic mod components/resources, input polling, and 2DA tables.
+/// Read-only reflection-driven Bevy ECS inspection, cross-mod shared state, input polling, and 2DA tables.
 interface host-ecs {
     use types.{property-values};
 
     /// Lists all registered reflected Bevy ECS component and resource type paths in `AppTypeRegistry`.
     list-types: func() -> list<string>;
 
-    /// Returns a JSON schema describing a registered reflected type (kind, fields, variants, component/resource, writable).
+    /// Returns a JSON schema describing a registered reflected type (kind, fields, variants, component/resource).
     describe-type: func(type-path: string) -> option<string>;
 
     /// Resolves a Paragon object ID (`Objects`) to its live Bevy `Entity` bit representation.
@@ -338,40 +409,29 @@ interface host-ecs {
     /// Reads a creature's computed property values (`base`, `modifier`, `total`, `current`) for a `properties.gda` row ID.
     get-creature-property: func(object-id: u32, property-id: s32) -> option<property-values>;
 
-    /// Spawns a new Bevy entity owned by this mod (automatically despawned on unload or fault).
-    spawn-entity: func() -> u64;
-
-    /// Despawns a mod-owned Bevy entity. Returns false if the entity does not exist or is not owned by this mod.
-    despawn-entity: func(entity-id: u64) -> bool;
-
-    /// Queries live Bevy entities having all `with-types` and none of `without-types`.
-    /// Each entry may be a reflected Bevy component type path/short name (e.g. `"Place"`)
-    /// or a namespaced dynamic mod component (e.g. `"my_mod:state"`).
+    /// Queries live Bevy entities having all `with-types` and none of `without-types` (reflected component type paths/short names).
     query: func(with-types: list<string>, without-types: list<string>) -> list<u64>;
 
-    /// Reads a component from `entity-id` as JSON (reflected Bevy component or `"mod:type"` dynamic component).
+    /// Reads a reflected Bevy component from `entity-id` as JSON.
     get-component: func(entity-id: u64, type-path: string) -> option<string>;
 
-    /// Sets or inserts a component on `entity-id` from JSON (writable reflected component or `"mod:type"` component).
-    set-component: func(entity-id: u64, type-path: string, json: string) -> result<_, string>;
+    /// Reads multiple reflected Bevy components from `entity-id` in one host call, preserving `type-paths` order.
+    get-components: func(entity-id: u64, type-paths: list<string>) -> list<option<string>>;
 
-    /// Patches a single nested field (e.g. `"position.z"`) on an existing component from JSON.
-    patch-component: func(entity-id: u64, type-path: string, field-path: string, json: string) -> result<_, string>;
-
-    /// Removes a component from `entity-id` (`"mod:type"` component or writable reflected component).
-    remove-component: func(entity-id: u64, type-path: string) -> bool;
-
-    /// Reads a resource from the Bevy `World` as JSON (reflected Bevy resource or `"mod:key"` shared resource).
+    /// Reads a reflected Bevy resource from the `World` as JSON.
     get-resource: func(type-path: string) -> option<string>;
 
-    /// Sets a resource from JSON (`"mod:key"` shared resource or explicitly writable reflected resource).
-    set-resource: func(type-path: string, json: string) -> result<_, string>;
+    /// Reads a stored plot flag (`Plots`) by plot resref or GUID (requires `OBJECTS`).
+    get-plot-flag: func(plot: string, flag: s32) -> bool;
 
-    /// Patches a single nested field on an existing writable resource from JSON.
-    patch-resource: func(type-path: string, field-path: string, json: string) -> result<_, string>;
+    /// Reads a cross-mod shared JSON entry by key (e.g. `"photo_cam:active"`, requires `SHARED_STATE`).
+    get-shared-state: func(key: string) -> option<string>;
 
-    /// Removes a `"mod:key"` shared resource.
-    remove-resource: func(type-path: string) -> bool;
+    /// Writes a cross-mod shared JSON entry by key (requires `SHARED_STATE`).
+    set-shared-state: func(key: string, json: string);
+
+    /// Removes a cross-mod shared JSON entry by key (requires `SHARED_STATE`).
+    remove-shared-state: func(key: string) -> bool;
 
     /// True if a canonical key (e.g. `"ShiftLeft"`, `"F8"`, `"W"`) is currently held down.
     is-key-down: func(key-name: string) -> bool;
@@ -415,7 +475,7 @@ interface host-hud {
 
 /// Buffered engine actions (`ModActions`) and screenshot capture (`ScreenshotRequest`).
 interface host-actions {
-    use types.{vec3};
+    use types.{effect-spec, local-value, vec3};
 
     set-paused: func(paused: bool, by-player: bool);
     take-screenshot: func(hide-mod-ui: bool);
@@ -434,6 +494,14 @@ interface host-actions {
     spawn-vfx: func(target: u32, vfx-row: s32, duration-secs: option<f32>, location: option<vec3>, tag: s32);
     remove-vfx: func(target: u32, vfx-row: s32, tag: option<s32>);
     play-creature-animation: func(creature: u32, animation-id: s32, interruptible: bool);
+    set-local-var: func(object: u32, name: string, value: local-value);
+    set-plot-flag: func(plot: string, flag: s32, value: bool, call-script: bool);
+    apply-effect: func(spec: effect-spec);
+    spawn-object: func(object-type: s32, template: string, position: vec3, facing: f32, override-script: string);
+    destroy-object: func(object: u32, delay-ms: s32);
+    give-item: func(target: u32, resref: string, count: s32, tag: string);
+    set-ability: func(creature: u32, ability: s32, granted: bool);
+    run-script: func(script: string, target: u32);
 }
 
 /// Declarative options/keybindings (`ModOptionsRegistry`) and per-save JSON co-save (`ModCoSave`).
@@ -545,6 +613,12 @@ interface host-hooks {
     /// Enables or disables command-gate dispatch with zero WASM overhead when disabled (e.g. out of combat).
     set-command-gate-enabled: func(enabled: bool);
 
+    /// Registers (or replaces) a synchronous effect gate that calls optional `effect-gate-guest::on-effect-apply`.
+    register-effect-gate: func(priority: s32);
+
+    /// Enables or disables effect-gate dispatch with zero WASM overhead when disabled.
+    set-effect-gate-enabled: func(enabled: bool);
+
     /// Sets this mod's multiplicative damage scale factor (`1.0` = neutral).
     set-damage-scale: func(multiplier: f32);
 
@@ -567,15 +641,17 @@ interface host-hooks {
     release-conjure: func(creature: u32);
 }
 
-/// Minimal spatial, faction, navmesh, visibility, and portrait-studio engine services that cannot be read from plain ECS fields.
+/// Minimal spatial, faction, navmesh, visibility, animation, and portrait-studio engine services that cannot be read from plain ECS fields.
 interface host-combat {
-    use types.{attack-approach, path-result, vec3};
+    use types.{active-step-timing, attack-approach, path-result, vec3};
 
     is-hostile: func(a: u32, b: u32) -> bool;
     query-attack-approach: func(attacker: u32, target: u32) -> attack-approach;
     find-path: func(start: vec3, goal: vec3) -> path-result;
     room-shown: func(creature: u32) -> bool;
     request-portrait: func(creature: u32);
+    query-active-step: func(object: u32) -> option<active-step-timing>;
+    creature-anim-seconds: func(creature: u32, anim-id: s32) -> option<f32>;
 }
 
 /// Core exports implemented by every Paragon WASM mod.
@@ -602,17 +678,18 @@ interface guest {
 /// Optional synchronous command-gate export implemented only by mods that call `host-hooks::register-command-gate`.
 /// Keeping optional hooks in separate interfaces ensures adding future hooks never breaks existing `.wasm` mods.
 interface command-gate-guest {
-    use types.{ability-info, command-decision, command-source};
+    use types.{command-decision, command-gate-request};
 
     /// Called synchronously when a creature attempts to queue a command (if registered and enabled).
-    on-command-gate: func(
-        object: u32,
-        command-kind: s32,
-        source: command-source,
-        ability: option<ability-info>,
-        ranged: bool,
-        target: u32,
-    ) -> command-decision;
+    on-command-gate: func(req: command-gate-request) -> command-decision;
+}
+
+/// Optional synchronous effect-gate export implemented only by mods that call `host-hooks::register-effect-gate`.
+interface effect-gate-guest {
+    use types.{effect-decision, effect-gate-request};
+
+    /// Called synchronously before an effect is applied to an object (if registered and enabled).
+    on-effect-apply: func(req: effect-gate-request) -> effect-decision;
 }
 
 /// Core Component Model world for a Paragon WASM mod.
@@ -638,4 +715,9 @@ world paragon-mod {
 /// Optional hook world exporting `command-gate-guest`, composable alongside `paragon-mod`.
 world command-gate-hook {
     export command-gate-guest;
+}
+
+/// Optional hook world exporting `effect-gate-guest`, composable alongside `paragon-mod`.
+world effect-gate-hook {
+    export effect-gate-guest;
 }

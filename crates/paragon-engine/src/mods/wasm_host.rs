@@ -123,16 +123,14 @@ mod tests {
     use paragon_core::world::state::object::place::Place;
     use paragon_core::world::state::timer::WorldClock;
     use paragon_mod_sdk::engine::{self as sdk, EcsComponent, EcsResource};
+    use paragon_wasm::WasmInputFrame;
     use paragon_wasm::reflect_ecs::{resolve_type_registration, serialize_reflect};
-    use paragon_wasm::{WasmInputFrame, register_default_reflect_types};
 
     #[test]
     fn sdk_engine_views_roundtrip_from_real_reflected_host_types() {
         let mut registry = bevy::reflect::TypeRegistry::default();
-        register_default_reflect_types(&mut registry);
-        registry.register::<crate::camera::GameCamera>();
-        registry.register::<crate::ui::loadscreen::Kind>();
-        registry.register::<crate::ui::loadscreen::LoadScreen>();
+        registry.register_derived_types();
+        registry.register::<State<GameMode>>();
 
         // Every SDK TYPE_PATH resolves cleanly against the host's AppTypeRegistry.
         for path in [
@@ -157,6 +155,7 @@ mod tests {
             sdk::Abilities::TYPE_PATH,
             sdk::Holdings::TYPE_PATH,
             sdk::ItemData::TYPE_PATH,
+            sdk::ScriptState::TYPE_PATH,
         ] {
             assert!(
                 resolve_type_registration(&registry, path).is_some(),
@@ -329,5 +328,18 @@ mod tests {
         let item_json = serialize_reflect(&item, &registry).unwrap();
         let sdk_item: sdk::ItemData = serde_json::from_str(&item_json).unwrap();
         assert_eq!(sdk_item.base_item, 12);
+
+        let mut script_state = paragon_core::world::state::script_variables::ScriptState::default();
+        script_state.script = "my_npc".to_owned();
+        script_state.locals.ints.insert("STATE".to_owned(), 7);
+        script_state
+            .locals
+            .strings
+            .insert("NOTE".to_owned(), "ready".to_owned());
+        let ss_json = serialize_reflect(&script_state, &registry).unwrap();
+        let sdk_ss: sdk::ScriptState = serde_json::from_str(&ss_json).unwrap();
+        assert_eq!(sdk_ss.script, "my_npc");
+        assert_eq!(sdk_ss.int("STATE"), Some(7));
+        assert_eq!(sdk_ss.string("NOTE"), Some("ready"));
     }
 }
