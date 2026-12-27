@@ -391,9 +391,14 @@ pub fn map_view(
     // Only Explore and Combat call UpdateHostileIndicators (0x00633E10), which checks the minimap toggle
     // and controlled area. GUIMap::OnShow (0x0072F410) uses the same timer independently with a step of -1 s.
     let shown_now = std::mem::take(&mut batch.map_shown) && map_up;
-    let (minimap_open, scale) = {
+    let (minimap_open, scale, minimap_radius) = {
         let t = tree.lock();
-        (t.minimap_open(), t.minimap_scale)
+        let radius = if t.controller.console_ui_active() {
+            paragon_core::gui::panels::map::CONSOLE_MINIMAP_RADIUS
+        } else {
+            paragon_core::gui::panels::map::MINIMAP_RADIUS
+        };
+        (t.minimap_open(), t.minimap_scale, radius)
     };
     let update_minimap = mode.is_explore_or_combat()
         && minimap_open
@@ -409,7 +414,8 @@ pub fn map_view(
         // Both scenes share this frame's icon positions until world_map_view writes them back.
         let Some(built) = batch.batches.update(dt, minimap, |step| {
             let icons = told.icons.get_or_insert_default();
-            update_shared_map_creatures(world, map, (pivot, look), step, scale, minimap, icons)
+            let radius = if minimap { minimap_radius } else { 0.0 };
+            update_shared_map_creatures(world, map, (pivot, look), step, scale, radius, icons)
         }) else {
             continue;
         };

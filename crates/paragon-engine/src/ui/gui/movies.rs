@@ -280,6 +280,11 @@ impl MovieCache {
             {
                 swf = patched;
             }
+            if stem.eq_ignore_ascii_case("gp_minimap")
+                && let Some(patched) = paragon_gui::minimap_movie::draw_its_own_creatures(&swf)
+            {
+                swf = patched;
+            }
             if stem.eq_ignore_ascii_case("radialquickbar")
                 && let Some(patched) = paragon_gui::patch::guard_floating_tooltip_background_init(&swf)
             {
@@ -628,8 +633,12 @@ pub(crate) fn convert_ahead_console(cache: MovieCache, index: Arc<paragon_assets
         {
             stems.push(logical.clone());
         }
-        for container_open in [false, true] {
-            if let Some(stem) = paragon_core::gui::controller::console_movie_stem(&logical, container_open)
+        for other in [false, true] {
+            let variant = paragon_core::gui::controller::ConsoleVariant {
+                loot_window: other,
+                loading_controls: other,
+            };
+            if let Some(stem) = paragon_core::gui::controller::console_movie_stem(&logical, variant)
                 && stem != logical
                 && !stems.iter().any(|s| s == stem)
                 && (index.has(&format!("{stem}.swf")) || index.has(&format!("{stem}.gfx")))

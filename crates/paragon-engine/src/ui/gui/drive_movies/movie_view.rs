@@ -127,16 +127,16 @@ impl CreateView<'_> {
             .strip_suffix(".gfx")
             .or_else(|| movie.name.strip_suffix(".swf"))
             .unwrap_or(&movie.name);
-        let (use_console, container_open, platform_name) = {
+        let (use_console, variant, platform_name) = {
             let t = tree.lock();
             (
                 t.controller.console_ui_active(),
-                t.loot_window_up(),
+                paragon_core::gui::controller::ConsoleVariant::of(&t),
                 t.controller.platform_name(),
             )
         };
         let resolved_stem =
-            paragon_core::gui::controller::resolve_movie_stem(logical_stem, use_console, container_open, |candidate| {
+            paragon_core::gui::controller::resolve_movie_stem(logical_stem, use_console, variant, |candidate| {
                 index.has(&format!("{candidate}.swf")) || index.has(&format!("{candidate}.gfx"))
             });
         let file = format!("{resolved_stem}.swf");

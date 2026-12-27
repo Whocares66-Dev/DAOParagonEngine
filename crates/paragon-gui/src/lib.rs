@@ -15,6 +15,7 @@ pub mod inventory_movie;
 pub mod keys;
 #[cfg(feature = "ruffle")]
 pub mod layers;
+pub mod minimap_movie;
 pub mod options_movie;
 pub mod patch;
 #[cfg(feature = "ruffle")]

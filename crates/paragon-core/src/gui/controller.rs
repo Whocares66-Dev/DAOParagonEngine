@@ -568,12 +568,29 @@ pub fn apply_radial_deadzone(x: f32, y: f32, deadzone: f32) -> (f32, f32) {
     (x * factor, y * factor)
 }
 
+/// Which of the console's two movies a scene with two plays ([`console_movie_stem`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ConsoleVariant {
+    /// The inventory's scene is a loot window ([`super::tree::Tree::loot_window_up`]): `container`, not `inventory`.
+    pub loot_window: bool,
+    /// The loading screen shows the controller and what its buttons do: `load_controller`, not `load_town`.
+    pub loading_controls: bool,
+}
+
+impl ConsoleVariant {
+    pub fn of(tree: &super::tree::Tree) -> Self {
+        Self {
+            loot_window: tree.loot_window_up(),
+            loading_controls: tree.loading_controls,
+        }
+    }
+}
+
 /// Console `.gfx` stem corresponding to a logical scene movie name.
 ///
-/// Most console screens live under `gp_<name>.gfx`, with `inventory` switching to `gp_container.gfx` while a loot
-/// window is up ([`super::tree::Tree::loot_window_up`]), and `battlemenu` / `radialquickbar` using their own console
-/// HUD stems.
-pub fn console_movie_stem(logical: &str, container_open: bool) -> Option<&'static str> {
+/// Most console screens live under `gp_<name>.gfx`, two of them with a second movie ([`ConsoleVariant`]), and
+/// `battlemenu` / `radialquickbar` use their own console HUD stems.
+pub fn console_movie_stem(logical: &str, variant: ConsoleVariant) -> Option<&'static str> {
     Some(match logical {
         "abilities" => "gp_abilities",
         "bookback" => "gp_bookback",
@@ -587,7 +604,7 @@ pub fn console_movie_stem(logical: &str, container_open: bool) -> Option<&'stati
         "floatylayer" => "gp_floatylayer",
         "guicommunityfeatures" => "gp_guicommunityfeatures",
         "inventory" => {
-            if container_open {
+            if variant.loot_window {
                 "gp_container"
             } else {
                 "gp_inventory"
@@ -596,6 +613,14 @@ pub fn console_movie_stem(logical: &str, container_open: bool) -> Option<&'stati
         "itemupgrade" => "gp_itemupgrade",
         "journal" => "gp_journal",
         "levelup" => "gp_levelup",
+        "load_light" => "gp_load_light",
+        "load_town" => {
+            if variant.loading_controls {
+                "gp_load_controller"
+            } else {
+                "gp_load_town"
+            }
+        }
         "mainmenu" => "gp_mainmenu",
         "map" => "gp_map",
         "minimap" => "gp_minimap",
@@ -620,11 +645,11 @@ pub fn console_movie_stem(logical: &str, container_open: bool) -> Option<&'stati
 pub fn resolve_movie_stem(
     logical: &str,
     use_console: bool,
-    container_open: bool,
+    variant: ConsoleVariant,
     has_stem: impl Fn(&str) -> bool,
 ) -> &str {
     if use_console
-        && let Some(console_stem) = console_movie_stem(logical, container_open)
+        && let Some(console_stem) = console_movie_stem(logical, variant)
         && has_stem(console_stem)
     {
         return console_stem;
@@ -656,8 +681,8 @@ pub fn movie_allowed_in_mode(name: &str, mode: UiMode) -> bool {
 
 /// Whether logical movie `name` consumes console `Scaleform.Platform` (`"XBOX"` / `"PS3"`).
 ///
-/// PC-only front-end and loading screens (`startmenu2`, `newgame`, `credits`, `load_*`) have no console `.gfx`
-/// variants and must always see `"PC"` so PC ActionScript (such as `startmenu2.gfx`'s `ModuleList.OnSynchronizeComplete`
+/// The front-end screens (`startmenu2`, `newgame`, `credits`) are always the PC's movies, and the loading screens show
+/// nothing by platform: these must always see `"PC"` so PC ActionScript (such as `startmenu2.gfx`'s `ModuleList.OnSynchronizeComplete`
 /// `if (GUISystem.Platform != "PC") FocusManager.SetCurrentFocus(this)`, which auto-triggers Credits item 0) stays in
 /// PC mode.
 pub fn movie_uses_console_platform(name: &str) -> bool {
@@ -773,13 +798,28 @@ mod tests {
 
     #[test]
     fn resolve_movie_stem_picks_gp_container_when_container_is_open() {
+        let normal = ConsoleVariant::default();
+        let loot = ConsoleVariant {
+            loot_window: true,
+            ..normal
+        };
         let has_all = |_: &str| true;
-        assert_eq!(resolve_movie_stem("inventory", true, false, has_all), "gp_inventory");
-        assert_eq!(resolve_movie_stem("inventory", true, true, has_all), "gp_container");
-        assert_eq!(resolve_movie_stem("inventory", false, true, has_all), "inventory");
-        assert_eq!(resolve_movie_stem("startmenu2", true, false, has_all), "startmenu2");
+        assert_eq!(resolve_movie_stem("inventory", true, normal, has_all), "gp_inventory");
+        assert_eq!(resolve_movie_stem("inventory", true, loot, has_all), "gp_container");
+        assert_eq!(resolve_movie_stem("inventory", false, loot, has_all), "inventory");
+        assert_eq!(resolve_movie_stem("startmenu2", true, normal, has_all), "startmenu2");
+        let controls = ConsoleVariant {
+            loading_controls: true,
+            ..normal
+        };
+        assert_eq!(resolve_movie_stem("load_town", true, normal, has_all), "gp_load_town");
         assert_eq!(
-            resolve_movie_stem("inventory", true, false, |s| s == "inventory"),
+            resolve_movie_stem("load_town", true, controls, has_all),
+            "gp_load_controller"
+        );
+        assert_eq!(resolve_movie_stem("load_town", false, controls, has_all), "load_town");
+        assert_eq!(
+            resolve_movie_stem("inventory", true, normal, |s| s == "inventory"),
             "inventory"
         );
     }

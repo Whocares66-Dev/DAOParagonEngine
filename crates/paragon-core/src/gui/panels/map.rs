@@ -8,8 +8,8 @@ mod view;
 
 pub use area::{AreaMap, MMI_LOWER_LEFT, MMI_TEXTURE_COORDS, MMI_UPPER_RIGHT, MiniMapInfo, area_load_minimap};
 pub use creatures::{
-    Built, MAP_ON_SHOW_DT, SharedMapBatches, camera_orientation, clamp_to_map_radius, map_creatures,
-    update_map_icon_position, update_shared_map_creatures,
+    Built, CONSOLE_MINIMAP_RADIUS, MAP_ON_SHOW_DT, MINIMAP_RADIUS, SharedMapBatches, camera_orientation,
+    clamp_to_map_radius, map_creatures, update_map_icon_position, update_shared_map_creatures,
 };
 pub use pins::{destination_tip, pins, plot_pin_area, rebuild_plot_destinations, update_map_note_list};
 pub use view::{

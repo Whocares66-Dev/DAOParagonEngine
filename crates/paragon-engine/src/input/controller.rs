@@ -800,8 +800,8 @@ fn controller_proximity_target(
 /// - LT opens/closes the Radial Quickbar (pausing/resuming the world clock cleanly);
 /// - RT shifts the Battle Menu between slot pages 0 and 1;
 /// - X / Y / B trigger Battle Menu quickslots (when not aiming an ability);
-/// - Start opens the pause menu, Back opens the area map, LB/RB cycle party members, D-Pad Left/Right cycle targets,
-///   L3 toggles glow, R3 snaps camera.
+/// - Start opens the pause menu, Back opens the area map (the console notifications' own to answer while they are up),
+///   LB/RB cycle party members, D-Pad Left/Right cycle targets, L3 toggles glow, R3 snaps camera.
 #[expect(
     clippy::too_many_arguments,
     reason = "coordinates controller state, game mode, pause clock, targeting, and output messages"
@@ -812,6 +812,7 @@ fn dispatch_world_actions(
     mode: Option<Res<GameModeController>>,
     input_state: Option<Res<paragon_core::input::InputState>>,
     #[cfg(feature = "gui")] tree: Option<Res<crate::ui::gui::SharedTree>>,
+    #[cfg(feature = "gui")] bridge: Option<Res<GamepadGuiBridge>>,
     clock: Option<Res<paragon_core::world::state::timer::WorldClock>>,
     mut commands: Commands,
     mut key_messages: MessageWriter<KeyMessage>,
@@ -1128,6 +1129,14 @@ fn dispatch_world_actions(
         false
     };
 
+    #[cfg(feature = "gui")]
+    let alerts_take_back = bridge
+        .as_deref()
+        .is_some_and(|bridge| bridge.has_listener("notifications"))
+        && tree.as_deref().is_some_and(|t| t.lock().screen_open("notifications"));
+    #[cfg(not(feature = "gui"))]
+    let alerts_take_back = false;
+
     for event in state.movie_events.clone() {
         if event.event_type != paragon_core::gui::controller::event_type::PRESSED {
             continue;
@@ -1136,10 +1145,9 @@ fn dispatch_world_actions(
             button_id::START => {
                 key_messages.write(KeyMessage::ToggleScreen("MainMenu"));
             }
+            // The console's notifications.gfx takes Back itself: it opens what the first alert is about, or the map.
             button_id::BACK => {
-                if console_ui_active {
-                    key_messages.write(KeyMessage::Other("DisplayLastFullScreenGUIMessage"));
-                } else {
+                if !alerts_take_back {
                     key_messages.write(KeyMessage::ToggleScreen("Map"));
                 }
             }
@@ -1492,6 +1500,8 @@ mod tests {
             let mut t = tree.lock();
             t.controller.console_movies_available = true;
             t.controller.active = true;
+            t.front_end = 2;
+            t.game_mode = GameMode::Explore;
         }
         app.insert_resource(tree.clone())
             .add_message::<KeyMessage>()
@@ -1500,14 +1510,37 @@ mod tests {
 
         let pad_id = app.world_mut().spawn(Gamepad::default()).id();
 
-        // Press Back (View) in Explore -> opens last Book screen via DisplayLastFullScreenGUIMessage.
+        // Back (View) in Explore is the console notifications' own once their movie listens.
+        app.init_resource::<GamepadGuiBridge>();
+        app.world()
+            .resource::<GamepadGuiBridge>()
+            .enable_events("notifications");
+        app.world_mut()
+            .get_mut::<Gamepad>(pad_id)
+            .unwrap()
+            .digital_mut()
+            .press(GamepadButton::Select);
+        app.update();
+        let msgs: Vec<KeyMessage> = app.world_mut().resource_mut::<Messages<KeyMessage>>().drain().collect();
+        assert_eq!(msgs, vec![]);
+        app.world()
+            .resource::<GamepadGuiBridge>()
+            .disable_events("notifications");
+        {
+            let mut pad = app.world_mut().get_mut::<Gamepad>(pad_id).unwrap();
+            pad.digital_mut().clear();
+            pad.digital_mut().release(GamepadButton::Select);
+        }
+        app.update();
+
+        // With no such movie Back opens the map.
         {
             let mut pad = app.world_mut().get_mut::<Gamepad>(pad_id).unwrap();
             pad.digital_mut().press(GamepadButton::Select);
         }
         app.update();
         let msgs: Vec<KeyMessage> = app.world_mut().resource_mut::<Messages<KeyMessage>>().drain().collect();
-        assert_eq!(msgs, vec![KeyMessage::Other("DisplayLastFullScreenGUIMessage")]);
+        assert_eq!(msgs, vec![KeyMessage::ToggleScreen("Map")]);
 
         // With Inventory open in console Book mode (`GameModeGUI`), RT cycles right, LT cycles left,
         // and Back closes the book.

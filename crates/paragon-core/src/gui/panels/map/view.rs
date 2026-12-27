@@ -47,6 +47,8 @@ pub struct MapView {
     pub creatures: HashMap<u32, MapCreatureInfo>,
     /// Current hovered/selected target for `GameModeExplore.PendingTargetID.*` (`tooltips.gfx`).
     pub pending_target: Option<PendingTarget>,
+    /// `GameModeExplore.FriendlyCastTarget`: the object an ability is being aimed at.
+    pub friendly_cast_target: Option<u32>,
     /// The plot givers, the plot destinations and the map notes of the player's area (`Journal.PlotGivers`,
     /// `Journal.PlotDestinations`, `MapNoteList.MapNotes`), as the engine rebuilds them (exe 0x006F1FE0, 0x006F20E0,
     /// 0x007C4370).
@@ -126,11 +128,19 @@ impl Tree {
             ("Area", ["ResRef"]) => Some(v.map.resref.clone()),
             // `GUIMain::GUIMain` 0x00733320: the scene's one attribute, MinimapDistance, a float whose default is 36.0
             // (0x00B1A72C).
-            ("GUIMain", ["MinimapDistance"]) => Some("36".into()),
+            // The console's minimap.gfx reads the same number as the area's (inferred, #169).
+            ("GUIMain" | "Area", ["MinimapDistance"]) => Some("36".into()),
             ("Player", ["MapZoom"]) => Some(self.map_zoom.to_string()),
             ("Player", ["LegendVisible"]) => Some(flag(self.legend_visible)),
             ("GameModeExplore", ["CameraPivotPositionX"]) => Some(v.pivot.0.to_string()),
             ("GameModeExplore", ["CameraPivotPositionY"]) => Some(v.pivot.1.to_string()),
+            // The console's portraits.gfx marks the portrait of the member or summon this names, and unmarks the others.
+            // The PC exe has no such attribute: that it is the object an ability is aimed at is inferred (#169).
+            ("GameModeExplore", ["FriendlyCastTarget"]) => Some(
+                v.friendly_cast_target
+                    .unwrap_or(crate::scripting::value::OBJECT_INVALID)
+                    .to_string(),
+            ),
             ("GameModeExplore", ["PendingTargetID"]) => Some(
                 v.pending_target
                     .as_ref()

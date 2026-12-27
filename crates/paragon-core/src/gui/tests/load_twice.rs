@@ -5,7 +5,7 @@
 //! minimap's batch (ui/map.rs) and the lists filed (drive_movies.rs).
 
 use super::*;
-use crate::gui::panels::map::{AreaMap, Built, SharedMapBatches, update_shared_map_creatures};
+use crate::gui::panels::map::{AreaMap, Built, MINIMAP_RADIUS, SharedMapBatches, update_shared_map_creatures};
 use crate::gui::tree::Tree;
 use crate::gui::tree::observer::TokenObserver;
 
@@ -84,7 +84,7 @@ impl Session {
         let pivot = w.place(w.hero()).map_or((0.0, 0.0), |h| (h.position.x, h.position.y));
         let mut icons = std::collections::HashMap::new();
         if let Some(built) = self.batches.update(FRAME, true, |step| {
-            update_shared_map_creatures(w, &map(), (pivot, 0.0), step, 1.0, true, &mut icons)
+            update_shared_map_creatures(w, &map(), (pivot, 0.0), step, 1.0, MINIMAP_RADIUS, &mut icons)
         }) {
             self.tree.mapview.minimap_batch = built;
             for (id, at) in icons {

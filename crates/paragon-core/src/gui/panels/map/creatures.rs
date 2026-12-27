@@ -3,7 +3,11 @@ use crate::world::World;
 use std::collections::HashMap;
 
 /// The minimap's rim radius (the float 0x00B03724, passed for the Minimap scene by 0x00610D50; the full map passes 0).
-pub(super) const MINIMAP_RADIUS: f32 = 73.0;
+pub const MINIMAP_RADIUS: f32 = 73.0;
+
+/// The console's minimap's radius: what its minimap.gfx keeps its plot pins within (`SharedMap.VisibleRadius`). That
+/// its creatures are kept within the same is inferred (#169).
+pub const CONSOLE_MINIMAP_RADIUS: f32 = 60.0;
 
 /// What the radius is widened by before the rim clamps (the double 5.0 at 0x00B02CD0, `FADD` at 0x0060BE9D).
 const MAP_RIM_SLACK: f32 = 5.0;
@@ -234,7 +238,7 @@ const MINIMAP_INSIDE: i32 = 0x10;
 /// full map (0xF): element 0 is the camera (id 0, the pivot's place on the map, the way it looks, flags 0), then each
 /// listed creature at its icon's place (`UpdateMapIconPosition` stepped by `dt`, the accumulator
 /// [`SharedMapBatches::update`] answers), put on the rim past it (`ClampToMapRadius` about the pivot with the area's
-/// `scale`, radius `MINIMAP_RADIUS` for the minimap and 0 for the full map), with its id and `GetMinimapFlags`, plus
+/// `scale` and `radius`: 0x006110BB, [`MINIMAP_RADIUS`] for the minimap and 0, every place inside, for the full map), with its id and `GetMinimapFlags`, plus
 /// `MINIMAP_INSIDE` when inside the rim.
 ///
 /// Left: an id `GetCreatureById` does not find keeps its element in the exe, with whatever the static arrays held there
@@ -252,13 +256,11 @@ pub fn update_shared_map_creatures(
     (pivot, look): ((f32, f32), f32),
     dt: f32,
     scale: f32,
-    minimap: bool,
+    radius: f32,
     shown: &mut HashMap<u32, Option<(f32, f32)>>,
 ) -> Built {
     let area = w.place(w.hero()).map(|h| h.area);
     let (px, py) = map.world_to_map_position(pivot.0, pivot.1);
-    // 0x006110BB: the float 73 for the Minimap scene, else 0 (every place inside).
-    let radius = if minimap { MINIMAP_RADIUS } else { 0.0 };
     let members = w.party_state().membership.active();
     let controlled = crate::game::party::selection::controlled(w.party_state());
     let creatures = map_creatures(w, members, controlled);

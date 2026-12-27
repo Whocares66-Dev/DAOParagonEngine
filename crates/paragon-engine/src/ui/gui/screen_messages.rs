@@ -309,6 +309,20 @@ pub(super) fn screen_message_parts(
                 tree.lock().alerts.hide(kind);
             }
         }
+        // Back has opened what an alert is about (the console's NotificationArea.DoAction).
+        "RemoveAlert" => {
+            if let Some(index) = n.first().and_then(|&i| usize::try_from(i).ok()) {
+                tree.lock().alerts.remove_opened(index);
+            }
+        }
+        // The console's loading movie (LoadCycleTextRandom_mc, 30 frames a second) asks for the text the load began with
+        // as it starts (frame 3) and again if it has none (frame 121), then for another ten seconds in (frame 300).
+        "FirstFrameUpdateLoadTextMessage" | "ShowTipsIfNothingShowingMessage" => {
+            let mut t = tree.lock();
+            let shown = t.display_loading_text();
+            t.invokes.extend(shown);
+        }
+        "ChangeLoadText" => tree.lock().loading_text_wanted = true,
         // A banner played to its end (UberNotificationArea's `ClearHeadAlert`): CCParty's HideUberAlertMessage
         // (0x0062F240).
         "Party.HideUberAlert" => crate::ui::approval::hide_uber(&mut tree.lock().alerts, world),

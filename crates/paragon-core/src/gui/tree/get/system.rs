@@ -15,6 +15,15 @@ impl Tree {
         (path == "Scaleform").then_some(&SCALEFORM_MEMBERS[..])
     }
 
+    /// The loading screen's text given to the console's movie, which has no observer of `GUILoading.LoadingText` and
+    /// asks for it instead (`LoadScreen.as`); none where there is no text.
+    pub fn display_loading_text(&self) -> Option<crate::gui::views::Invoke> {
+        (!self.loading_text.is_empty()).then(|| crate::gui::views::Invoke {
+            argument: Some(self.loading_text.clone()),
+            ..crate::gui::views::Invoke::new("load_town", "LoadScreen", "DisplayNewLoadingText")
+        })
+    }
+
     pub(super) fn system_path(&self, root: &str, tail: Option<&str>) -> Option<String> {
         match root {
             "GUICharacterRecord" if tail == Some("GameCompletionPercentage") => Some(self.completion.to_string()),

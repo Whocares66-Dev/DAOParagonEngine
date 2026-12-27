@@ -163,6 +163,11 @@ pub struct LoadScreen {
     pub next: Kind,
     /// `GUILoading.LoadingText`.
     pub text: String,
+    /// The load began in the front end (a new game, or a saved one from the start menu): the console's movie is then the
+    /// controller and what its buttons do. Which loads the console shows it on is inferred (#169).
+    pub controls: bool,
+    /// The console's movie wants another text (`GUI.ChangeLoadText`).
+    pub next_text: bool,
     /// The area is ready: the movie plays its Outro, and the scene closes when it has ended.
     pub outro: bool,
     /// The movie's outro has ended (it set `_root.WaitingToBeStopped`).
@@ -409,6 +414,7 @@ fn run(
     {
         screen.pending = true;
     }
+    let from_front_end = matches!(*last_mode, GameMode::Pregame | GameMode::CharGen);
     *last_mode = mode;
     *last_sent = module.sent;
     if screen.pending && !screen.up {
@@ -416,6 +422,8 @@ fn run(
         screen.up = true;
         screen.outro = false;
         screen.closed = false;
+        screen.controls = from_front_end;
+        screen.next_text = false;
         screen.calm = 0;
         screen.wait = Some(Wait::begin(Instant::now()));
         // SetLoadHint resolved its row when it was called (core); a text the talk table lacks leaves the earlier one.
@@ -456,6 +464,19 @@ fn run(
             screen.text.clear();
         }
         info!("load screen: {:?} up (hint {:?})", screen.kind, screen.text);
+    }
+    if screen.next_text {
+        screen.next_text = false;
+        if screen.up
+            && screen.kind == Kind::Town
+            && let Some(tip) = default_hints.pick(
+                install.as_deref(),
+                talks.as_deref(),
+                active_campaign.as_deref().map(|c| c.0.as_str()),
+            )
+        {
+            screen.text = tip;
+        }
     }
     if screen.up {
         let remaining = pending_assets.as_ref().map_or(0, |p| p.remaining()) + compiling.waiting();

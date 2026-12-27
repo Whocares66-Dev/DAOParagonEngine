@@ -5,7 +5,7 @@ Paragon includes built-in native controller support on Windows and macOS — sup
 ## How It Works
 
 - **Native controller backend:** Movement, analog camera control, proximity/D-Pad targeting, radial wheel logic, Battle Menu quickslots, dialogue/cutscene skipping, party picker controls, text entry, and Xbox/PlayStation button glyph detection are all implemented natively in Paragon.
-- **Console UI files (recommended):** The PC release of *Dragon Age: Origins* does not include the console interface: the Battle Menu, the LT Radial Wheel, the floating target capsules, and the controller-native menus (Inventory, Character Record, Skills & Spells, Journal, Area/World Map, Tactics, Store, Party Picker, Character Creation & Import, Save/Load, Options, Dialogue). Paragon plays the Xbox 360 game's own files, unmodified, once they are in your Dragon Age `override` folder.
+- **Console UI files (recommended):** The PC release of *Dragon Age: Origins* does not include the console interface: the Battle Menu, the LT Radial Wheel, the floating target capsules, and the controller-native menus (Inventory, Character Record, Skills & Spells, Journal, Area/World Map, Tactics, Store, Party Picker, Character Creation & Import, Save/Load, Options, Dialogue), its minimap, portraits, notifications and loading screens. Paragon plays the Xbox 360 game's own files, unmodified, once they are in your Dragon Age `override` folder.
 - **Hot-switching:** Pressing any controller button or moving a stick switches automatically to Controller mode (hiding the mouse cursor and switching to the console UI). Moving the mouse or pressing any keyboard key switches right back to Keyboard & Mouse mode.
 
 ---
@@ -68,7 +68,7 @@ Button labels below are shown as **Xbox / PlayStation**.
 | **D-Pad Left / Right** | Cycle previous / next target in view |
 | **D-Pad Up** | Pause / unpause game (Spacebar equivalent) |
 | **D-Pad Down** | Toggle Tactical / Over-the-shoulder camera |
-| **View / Back / Share** | Open / close the Book menu (Character, Inventory, Skills, Spells/Talents, Journal, Map) |
+| **View / Back / Share** | Open what the first notification is about (a quest, an item, a level up), or the Map with none; close the Book menu |
 | **Menu / Start / Options** | Open / close Pause Menu |
 
 ### Notable Differences from Vanilla Console

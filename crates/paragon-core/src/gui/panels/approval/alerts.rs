@@ -131,6 +131,16 @@ impl Alerts {
         }
     }
 
+    /// `GUI.RemoveAlert <index>` of the console's notifications.gfx, sent once Back has opened what the alert is about.
+    /// The other kinds have already gone by the `Party.HideAlert` sent with it, the next alert standing at their
+    /// index: only a level-up alert is still there to remove (inferred, #169: the PC exe has no such message).
+    pub fn remove_opened(&mut self, index: usize) {
+        if self.list.get(index).is_some_and(|a| a.kind == ALERT_LEVEL_UP) {
+            self.list.remove(index);
+            self.notify();
+        }
+    }
+
     /// `Notifications::AddApprovalChange` (0x006298F0; none for 0): the follower's one type 8 alert, if there is one,
     /// takes the amount added while it is still `New` (not yet played in: a 32-bit `ADD`, 0x00629A4B; gone if the sum
     /// is 0), else, once the movie has played it (`New` 0), is made new again with this amount alone; else a new alert.

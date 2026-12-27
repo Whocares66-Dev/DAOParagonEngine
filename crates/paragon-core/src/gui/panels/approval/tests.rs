@@ -1104,6 +1104,25 @@ fn hide_alert_0x0062f220_leaves_the_rest_as_they_were() {
     }
 }
 
+/// `GUI.RemoveAlert`: the console's movie sends the index of the alert it opened, after `Party.HideAlert` for every kind
+/// but a level up, and the alert that then stands there stays.
+#[test]
+fn remove_opened_takes_only_the_level_up_alert_left_standing() {
+    let mut alerts = Alerts::default();
+    alerts.list.push(AlertView::of(ALERT_QUEST));
+    alerts.add_tactics_slot_alert(5, 2);
+    alerts.hide(ALERT_QUEST);
+    alerts.remove_opened(0);
+    assert_eq!(alerts.list.len(), 1, "the next alert is not the one opened");
+    alerts.list.push(AlertView::of(ALERT_LEVEL_UP));
+    alerts.remove_opened(1);
+    alerts.remove_opened(7);
+    assert_eq!(
+        alerts.list.iter().map(|a| a.kind).collect::<Vec<_>>(),
+        [ALERT_TACTICS_SLOT]
+    );
+}
+
 /// 0x0062F220: once a type's alert is hidden, the next add of it makes a fresh record (`New` true): FindByType no
 /// longer finds the old one.
 #[test]

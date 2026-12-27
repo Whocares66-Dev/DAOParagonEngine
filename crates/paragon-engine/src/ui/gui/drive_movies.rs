@@ -857,11 +857,11 @@ fn drive_movies(
         keep.touched.resize(movie_count, false);
         keep.stepped_frame.clear();
         keep.stepped_frame.resize(movie_count, false);
-        let (use_console_ui, container_open, desired_platform, top_screen, popup_open, examine_open) = {
+        let (use_console_ui, console_variant, desired_platform, top_screen, popup_open, examine_open) = {
             let t = tree.lock();
             (
                 t.controller.console_ui_active(),
-                t.loot_window_up(),
+                paragon_core::gui::controller::ConsoleVariant::of(&t),
                 t.controller.platform_name(),
                 t.top(),
                 t.popup,
@@ -898,7 +898,7 @@ fn drive_movies(
                 let desired_stem = paragon_core::gui::controller::resolve_movie_stem(
                     logical_stem,
                     use_console_ui,
-                    container_open,
+                    console_variant,
                     |candidate| {
                         install_index.has(&format!("{candidate}.swf")) || install_index.has(&format!("{candidate}.gfx"))
                     },

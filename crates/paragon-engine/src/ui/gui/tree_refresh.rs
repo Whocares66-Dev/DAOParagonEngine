@@ -76,6 +76,8 @@ pub(super) struct Refreshed {
     world_map: bool,
     /// The loading screen's movie has closed (`LoadScreen::closed`, set only).
     loading_closed: bool,
+    /// The console's loading movie wants its next text (`LoadScreen::next_text`, set only).
+    loading_text_wanted: bool,
     /// The entries shown newly acquired, for the write-back ([`NewlyAcquiredShown`]); none where there are none.
     newly_acquired: Option<Vec<paragon_core::gui::tree::ItemView>>,
 }
@@ -207,12 +209,22 @@ pub(super) fn refresh_tree(
     tree.user_paused = w.user_paused() && !suppress_pause;
     tree.survival_skill = w.tracking().survival.rank;
     tree.mapview.pending_target = pending_target_view(w, under_cursor.as_deref(), &talks);
+    tree.mapview.friendly_cast_target = under_cursor
+        .as_deref()
+        .filter(|_| w.input().aim.is_in_targeting_mode())
+        .and_then(|under| under.object());
     tree.saving_enabled = paragon_core::save::ask::saving_enabled(w);
     tree.completion = w.interface().completion;
     tree.loading_up = load_screen.up;
     if tree.loading_text != load_screen.text {
         tree.loading_text.clone_from(&load_screen.text);
+        // The console's movie does not watch the text: it is given the one it asked for.
+        if std::mem::take(&mut tree.loading_text_wanted) {
+            let shown = tree.display_loading_text();
+            tree.invokes.extend(shown);
+        }
     }
+    tree.loading_controls = load_screen.controls;
     tree.loading_outro = load_screen.outro;
     tree.loading_light = load_screen.kind == crate::ui::loadscreen::Kind::Light;
     tree.loading_map = load_screen.kind == crate::ui::loadscreen::Kind::WorldMap;
@@ -291,6 +303,7 @@ pub(super) fn refresh_tree(
     Refreshed {
         world_map,
         loading_closed,
+        loading_text_wanted: tree.loading_text_wanted,
         newly_acquired: inventory::newly_acquired(&tree, w, gui.fake_loot),
     }
 }
@@ -352,6 +365,9 @@ pub(super) fn refreshed(
     }
     if refreshed.loading_closed && !load_screen.closed {
         load_screen.closed = true;
+    }
+    if refreshed.loading_text_wanted {
+        load_screen.next_text = true;
     }
     if let Some(marked) = refreshed.newly_acquired {
         newly_acquired.0 = marked;
@@ -422,6 +438,7 @@ mod tests {
                     Refreshed {
                         world_map,
                         loading_closed,
+                        loading_text_wanted: false,
                         newly_acquired: None,
                     },
                 )

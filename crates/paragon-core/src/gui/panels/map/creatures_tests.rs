@@ -241,7 +241,15 @@ fn batch_world() -> (World, u32, u32) {
 }
 
 fn build(w: &World, minimap: bool, dt: f32, shown: &mut HashMap<u32, Option<(f32, f32)>>) -> super::Built {
-    update_shared_map_creatures(w, &batch_map(), (PIVOT, 37.0), dt, 1.0, minimap, shown)
+    update_shared_map_creatures(
+        w,
+        &batch_map(),
+        (PIVOT, 37.0),
+        dt,
+        1.0,
+        if minimap { super::MINIMAP_RADIUS } else { 0.0 },
+        shown,
+    )
 }
 
 /// 0x00610E70-0x00610E81: each call adds its dt to the accumulator as a float sum and stores it, so calls that send

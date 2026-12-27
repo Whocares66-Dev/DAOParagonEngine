@@ -293,6 +293,10 @@ pub struct Tree {
     /// plays its Outro) and the movie's outro has ended.
     pub loading_up: bool,
     pub loading_text: String,
+    /// The console's loading screen is the controller and its buttons ([`super::controller::ConsoleVariant`]).
+    pub loading_controls: bool,
+    /// The console's loading movie wants its next text (`GUI.ChangeLoadText`), until the host has chosen one.
+    pub loading_text_wanted: bool,
     /// The scene is LightLoading (`load_light`), not Loading (`load_town`).
     pub loading_light: bool,
     /// The scene is the world map, a travel's (loadscreen.rs), and neither of the two is shown.
