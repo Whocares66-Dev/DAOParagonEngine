@@ -40,23 +40,16 @@ impl Build {
         self.0.extend(bytes);
         self
     }
-    /// What `write` writes, in the game's layout only: the words a [`TOOLSET_VERSION`] project lacks.
-    fn game_only(self, layout: Layout, write: impl FnOnce(Self) -> Self) -> Self {
-        match layout {
-            Layout::Game => write(self),
-            Layout::Toolset => self,
-        }
+    /// Writes `write` only when `version >= min_version`.
+    fn since(self, version: u32, min_version: u32, write: impl FnOnce(Self) -> Self) -> Self {
+        if version >= min_version { write(self) } else { self }
     }
     /// The header, one bank and the root category with no children.
     fn head(name: &str) -> Self {
-        Self::head_in(name, Layout::Game)
+        Self::head_in(name, VERSION)
     }
-    /// [`Build::head`] with the version of that layout.
-    fn head_in(name: &str, layout: Layout) -> Self {
-        let version = match layout {
-            Layout::Game => VERSION,
-            Layout::Toolset => TOOLSET_VERSION,
-        };
+    /// [`Build::head`] with an explicit FEV1 version.
+    fn head_in(name: &str, version: u32) -> Self {
         Self::default()
             .raw(b"FEV1")
             .u32(version)
@@ -92,18 +85,18 @@ impl Build {
     /// An event up to its layer count: type, name, GUID and the 132 bytes of fixed properties, with a volume of
     /// 0.5, fades of 100 and 200 ms and 3 playbacks at most.
     fn event_head(self, kind: u32, name: &str, layers: u32) -> Self {
-        self.event_head_in(kind, name, layers, Layout::Game)
+        self.event_head_in(kind, name, layers, VERSION)
     }
-    /// [`Build::event_head`] in that layout: in the toolset's, no GUID and no 10000 word.
-    fn event_head_in(self, kind: u32, name: &str, layers: u32, layout: Layout) -> Self {
+    /// [`Build::event_head`] at an explicit FEV1 version.
+    fn event_head_in(self, kind: u32, name: &str, layers: u32, version: u32) -> Self {
         self.u32(kind)
             .text(name)
-            .game_only(layout, |b| b.raw(&[7; 16]))
+            .since(version, VERSION_EVENT_GUID, |b| b.raw(&[7; 16]))
             .f32(0.5) // volume
             .zeros(12)
             .u32(41)
             .u32(3) // max playbacks
-            .game_only(layout, |b| b.u32(10000))
+            .since(version, VERSION_EVENT_UNKNOWN24, |b| b.u32(10000))
             .u32(0x10) // mode
             .f32(1.0)
             .f32(40.0)
@@ -125,12 +118,12 @@ impl Build {
 /// A project of one group "VO" (with a user property), holding a subgroup "deep" with one simple event and one
 /// complex event of its own.
 fn sample() -> Vec<u8> {
-    sample_in(Layout::Game)
+    sample_in(VERSION)
 }
 
-/// [`sample`] in that layout.
-fn sample_in(layout: Layout) -> Vec<u8> {
-    Build::head_in("proj", layout)
+/// [`sample`] at an explicit FEV1 version.
+fn sample_in(version: u32) -> Vec<u8> {
+    Build::head_in("proj", version)
         .u32(1) // groups
         .text("VO")
         .u32(1) // properties
@@ -144,12 +137,12 @@ fn sample_in(layout: Layout) -> Vec<u8> {
         .u32(0)
         .u32(0)
         .u32(1)
-        .event_head_in(16, "one", 1, layout)
+        .event_head_in(16, "one", 1, version)
         .instance()
         .u32(1)
         .text("VOambient")
         // the group's own event
-        .event_head_in(8, "two", 1, layout)
+        .event_head_in(8, "two", 1, version)
         .u16(9) // layer flags
         .i16(-2) // priority
         .i16(0) // parameter
@@ -160,7 +153,7 @@ fn sample_in(layout: Layout) -> Vec<u8> {
         .text("FMOD Lowpass Simple")
         .u32(11)
         .u32(0x204)
-        .game_only(layout, |b| b.u32(12))
+        .since(version, VERSION_ENVELOPE_UNKNOWN2, |b| b.u32(12))
         .u32(2) // points
         .f32(0.0)
         .f32(1.0)
@@ -464,30 +457,41 @@ fn an_embedded_nul_ends_the_name_but_consumes_the_whole_field() {
     assert_eq!(project.trailer, b"tail");
 }
 
-/// A project of the toolset's version shall be read as the same project of the game's version, the event's GUID,
-/// its 10000 word and the envelope's word after its flags, which the toolset's lacks, aside: those hold zeros, 10000
-/// and 0.
+/// Every version in `TOOLSET_VERSION..=VERSION` reads with `fmod_event.dll`'s exact per-field version gates:
+/// `Event::unknown24` (`>= 0x380000`, default `10000`), `Envelope::unknown2` (`>= 0x390000`, default `0`), and
+/// `Event::guid` (`>= 0x3A0000`, default zeros).
 #[test]
-fn a_toolset_project_reads_as_the_game_s_less_three_fields() {
-    let game = Project::parse(&sample()).unwrap();
-    let toolset = Project::parse(&sample_in(Layout::Toolset)).unwrap();
-    assert_eq!(sample().len() - sample_in(Layout::Toolset).len(), 2 * (16 + 4) + 4);
-    assert_eq!((game.version, toolset.version), (VERSION, TOOLSET_VERSION));
-    let mut expected = game;
-    expected.version = TOOLSET_VERSION;
-    let one = &mut expected.groups[0].groups[0].events[0];
-    one.guid = [0; 16];
-    let two = &mut expected.groups[0].events[0];
-    two.guid = [0; 16];
-    two.layers[0].envelopes[0].unknown2 = 0;
-    assert_eq!(toolset, expected);
-    let two = &toolset.groups[0].events[0];
-    assert_eq!((two.unknown24, two.layers[0].envelopes[0].flags), (10000, 0x204));
-    assert_eq!(toolset.trailer, b"comp\0\0\0\0");
+fn fev1_versions_between_toolset_and_game_gate_each_field_per_fmod() {
+    let game_bytes = sample();
+    let game = Project::parse(&game_bytes).unwrap();
+    for (version, expected_shorter, has_guid, has_env_u2) in [
+        (TOOLSET_VERSION, 2 * (16 + 4) + 4, false, false),
+        (0x0035_0000, 2 * (16 + 4) + 4, false, false),
+        (VERSION_EVENT_UNKNOWN24, 2 * 16 + 4, false, false),
+        (VERSION_ENVELOPE_UNKNOWN2, 2 * 16, false, true),
+        (VERSION, 0, true, true),
+    ] {
+        let bytes = sample_in(version);
+        assert_eq!(game_bytes.len() - bytes.len(), expected_shorter, "{version:#010x}");
+        let parsed = Project::parse(&bytes).unwrap();
+        let mut expected = game.clone();
+        expected.version = version;
+        if !has_guid {
+            expected.groups[0].groups[0].events[0].guid = [0; 16];
+            expected.groups[0].events[0].guid = [0; 16];
+        }
+        if !has_env_u2 {
+            expected.groups[0].events[0].layers[0].envelopes[0].unknown2 = 0;
+        }
+        assert_eq!(parsed, expected, "{version:#010x}");
+        let two = &parsed.groups[0].events[0];
+        assert_eq!((two.unknown24, two.layers[0].envelopes[0].flags), (10000, 0x204));
+        assert_eq!(parsed.trailer, b"comp\0\0\0\0");
+    }
 }
 
-/// Bytes that are not an FEV1 project of a version this reads shall be refused, and so shall a project of either
-/// version cut short anywhere, with an error and never a panic.
+/// Bytes that are not an FEV1 project of a version this reads shall be refused, and so shall a project cut short
+/// anywhere, with an error and never a panic.
 #[test]
 fn what_is_not_a_whole_fev1_project_is_refused() {
     let whole = sample();
@@ -497,13 +501,18 @@ fn what_is_not_a_whole_fev1_project_is_refused() {
     }
     let error = Project::parse(&whole[..15]).unwrap_err();
     assert_eq!((error.at, error.what), (12, "the header's unknown words"));
-    for version in [0x0040_0000u32, 0x0039_0000, 0x0035_0000, 0x0033_0000] {
+    for version in [0x0040_0000u32, 0x003A_0001, 0x0033_FFFF, 0x0033_0000] {
         let mut other = whole.clone();
         other[4..8].copy_from_slice(&version.to_le_bytes());
         assert_eq!(Project::parse(&other).unwrap_err().at, 4, "{version:#010x}");
     }
     // The last eight bytes are the trailer, which may be any length; every cut before them falls inside a part.
-    for whole in [whole, sample_in(Layout::Toolset)] {
+    for whole in [
+        whole,
+        sample_in(VERSION_ENVELOPE_UNKNOWN2),
+        sample_in(VERSION_EVENT_UNKNOWN24),
+        sample_in(TOOLSET_VERSION),
+    ] {
         for cut in 0..whole.len() - 8 {
             assert!(Project::parse(&whole[..cut]).is_err(), "cut at {cut}");
         }

@@ -2,12 +2,19 @@
 //! the event groups and their events with every fixed property, layer, parameter, envelope and user property, the sound
 //! definitions with their templates and entries, and (in `master_reverb.fev`) the reverb presets.
 //!
-//! The format is FEV1, FMOD Designer 4.x's, in two versions: 0x003A0000, every project the game ships, and 0x00340000,
-//! every project of the mods examined (the game plays both). No specification exists. The layout here is the one
-//! DAOLib's reader worked out from the bytes of the install's 9,020 projects, every one read to its end (DAOLib
-//! `src/dao/core/Fev.cpp` and `dev/AUDIO.md`, "Projects"; xoreos' `fmodeventfile.cpp` has the header, the banks, the
-//! categories, the groups and an event's fixed properties, and stops at the layers). What is not understood is kept as
-//! the file has it, in fields named `unknown*`.
+//! The format is FEV1, FMOD Designer 4.x's: every project the game ships is version `0x003A0000` ([`VERSION`]), and
+//! every project the DAO Toolset exports for mods is version `0x00340000` ([`TOOLSET_VERSION`]). `fmod_event.dll`
+//! (`EventSystemI::load`, `0x10025ba0`) reads every version from `0x00070000` through `0x003D0000`, and between
+//! `0x00340000` and `0x003A0000` gates exactly three fields in the sections read here (confirmed directly against
+//! `bin_ship/fmod_event.dll`):
+//! - [`Event::unknown24`]: read when `version >= 0x00380000` (`0x1000c27f`), else `10000` (`0x2710` at `0x1000c2b3`).
+//! - [`Envelope::unknown2`]: read when `version >= 0x00390000` (`0x10017c80` in `fmod_eventimpl_complex.cpp`), else `0`.
+//! - [`Event::guid`]: 16 bytes read when `version >= 0x003A0000` (`0x1000c0cf`), else zeros.
+//!
+//! No public specification exists. The layout here is the one DAOLib's reader worked out from the bytes of the
+//! install's 9,020 projects, every one read to its end (DAOLib `src/dao/core/Fev.cpp` and `dev/AUDIO.md`, "Projects";
+//! xoreos' `fmodeventfile.cpp` has the header, the banks, the categories, the groups and an event's fixed properties,
+//! and stops at the layers). What is not understood is kept as the file has it, in fields named `unknown*`.
 //!
 //! Every number is little-endian. A string is a `u32` length that counts its NUL, then that many bytes; the text ends
 //! at the first NUL. Where the file puts what:
@@ -23,22 +30,12 @@
 //! | reverbs | `u32` count (0 in all but `master_reverb.fev`), then each: name, 14 values, 76 unknown bytes |
 //! | trailer | what is left: 8 bytes in 9,019 of the 9,020 projects |
 //!
-//! An event is `u32` type (8 complex, 16 simple), name, a 16-byte GUID, the fixed properties ([`Event`]'s fields in
-//! file order from `volume` to `position_randomization`, 132 bytes), a `u32` layer count, and then by type: a complex
-//! event's layers, `u32` parameter count and parameters, and user properties; a simple event's one instance (its layer
-//! count is 1 and it has no layer header, no parameters and no user properties). Both end with a `u32` and the name of
-//! the category the event is mixed under.
-//!
-//! Version 0x00340000 ([`TOOLSET_VERSION`]) differs in three fields and nothing else: its event has no GUID and no
-//! [`Event::unknown24`] (its fixed properties are 128 bytes), and its envelope no [`Envelope::unknown2`]. Read from
-//! one, those fields hold zeros, 10000 (what every event of the game has) and 0 (what every envelope of the game has);
-//! what FMOD itself puts there is inferred, `fmod_event.dll`'s loader not having been read (#169). Every other part
-//! reads alike: 24 projects of 8 mods read to their ends, each with the 8 bytes of trailer the game's have; and in four
-//! of the eight projects of Qwinn's Fixpack, which replace the game's of the same names (`alistair_main`,
-//! `morrigan_main`, `den_herren`, `ntb100cr_sarel`), the event `VOambient` reads equal to the game's field for field
-//! but for its cone angles and its list of voice lines, the other template events differing only in such tuning
-//! (distances, envelope points, an envelope more or another). xoreos' reader, which has no GUID and no 10000 word,
-//! follows this layout.
+//! An event is `u32` type (8 complex, 16 simple), name, an optional 16-byte GUID (`version >= 0x003A0000`), the fixed
+//! properties ([`Event`]'s fields in file order from `volume` to `position_randomization`: 132 bytes for
+//! `version >= 0x00380000`, 128 bytes below it), a `u32` layer count, and then by type: a complex event's layers
+//! (whose envelopes include [`Envelope::unknown2`] when `version >= 0x00390000`), `u32` parameter count and
+//! parameters, and user properties; a simple event's one instance (its layer count is 1 and it has no layer header, no
+//! parameters and no user properties). Both end with a `u32` and the name of the category the event is mixed under.
 
 mod cursor;
 mod event;
@@ -53,21 +50,21 @@ use crate::bytes::{Cursor, ReadError};
 pub use self::event::{Envelope, EnvelopePoint, Event, Group, Instance, Layer, Parameter, Property, PropertyValue};
 pub use self::sound::{Entry, Reverb, Sound, SoundDefinition, Template};
 
-/// The version every project of the game has.
+/// The version every project of the game has, and the highest version this reader supports.
 pub const VERSION: u32 = 0x003A_0000;
 
-/// The version of mods' projects, as the toolset writes them: [`VERSION`]'s layout less three fields (see the module's
-/// doc). A version other than these two is refused.
+/// The version of mods' projects as the DAO Toolset writes them, and the lowest version this reader supports.
+/// Versions in `TOOLSET_VERSION..=VERSION` are read using `fmod_event.dll`'s per-field version gates.
 pub const TOOLSET_VERSION: u32 = 0x0034_0000;
 
-/// What a project's version says of its layout.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Layout {
-    /// [`VERSION`].
-    Game,
-    /// [`TOOLSET_VERSION`]: no event GUID, no [`Event::unknown24`], no [`Envelope::unknown2`].
-    Toolset,
-}
+/// First FEV1 version containing [`Event::unknown24`] (`fmod_event.dll` `0x1000c27f`).
+pub(super) const VERSION_EVENT_UNKNOWN24: u32 = 0x0038_0000;
+
+/// First FEV1 version containing [`Envelope::unknown2`] (`fmod_event.dll` `0x10017c80`).
+pub(super) const VERSION_ENVELOPE_UNKNOWN2: u32 = 0x0039_0000;
+
+/// First FEV1 version containing [`Event::guid`] (`fmod_event.dll` `0x1000c0cf`).
+pub(super) const VERSION_EVENT_GUID: u32 = VERSION;
 
 /// How deep categories and groups may nest. The game's nest a few deep; a file that goes deeper than this is not one,
 /// and the reader stops instead of following it down the stack.
@@ -116,7 +113,7 @@ pub struct EventPath<'a> {
 /// An event project.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Project {
-    /// [`VERSION`] or [`TOOLSET_VERSION`].
+    /// An FEV1 version in `TOOLSET_VERSION..=VERSION`.
     pub version: u32,
     pub unknown: [u32; 2],
     pub name: String,
@@ -132,8 +129,8 @@ pub struct Project {
 }
 
 impl Project {
-    /// A project out of a `.fev`'s bytes. Refused: bytes that do not start with `FEV1`, a version other than
-    /// [`VERSION`] and [`TOOLSET_VERSION`], and a file cut short or whose counts ask for more than it holds.
+    /// A project out of a `.fev`'s bytes. Refused: bytes that do not start with `FEV1`, a version outside
+    /// `TOOLSET_VERSION..=VERSION`, and a file cut short or whose counts ask for more than it holds.
     pub fn parse(bytes: &[u8]) -> Result<Self, ReadError> {
         let mut input = Cursor::new(bytes);
         if !bytes.starts_with(b"FEV1") {
@@ -141,16 +138,12 @@ impl Project {
         }
         input.take(4, "the FEV1 magic")?;
         let version = input.u32("the version")?;
-        let layout = match version {
-            VERSION => Layout::Game,
-            TOOLSET_VERSION => Layout::Toolset,
-            _ => {
-                return Err(ReadError {
-                    at: 4,
-                    what: "an FEV1 version this reads (0x003A0000 or 0x00340000)",
-                });
-            }
-        };
+        if !(TOOLSET_VERSION..=VERSION).contains(&version) {
+            return Err(ReadError {
+                at: 4,
+                what: "an FEV1 version this reads (0x00340000..=0x003A0000)",
+            });
+        }
         let unknown = input.u32s("the header's unknown words")?;
         let name = input.string("the project's name")?;
         let banks = input.list(12, "the bank count", |input| {
@@ -161,7 +154,7 @@ impl Project {
             })
         })?;
         let categories = read_category(&mut input, 0)?;
-        let groups = input.list(12, "the group count", |input| read_group(input, layout, 0))?;
+        let groups = input.list(12, "the group count", |input| read_group(input, version, 0))?;
         let templates = input.list(60, "the template count", read_template)?;
         let definitions = input.list(12, "the sound definition count", read_definition)?;
         let reverbs = input.list(4 + 56 + 76, "the reverb count", read_reverb)?;

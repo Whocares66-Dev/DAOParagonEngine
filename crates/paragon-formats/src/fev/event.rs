@@ -1,4 +1,4 @@
-use super::{Cursor, Layout, MAX_DEPTH};
+use super::{Cursor, MAX_DEPTH, VERSION_ENVELOPE_UNKNOWN2, VERSION_EVENT_GUID, VERSION_EVENT_UNKNOWN24};
 use crate::bytes::ReadError;
 
 /// An event's type word for an event with layers, parameters and user properties.
@@ -70,8 +70,7 @@ pub struct Envelope {
     /// 0x0200 Reverb Level (`0x0204`), 0x0400 3D Pan Level (`0x0404`), 0x0800 Reverb Balance,
     /// 0x1000 Spawn Intensity (`0x1004`), and 0x2000 Occlusion (`0x2004`).
     pub flags: u32,
-    /// 0 in every project of the game; absent from a [`TOOLSET_VERSION`](super::TOOLSET_VERSION) project, and 0 read
-    /// from one.
+    /// 0 in every project of the game; absent below `0x00390000` (`fmod_event.dll` `0x10017c80`), and 0 read from one.
     pub unknown2: u32,
     pub points: Vec<EnvelopePoint>,
     pub unknown3: [u32; 2],
@@ -126,7 +125,7 @@ pub struct Event {
     /// Type 16: one instance, and no layer header, parameters or user properties. Otherwise type 8.
     pub simple: bool,
     pub name: String,
-    /// Zeros in a [`TOOLSET_VERSION`](super::TOOLSET_VERSION) project, which has none.
+    /// Zeros below `0x003A0000` (`fmod_event.dll` `0x1000c0cf`).
     pub guid: [u8; 16],
     /// Linear.
     pub volume: f32,
@@ -140,8 +139,8 @@ pub struct Event {
     pub priority: u32,
     /// 1 mostly.
     pub max_playbacks: u32,
-    /// 10000 in every event of the game; absent from a [`TOOLSET_VERSION`](super::TOOLSET_VERSION) project, and
-    /// 10000 read from one.
+    /// 10000 in every event of the game; absent below `0x00380000` (`fmod_event.dll` `0x1000c27f`), where FMOD
+    /// initializes it to `0x2710` (`10000`, `0x1000c2b3`).
     pub unknown24: u32,
     /// FMOD_MODE bits; 0x00180008 on every music event.
     pub mode: u32,
@@ -235,15 +234,16 @@ fn read_instance(input: &mut Cursor<'_>) -> Result<Instance, ReadError> {
     })
 }
 
-fn read_envelope(input: &mut Cursor<'_>, layout: Layout) -> Result<Envelope, ReadError> {
+fn read_envelope(input: &mut Cursor<'_>, version: u32) -> Result<Envelope, ReadError> {
     Ok(Envelope {
         parameter: input.i32("an envelope's parameter")?,
         dsp: input.string("an envelope's effect name")?,
         unknown1: input.u32("an envelope's unknown word")?,
         flags: input.u32("an envelope's flags")?,
-        unknown2: match layout {
-            Layout::Game => input.u32("an envelope's unknown word")?,
-            Layout::Toolset => 0,
+        unknown2: if version >= VERSION_ENVELOPE_UNKNOWN2 {
+            input.u32("an envelope's unknown word")?
+        } else {
+            0
         },
         points: input.list(12, "an envelope's point count", |input| {
             Ok(EnvelopePoint {
@@ -256,7 +256,7 @@ fn read_envelope(input: &mut Cursor<'_>, layout: Layout) -> Result<Envelope, Rea
     })
 }
 
-fn read_layer(input: &mut Cursor<'_>, layout: Layout) -> Result<Layer, ReadError> {
+fn read_layer(input: &mut Cursor<'_>, version: u32) -> Result<Layer, ReadError> {
     let flags = input.u16("a layer's flags")?;
     let priority = input.i16("a layer's priority")?;
     let parameter = input.i16("a layer's parameter")?;
@@ -271,7 +271,7 @@ fn read_layer(input: &mut Cursor<'_>, layout: Layout) -> Result<Layer, ReadError
     }
     let instances = (0..instances).map(|_| read_instance(input)).collect::<Result<_, _>>()?;
     let envelopes = (0..envelopes)
-        .map(|_| read_envelope(input, layout))
+        .map(|_| read_envelope(input, version))
         .collect::<Result<_, _>>()?;
     Ok(Layer {
         flags,
@@ -294,12 +294,12 @@ fn read_parameter(input: &mut Cursor<'_>) -> Result<Parameter, ReadError> {
     })
 }
 
-fn read_event(input: &mut Cursor<'_>, layout: Layout) -> Result<Event, ReadError> {
+fn read_event(input: &mut Cursor<'_>, version: u32) -> Result<Event, ReadError> {
     let type_at = input.position();
     let kind = input.u32("an event's type")?;
     let name = input.string("an event's name")?;
     let mut guid = [0; 16];
-    if layout == Layout::Game {
+    if version >= VERSION_EVENT_GUID {
         guid.copy_from_slice(input.take(16, "an event's GUID")?);
     }
     let what = "an event's fixed properties";
@@ -309,9 +309,10 @@ fn read_event(input: &mut Cursor<'_>, layout: Layout) -> Result<Event, ReadError
     let volume_randomization = input.f32(what)?;
     let priority = input.u32(what)?;
     let max_playbacks = input.u32(what)?;
-    let unknown24 = match layout {
-        Layout::Game => input.u32(what)?,
-        Layout::Toolset => 10000,
+    let unknown24 = if version >= VERSION_EVENT_UNKNOWN24 {
+        input.u32(what)?
+    } else {
+        10000
     };
     let mode = input.u32(what)?;
     let min_distance = input.f32(what)?;
@@ -344,7 +345,7 @@ fn read_event(input: &mut Cursor<'_>, layout: Layout) -> Result<Event, ReadError
                 });
             }
             let layers = (0..layer_count)
-                .map(|_| read_layer(input, layout))
+                .map(|_| read_layer(input, version))
                 .collect::<Result<_, _>>()?;
             let parameters = input.list(32, "an event's parameter count", read_parameter)?;
             (false, layers, parameters, read_properties(input)?)
@@ -410,7 +411,7 @@ fn read_event(input: &mut Cursor<'_>, layout: Layout) -> Result<Event, ReadError
     })
 }
 
-pub(super) fn read_group(input: &mut Cursor<'_>, layout: Layout, depth: usize) -> Result<Group, ReadError> {
+pub(super) fn read_group(input: &mut Cursor<'_>, version: u32, depth: usize) -> Result<Group, ReadError> {
     let name = input.string("a group's name")?;
     let properties = read_properties(input)?;
     let at = input.position();
@@ -424,10 +425,10 @@ pub(super) fn read_group(input: &mut Cursor<'_>, layout: Layout, depth: usize) -
         });
     }
     let groups = (0..subgroups)
-        .map(|_| read_group(input, layout, depth + 1))
+        .map(|_| read_group(input, version, depth + 1))
         .collect::<Result<_, _>>()?;
     let events = (0..events)
-        .map(|_| read_event(input, layout))
+        .map(|_| read_event(input, version))
         .collect::<Result<_, _>>()?;
     Ok(Group {
         name,
