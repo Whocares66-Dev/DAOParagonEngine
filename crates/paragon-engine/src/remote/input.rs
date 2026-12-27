@@ -88,6 +88,8 @@ fn key_code(name: &str) -> Option<KeyCode> {
         "ControlRight" => ControlRight,
         "AltLeft" => AltLeft,
         "AltRight" => AltRight,
+        "SuperLeft" => SuperLeft,
+        "SuperRight" => SuperRight,
         "ArrowUp" => ArrowUp,
         "ArrowDown" => ArrowDown,
         "ArrowLeft" => ArrowLeft,

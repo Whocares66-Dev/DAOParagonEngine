@@ -74,26 +74,28 @@ struct InputStreams<'w> {
     ime: Res<'w, Messages<Ime>>,
 }
 
-const MODIFIER_KEYS: [KeyCode; 6] = [
+const MODIFIER_KEYS: [KeyCode; 8] = [
     KeyCode::ShiftLeft,
     KeyCode::ShiftRight,
     KeyCode::ControlLeft,
     KeyCode::ControlRight,
     KeyCode::AltLeft,
     KeyCode::AltRight,
+    KeyCode::SuperLeft,
+    KeyCode::SuperRight,
 ];
 
 fn modifier_slot(key: KeyCode) -> Option<usize> {
     MODIFIER_KEYS.iter().position(|&k| k == key)
 }
 
-/// Reconstructs which left/right Shift, Control, and Alt keys were held at the start of the frame
+/// Reconstructs which left/right Shift, Control, Alt, and Super keys were held at the start of the frame
 /// before this frame's `KeyboardInput` events updated `ButtonInput<KeyCode>`.
 fn start_of_frame_modifiers<'a>(
     keyboard: &ButtonInput<KeyCode>,
     events: impl Iterator<Item = &'a KeyboardInput>,
-) -> [bool; 6] {
-    let mut first_event: [Option<(bool, bool)>; 6] = [None; 6];
+) -> [bool; 8] {
+    let mut first_event: [Option<(bool, bool)>; 8] = [None; 8];
     for event in events {
         if let Some(slot) = modifier_slot(event.key_code)
             && first_event[slot].is_none()
@@ -114,8 +116,16 @@ fn start_of_frame_modifiers<'a>(
     })
 }
 
-fn modifier_flags_from_held(held: [bool; 6]) -> u32 {
-    keys::modifier_flags(held[0] || held[1], held[2] || held[3], held[4] || held[5])
+fn ctrl_held(held: [bool; 8]) -> bool {
+    held[2] || held[3] || (cfg!(target_os = "macos") && (held[6] || held[7]))
+}
+
+fn alt_held(held: [bool; 8]) -> bool {
+    held[4] || held[5]
+}
+
+fn modifier_flags_from_held(held: [bool; 8]) -> u32 {
+    keys::modifier_flags(held[0] || held[1], ctrl_held(held), alt_held(held))
 }
 
 fn collect_input(
@@ -165,7 +175,9 @@ fn collect_input(
                 flags: modifier_flags_from_held(held),
             });
         }
+        // winit supplies printable text even for Command/Ctrl shortcuts; keep AltGr text.
         if k.state.is_pressed()
+            && (!ctrl_held(held) || alt_held(held))
             && let Some(text) = &k.text
         {
             typed.extend(text.chars());
@@ -745,5 +757,66 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn shortcuts_suppress_printable_text_but_keep_altgr_and_macos_command() {
+        use bevy::input::keyboard::{Key, KeyboardFocusLost, keyboard_input_system};
+        let mut world = world();
+        world.init_resource::<ButtonInput<Key>>();
+        world.init_resource::<Messages<KeyboardFocusLost>>();
+        let window = world.spawn_empty().id();
+        let (mut raw, mut keep) = (Raw::default(), Kept::default());
+
+        let with_text = |key_code, down, text: Option<&str>| {
+            let mut ev = key_event(window, key_code, down);
+            ev.text = text.map(Into::into);
+            ev
+        };
+
+        // Ctrl+A suppresses printable text; Ctrl+Alt+Q (AltGr) preserves printable text.
+        for ev in [
+            with_text(KeyCode::ControlLeft, true, None),
+            with_text(KeyCode::KeyA, true, Some("a")),
+            with_text(KeyCode::AltRight, true, None),
+            with_text(KeyCode::KeyQ, true, Some("@")),
+            with_text(KeyCode::AltRight, false, None),
+            with_text(KeyCode::ControlLeft, false, None),
+        ] {
+            world.write_message(ev);
+        }
+        world
+            .run_system_cached(keyboard_input_system)
+            .expect("keyboard_input_system");
+        let _ = read(&mut world, &mut raw, &mut keep);
+        assert_eq!(keep.typed, vec!['@']);
+
+        // On macOS, Command (SuperLeft) maps to Ctrl and suppresses printable text.
+        for ev in [
+            with_text(KeyCode::SuperLeft, true, None),
+            with_text(KeyCode::KeyA, true, Some("a")),
+            with_text(KeyCode::KeyA, false, None),
+            with_text(KeyCode::SuperLeft, false, None),
+        ] {
+            world.write_message(ev);
+        }
+        world
+            .run_system_cached(keyboard_input_system)
+            .expect("keyboard_input_system");
+        let _ = read(&mut world, &mut raw, &mut keep);
+        let events: Vec<_> = keys::key_events(&keep.records).collect();
+        if cfg!(target_os = "macos") {
+            assert!(keep.typed.is_empty());
+            assert_eq!(
+                events[0],
+                keys::KeyEvent {
+                    down: true,
+                    code: 0x41,
+                    modifiers: keys::CTRL
+                }
+            );
+        } else {
+            assert_eq!(keep.typed, vec!['a']);
+        }
     }
 }
