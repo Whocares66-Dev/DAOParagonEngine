@@ -55,10 +55,16 @@ pub(super) fn folders_sorted(folder: &Path) -> Vec<(String, PathBuf)> {
         .flatten()
         .filter_map(|e| {
             let ft = e.file_type().ok()?;
-            if !ft.is_dir() {
+            let path = e.path();
+            let is_dir = if ft.is_symlink() {
+                fs::metadata(&path).ok()?.is_dir()
+            } else {
+                ft.is_dir()
+            };
+            if !is_dir {
                 return None;
             }
-            Some((e.file_name().to_string_lossy().into_owned(), e.path()))
+            Some((e.file_name().to_string_lossy().into_owned(), path))
         })
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));

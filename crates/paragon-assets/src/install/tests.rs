@@ -1776,3 +1776,163 @@ fn module_cif_names_appends_extending_content_offers_in_priority_order() {
 
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(unix)]
+fn link_file(target: &Path, link: &Path) -> bool {
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(target, link).is_ok()
+}
+
+#[cfg(windows)]
+fn link_file(target: &Path, link: &Path) -> bool {
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::windows::fs::symlink_file(target, link).is_ok()
+}
+
+#[cfg(unix)]
+fn link_dir(target: &Path, link: &Path) -> bool {
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(target, link).is_ok()
+}
+
+#[cfg(windows)]
+fn link_dir(target: &Path, link: &Path) -> bool {
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::windows::fs::symlink_dir(target, link).is_ok()
+}
+
+/// Issue #659: Vortex deploys mods as symlinks. `collect()`, `directory_source_opens()`, and `folders_sorted()`
+/// must follow file and directory symlinks, use the target's size/mtime for cache stamps, ignore broken links,
+/// and break circular directory symlink loops.
+#[test]
+fn install_index_follows_symlinks_for_overrides_archives_and_addins() {
+    let root = temp_dir("symlinks");
+    let game = root.join("game");
+    let docs = root.join("docs");
+    let staging = root.join("vortex_staging");
+    let cache = root.join("cache");
+
+    // Vanilla base file to override.
+    write(
+        &game.join("packages/core/data/hf_genfl_morrigan.mor"),
+        b"vanilla_purple",
+    );
+
+    // 1. Symlinked loose override file (Vortex deployment).
+    let morph_payload = b"modded_red_lips_payload_longer_than_link";
+    let staged_morph = staging.join("morrigan_mod/hf_genfl_morrigan.mor");
+    write(&staged_morph, morph_payload);
+    if !link_file(
+        &staged_morph,
+        &docs.join("packages/core/override/test/hf_genfl_morrigan.mor"),
+    ) {
+        // Unprivileged Windows runners cannot create symlinks without Developer Mode.
+        fs::remove_dir_all(root).unwrap();
+        return;
+    }
+
+    // 2. Symlinked `.erf` archive in override.
+    let erf_v1 = make_erf(erf::Version::V20, 0, &[("linked_pack.gda", b"v1")]);
+    let staged_erf = staging.join("pack_mod/mod_pack.erf");
+    write(&staged_erf, &erf_v1);
+    assert!(link_file(
+        &staged_erf,
+        &docs.join("packages/core/override/mod_pack.erf"),
+    ));
+
+    // 3. Symlinked subfolder inside override.
+    let staged_sub = staging.join("sub_mod");
+    write(&staged_sub.join("from_sub.gda"), b"from_linked_dir");
+    assert!(link_dir(&staged_sub, &docs.join("packages/core/override/linked_sub")));
+
+    // 4. Symlinked top-level AddIn folder in Documents/AddIns (`folders_sorted`).
+    write(
+        &docs.join("Settings/AddIns.xml"),
+        br#"<AddInsList>
+            <AddInItem UID="mod_linked_addin" ExtendedModuleUID="Single Player" Priority="100" Enabled="1" Format="1">
+                <Type>1</Type>
+            </AddInItem>
+            <AddInItem UID="mod_shadow_addin" ExtendedModuleUID="Single Player" Priority="100" Enabled="1" Format="1">
+                <Type>1</Type>
+            </AddInItem>
+            <AddInItem UID="mod_broken_addin" ExtendedModuleUID="Single Player" Priority="100" Enabled="1" Format="1">
+                <Type>1</Type>
+            </AddInItem>
+        </AddInsList>"#,
+    );
+    let staged_addin = staging.join("mod_linked_addin");
+    write(&staged_addin.join("core/data/addin_item.gda"), b"from_linked_addin");
+    assert!(link_dir(&staged_addin, &docs.join("AddIns/mod_linked_addin")));
+
+    // 5. Profile AddIn with symlinked subfolder shadows game AddIn (`directory_source_opens`),
+    //    while a broken symlink in profile AddIn does NOT shadow game AddIn.
+    write(
+        &game.join("Addins/mod_shadow_addin/core/data/game_only.gda"),
+        b"game_shadowed",
+    );
+    let staged_shadow_sub = staging.join("shadow_sub");
+    write(&staged_shadow_sub.join("profile_only.gda"), b"profile_wins");
+    assert!(link_dir(
+        &staged_shadow_sub,
+        &docs.join("AddIns/mod_shadow_addin/core/data/nested"),
+    ));
+
+    write(
+        &game.join("Addins/mod_broken_addin/core/data/still_visible.gda"),
+        b"game_kept",
+    );
+    assert!(link_file(
+        &staging.join("does_not_exist.gda"),
+        &docs.join("AddIns/mod_broken_addin/core/data/dangling.gda"),
+    ));
+
+    // 6. Broken loose override symlink + ancestor directory loop + mutual cycle.
+    assert!(link_file(
+        &staging.join("missing.mor"),
+        &docs.join("packages/core/override/broken.mor"),
+    ));
+    assert!(link_dir(
+        &docs.join("packages/core/override"),
+        &docs.join("packages/core/override/self_loop"),
+    ));
+    let cycle_a = staging.join("cycle_a");
+    let cycle_b = staging.join("cycle_b");
+    write(&cycle_a.join("cycle_file.gda"), b"once");
+    fs::create_dir_all(&cycle_b).unwrap();
+    assert!(link_dir(&cycle_b, &cycle_a.join("to_b")));
+    assert!(link_dir(&cycle_a, &cycle_b.join("to_a")));
+    assert!(link_dir(&cycle_a, &docs.join("packages/core/override/cycle_entry")));
+
+    let index = InstallIndex::build(&game, Some(&docs), Some(&cache), None).unwrap();
+    assert_eq!(index.read("hf_genfl_morrigan.mor").unwrap(), morph_payload);
+    let morph_copy = index
+        .find("hf_genfl_morrigan.mor")
+        .unwrap()
+        .iter()
+        .find(|c| c.archive == LOOSE)
+        .unwrap();
+    assert_eq!(morph_copy.size, morph_payload.len() as u32);
+    assert_eq!(index.read("linked_pack.gda").unwrap(), b"v1");
+    assert_eq!(index.read("from_sub.gda").unwrap(), b"from_linked_dir");
+    assert_eq!(index.read("addin_item.gda").unwrap(), b"from_linked_addin");
+    assert_eq!(index.read("profile_only.gda").unwrap(), b"profile_wins");
+    assert!(
+        !index.has("game_only.gda"),
+        "profile AddIn symlinked subfolder must shadow install AddIn"
+    );
+    assert_eq!(
+        index.read("still_visible.gda").unwrap(),
+        b"game_kept",
+        "broken symlink in profile AddIn must not shadow install AddIn"
+    );
+    assert!(!index.has("broken.mor"));
+    assert_eq!(index.read("cycle_file.gda").unwrap(), b"once");
+
+    // Replacing the target `.erf` with a different size invalidates the directory cache cleanly.
+    let erf_v2 = make_erf(erf::Version::V20, 0, &[("linked_pack.gda", b"v2_updated_payload")]);
+    write(&staged_erf, &erf_v2);
+    let rebuilt = InstallIndex::build(&game, Some(&docs), Some(&cache), None).unwrap();
+    assert_eq!(rebuilt.read("linked_pack.gda").unwrap(), b"v2_updated_payload");
+
+    fs::remove_dir_all(root).unwrap();
+}
