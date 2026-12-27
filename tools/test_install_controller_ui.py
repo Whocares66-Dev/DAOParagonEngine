@@ -13,15 +13,18 @@ import install_controller_ui as tool
 
 ROOT = "DAO Xbox 360 - Original UI Resources/"
 BASE = ROOT + "Base/guiexport/files/"
-AWAKENING = ROOT + "DLC/DAO_PRC_EP_1/core/data/guiexport/files/"
+AWAKENING = ROOT + "dlc/dao_prc_ep_1/core/data/guiexport/files/"
 
 
 def resources() -> dict[str, bytes]:
     """The resources cut down to a file of each kind, each holding its own path."""
-    names = [BASE + f"{stem}.gfx" for stem in (*tool.MOVIES, *tool.HUD_MOVIES, "chargen", "quickbar")]
+    names = [BASE + f"{stem}.gfx" for stem in (*tool.MOVIES, *tool.HUD_MOVIES, "quickbar")]
     names += [BASE + n for n in ("atl_shared_dxt5_dat.xml", "atl_shared_dxt5_00.xds", "SHA256.txt")]
-    names += [AWAKENING + n for n in ("ep1_chargen.gfx", "ep1_crafting.gfx", "ep1_abilities.gfx")]
-    names += [AWAKENING + n for n in ("atl_ep1_charge_dxt5_00.xds", "atl_ep1_skills_dxt5_00.xds")]
+    folders = {prefix: folder for folder, prefix in tool.CAMPAIGNS.items()}
+    for prefixes, stems in tool.CAMPAIGN_MOVIES.items():
+        names += [ROOT + folders[prefix] + f"{prefix}{stem}.gfx" for prefix in prefixes.split() for stem in stems]
+    names += [AWAKENING + n for n in ("ep1_skills.gfx", "_v10_credits.gfx")]
+    names += [AWAKENING + n for n in ("atl_ep1_charge_dxt5_00.xds", "atl__v10_credi_dxt5_00.xds")]
     names += [ROOT + "Base/gui/files/ach_elite.xds", ROOT + "Base/guiexport/guiexport.erf"]
     return {name: name.encode() for name in names}
 
@@ -51,7 +54,9 @@ class InstallControllerUiTests(unittest.TestCase):
             "gp_inventory.gfx": BASE + "inventory.gfx",
             "battlemenu.gfx": BASE + "battlemenu.gfx",
             "gp_shared_dxt5_00.xds": BASE + "atl_shared_dxt5_00.xds",
-            "gp_chargen.gfx": AWAKENING + "ep1_chargen.gfx",
+            "gp_chargen.gfx": BASE + "chargen.gfx",
+            "gp_ep1_chargen.gfx": AWAKENING + "ep1_chargen.gfx",
+            "gp_ep1_battlemenu.gfx": AWAKENING + "ep1_battlemenu.gfx",
         }.items():
             self.assertEqual((self.installed / name).read_bytes(), source.encode())
         # The PC game loads every .xml whose name holds one of these.
@@ -80,10 +85,10 @@ class InstallControllerUiTests(unittest.TestCase):
 
     def test_every_movie_is_one_paragon_opens(self) -> None:
         core = Path(__file__).parent.parent / "crates/paragon-core/src/gui/controller.rs"
-        body = core.read_text(encoding="utf-8").split("pub fn console_movie_stem", 1)[1].split("\n}\n", 1)[0]
-        opened = {f"{stem}.gfx" for stem in re.findall(r'"((?:gp_)?\w+)"', body)}
-        movies = {n for n in tool.required_names() if n.endswith(".gfx")}
-        self.assertEqual(movies - opened, set())
+        table = core.read_text(encoding="utf-8").split("const CONSOLE_MOVIES", 1)[1].split("\n\n", 1)[0]
+        opened = set(re.findall(r'", "(\w+)"\),|: &str = "(\w+)";', table))
+        installed = {f"gp_{stem}" for stem in tool.MOVIES} | set(tool.HUD_MOVIES)
+        self.assertEqual(installed, {main or second for main, second in opened})
 
 
 if __name__ == "__main__":

@@ -136,12 +136,12 @@ impl CreateView<'_> {
             )
         };
         let resolved_stem =
-            paragon_core::gui::controller::resolve_movie_stem(logical_stem, use_console, variant, |candidate| {
+            paragon_core::gui::controller::resolve_movie_stem(logical_stem, use_console, &variant, |candidate| {
                 index.has(&format!("{candidate}.swf")) || index.has(&format!("{candidate}.gfx"))
             });
         let file = format!("{resolved_stem}.swf");
-        let scale_factor = crate::ui::gui::movies::movie_scale(resolved_stem, ui_scale, view);
-        let effective_font_scale = if crate::ui::gui::movies::is_console_movie_stem(resolved_stem) {
+        let scale_factor = crate::ui::gui::movies::movie_scale(&resolved_stem, ui_scale, view);
+        let effective_font_scale = if crate::ui::gui::movies::is_console_movie_stem(&resolved_stem) {
             paragon_plugin::gui::UiFontScale::DEFAULT
         } else {
             font_scale
@@ -170,9 +170,9 @@ impl CreateView<'_> {
                 cache.clone(),
                 registered,
                 index.clone(),
-                resolved_stem,
+                &resolved_stem,
             )));
-            let console_pictures = crate::ui::gui::movies::is_console_movie_stem(resolved_stem);
+            let console_pictures = crate::ui::gui::movies::is_console_movie_stem(&resolved_stem);
             let files_cache = cache.clone();
             let files_scaleform = scaleform.cloned();
             let movie_name_lower = movie.name.to_ascii_lowercase();
@@ -338,7 +338,7 @@ impl CreateView<'_> {
                 movie.scale = scale_factor;
                 movie.own = movie_size;
                 movie.last_hit = None;
-                movie.loaded_stem = resolved_stem.to_owned();
+                movie.loaded_stem = resolved_stem;
                 movie.loaded_platform = platform_name;
                 movie.loaded_overlay_generation = index.overlay_generation();
                 movie.loaded_font_scale = effective_font_scale;

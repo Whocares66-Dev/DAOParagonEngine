@@ -13,6 +13,8 @@
 //! - `button`: "Left", "Right" or "Middle", the same way (with `seconds` and `action`).
 //! - `pad` or `pads`: a controller's button or buttons by Bevy's GamepadButton names ("South", "DPadUp",
 //!   "LeftTrigger2", "Start"), the same way, on a controller of the remote's own that its first button connects.
+//! - `stick`: [x, y] of that controller's left stick, and `look`: of its right, -1 to 1 (up and right positive), the same
+//!   way: a release lets it go to its middle.
 //! - `motion`: [dx, dy] of the mouse (the raw motion the camera's orbit reads), spread evenly over `frames` (default
 //!   1).
 //! - `wheel`: notches (positive away from the player: in toward the close view), as lines.
@@ -32,7 +34,9 @@ use crate::remote::{bad, float3, param, param_f64, param_str, param_u64};
 use crate::ui::gui::remote_hooks::GuiInput;
 use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonState;
-use bevy::input::gamepad::{Gamepad, GamepadButton, RawGamepadButtonChangedEvent, RawGamepadEvent};
+use bevy::input::gamepad::{
+    Gamepad, GamepadAxis, GamepadButton, RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent, RawGamepadEvent,
+};
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::mouse::{MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::input::touch::TouchPhase;
@@ -54,11 +58,23 @@ pub struct PendingInput {
     pad: Option<Entity>,
 }
 
+impl PendingInput {
+    /// The remote's own controller, connected by the first of its buttons or sticks used.
+    fn controller(&mut self, commands: &mut Commands) -> Entity {
+        *self.pad.get_or_insert_with(|| {
+            commands
+                .spawn((Gamepad::default(), Name::new("Remote controller")))
+                .id()
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Release {
     Key(KeyCode),
     Button(MouseButton),
     Pad(GamepadButton),
+    Axis(GamepadAxis),
 }
 
 /// A key by its KeyCode name.
@@ -159,6 +175,11 @@ fn pad_button(name: &str) -> Option<GamepadButton> {
 fn pad_message(gamepad: Entity, button: GamepadButton, state: ButtonState) -> RawGamepadEvent {
     let value = if state.is_pressed() { 1.0 } else { 0.0 };
     RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(gamepad, button, value))
+}
+
+/// The change of a stick of the remote's controller along one of its axes.
+fn axis_message(gamepad: Entity, axis: GamepadAxis, value: f32) -> RawGamepadEvent {
+    RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(gamepad, axis, value))
 }
 
 fn key_message(window: Entity, code: KeyCode, name: &str, state: ButtonState, shift: bool) -> KeyboardInput {
@@ -321,16 +342,37 @@ pub(super) fn input(
         .filter_map(Value::as_str);
     for name in param_str(params, "pad").into_iter().chain(pads) {
         let button = pad_button(name).ok_or_else(|| bad(format!("unknown controller button {name}")))?;
-        let gamepad = *pending.pad.get_or_insert_with(|| {
-            commands
-                .spawn((Gamepad::default(), Name::new("Remote controller")))
-                .id()
-        });
+        let gamepad = pending.controller(&mut commands);
         messages.pads.write(pad_message(gamepad, button, state));
         if action == "tap" {
             pending.releases.push((now + seconds, Release::Pad(button)));
         }
         done.push(json!({ "pad": name, "action": action, "seconds": seconds }));
+    }
+
+    for (name, across, up) in [
+        ("stick", GamepadAxis::LeftStickX, GamepadAxis::LeftStickY),
+        ("look", GamepadAxis::RightStickX, GamepadAxis::RightStickY),
+    ] {
+        let Some(tilt @ Value::Array(_)) = get(name) else {
+            continue;
+        };
+        let Some([x, y, _]) = float3(Some(tilt)) else {
+            return Err(bad(format!("{name}: [x, y]")));
+        };
+        let gamepad = pending.controller(&mut commands);
+        for (axis, value) in [(across, x), (up, y)] {
+            let value = if state.is_pressed() {
+                value.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
+            messages.pads.write(axis_message(gamepad, axis, value));
+            if action == "tap" {
+                pending.releases.push((now + seconds, Release::Axis(axis)));
+            }
+        }
+        done.push(json!({ (name): [x, y], "action": action, "seconds": seconds }));
     }
 
     if let Some(motion @ Value::Array(_)) = get("motion") {
@@ -412,6 +454,11 @@ pub fn drain_input(
             Release::Pad(button) => {
                 if let Some(gamepad) = pending.pad {
                     pads.write(pad_message(gamepad, button, ButtonState::Released));
+                }
+            }
+            Release::Axis(axis) => {
+                if let Some(gamepad) = pending.pad {
+                    pads.write(axis_message(gamepad, axis, 0.0));
                 }
             }
         }
@@ -530,6 +577,7 @@ mod tests {
             json!({ "motion": [4, 2], "frames": 2 }),
             json!({ "wheel": 1 }),
             json!({ "pad": "South" }),
+            json!({ "stick": [0, 1], "look": [0.5, -1] }),
             json!({ "cursor": [640, 360], "keys": ["KeyA", "Space"], "button": "Left", "motion": [1, 1], "wheel": -1 }),
         ]
     }

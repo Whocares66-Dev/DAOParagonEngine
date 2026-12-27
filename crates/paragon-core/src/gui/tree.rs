@@ -309,6 +309,8 @@ pub struct Tree {
     pub saving_outro: bool,
     pub saving_closed: bool,
     pub saving_key_frame: bool,
+    /// The save the Saving scene is up for is an autosave.
+    pub saving_autosave: bool,
     pub conversation: Option<ConversationView>,
     /// `Cutscene.SubtitleText`: what a script's cutscene says now.
     pub subtitle: String,

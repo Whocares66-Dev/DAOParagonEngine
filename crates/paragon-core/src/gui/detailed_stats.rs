@@ -437,7 +437,7 @@ fn compute_tlk_annotation(
     //     effect's `creator` when available so ally-cast buffs like Song of Courage or Heroic Offense reflect the
     //     caster's stats) so status icons and talent descriptions never drift out of sync. For effects without an
     //     ability spec (e.g. `Item Set Bonus` `200253` or monster debuffs), fall back to live `EffectData` summary.
-    if matches!(theme, TooltipTheme::Dark | TooltipTheme::ConsolePanel) && !tooltip_abilities.is_empty() {
+    if (theme == TooltipTheme::Dark || theme.is_console()) && !tooltip_abilities.is_empty() {
         let party_members = membership::members(world);
         let mut candidates = Vec::new();
         if let Some(c) = creature {
@@ -597,8 +597,14 @@ fn render_ability_spec_shared(
 /// Appends item set bonus details (`item_sets.gda`) to an item's description when [`DetailedStats`] is enabled.
 ///
 /// Items declare membership in an equipment set via their `ITEM_SET` local integer variable (checked by
-/// `player_core.ncs`).
-pub fn annotate_item_description(world: &World, tables: &dyn Data, item_id: u32, description: String) -> String {
+/// `player_core.ncs`). `theme` is that of the box items are described in: the PC's tooltip or the console's item box.
+pub fn annotate_item_description(
+    world: &World,
+    tables: &dyn Data,
+    item_id: u32,
+    description: String,
+    theme: TooltipTheme,
+) -> String {
     if !world.detailed_stats() {
         return description;
     }
@@ -609,7 +615,7 @@ pub fn annotate_item_description(world: &World, tables: &dyn Data, item_id: u32,
     else {
         return description;
     };
-    let suffix = format_item_set_details(tables, set_id, TooltipTheme::Dark);
+    let suffix = format_item_set_details(tables, set_id, theme);
     if suffix.is_empty() {
         description
     } else {

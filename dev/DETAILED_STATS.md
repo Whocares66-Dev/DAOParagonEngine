@@ -96,6 +96,8 @@ Canonical language, layout, and formatting rules for Paragon's **Detailed stats*
 - Dual-wielding character-sheet damage splits into `Damage (main hand) (<total>)` and `Damage (offhand) (<total>)`.
 - Every `rules_core.ncs` effect handler that mutates `MODIFIER` directly via `UpdateCreatureProperty` (`1015` ModifyAttribute, `1016` Upkeep Mana/Stamina & Fatigue, `1020` Daze/Disorient, `1022` ModifyCritChance, `1026` Regeneration, `1027` Stun, `1033`/`1037` Sleep, `1068` Mabari Dominance) must be attributed to its source ability or status name so game mechanics never fall into `Other`.
 
+- A name is cut with `...` only where the box it is shown in has no room for it. Each box has its own `TooltipTheme` with its text width: the PC's floating tooltip (`Dark`) and parchment (`Parchment`), and the console's ability card (`ConsolePanel`), details box (`ConsolePopup`) and item box (`ConsoleItem`). A new box gets a theme of its own rather than another's widths.
+
 ## 12. Explicitly Allowed Deviations
 
 The following patterns are intentional and permitted when the underlying mechanic requires them:

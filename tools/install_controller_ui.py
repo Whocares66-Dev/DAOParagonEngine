@@ -7,7 +7,8 @@ opens in controller mode and the atlases they draw from into:
 
 The files' bytes are the console's, unchanged. Their names are not: most console files are named as a PC file with other
 contents (inventory.gfx, atl_shared_dxt5_dat.xml), and an override of that name would replace the PC interface. So
-<name>.gfx is installed as gp_<name>.gfx, and atl_<name> as gp_<name>.
+<name>.gfx is installed as gp_<name>.gfx, and atl_<name> as gp_<name>. A campaign's own version of a file has the
+campaign's prefix on the console already: Awakening's ep1_levelup.gfx is installed as gp_ep1_levelup.gfx.
 
 Usage:
     python tools/install_controller_ui.py <path-to-zip-or-folder>
@@ -30,18 +31,25 @@ SUBFOLDER_NAME = "vanilla_console_ui"
 # Where this script put a mod's movies of the same names before.
 OLD_SUBFOLDER_NAME = "ferelden_on_the_couch"
 
-# Where the resources hold the main game's interface, and Awakening's.
+# Where the resources hold the main game's interface, and each campaign's own versions of some of its files, whose names
+# all start with the campaign's prefix.
 BASE = "base/guiexport/files/"
-AWAKENING = "dlc/dao_prc_ep_1/core/data/guiexport/files/"
+CAMPAIGNS = {
+    f"dlc/dao_prc_{module}/core/data/guiexport/files/": prefix
+    for module, prefix in {"ep_1": "ep1_", "drk": "drk_", "gib": "gib_", "lel": "lel_", "str": "str_"}.items()
+}
 
-# The console movies Paragon opens in place of the PC's (`console_movie_stem`, crates/paragon-core/src/gui/controller.rs).
+# The console movies Paragon opens in place of the PC's (`CONSOLE_MOVIES`, crates/paragon-core/src/gui/controller.rs).
 MOVIES = (
     "abilities",
     "bookback",
     "chanters",
     "characterrecord",
+    "chargen",
     "container",
     "conversation",
+    "crafting",
+    "credits",
     "deathscreen",
     "fademap",
     "floatylayer",
@@ -63,39 +71,56 @@ MOVIES = (
     "portraits",
     "prccontentmanager",
     "saveload",
+    "savescreen",
     "store",
     "tactics",
     "worldmap",
 )
-# The PC has no file of these names, so they keep them.
+# The PC has no file of these names, so the main game's keep them.
 HUD_MOVIES = ("battlemenu", "radialquickbar")
-# Awakening's versions, which also serve the main game: they know both campaigns' classes and recipes.
-AWAKENING_MOVIES = ("chargen", "crafting")
-AWAKENING_ATLASES = ("atl_ep1_charge_", "atl_ep1_crafti_")
+# The campaigns with a version of each movie the campaigns change.
+CAMPAIGN_MOVIES = {
+    "ep1_ gib_ str_": (
+        "abilities",
+        "battlemenu",
+        "chargen",
+        "crafting",
+        "itemupgrade",
+        "levelup",
+        "minimap",
+        "notifications",
+        "portraits",
+        "radialquickbar",
+    ),
+    "ep1_ gib_ str_ lel_ drk_": ("characterrecord", "journal"),
+    "gib_ str_ lel_": ("map", "worldmap"),
+}
 
 
 def installed_name(resource: str) -> str | None:
     """The name a file of the resources is installed under, or None for one Paragon does not use."""
     path = resource.replace("\\", "/").lower()
-    name = PurePosixPath(path).name
-    stem, _, extension = name.rpartition(".")
-    if extension == "gfx":
-        if path.endswith(BASE + name):
-            if stem in HUD_MOVIES:
-                return name
-            return f"gp_{name}" if stem in MOVIES else None
-        if path.endswith(AWAKENING + name) and stem.removeprefix("ep1_") in AWAKENING_MOVIES:
-            return f"gp_{name.removeprefix('ep1_')}"
+    folder, slash, name = path.rpartition("/")
+    folder += slash
+    prefix = next((p for f, p in CAMPAIGNS.items() if folder.endswith(f)), "")
+    if not prefix and not folder.endswith(BASE):
         return None
-    if name.startswith("atl_") and (extension == "xds" or name.endswith("_dat.xml")):
-        if path.endswith(BASE + name) or (path.endswith(AWAKENING + name) and name.startswith(AWAKENING_ATLASES)):
-            return f"gp_{name.removeprefix('atl_')}"
+    stem, _, extension = name.rpartition(".")
+    if extension == "gfx" and stem.startswith(prefix):
+        movie = stem.removeprefix(prefix)
+        if movie in HUD_MOVIES and not prefix:
+            return name
+        return f"gp_{name}" if movie in (*MOVIES, *HUD_MOVIES) else None
+    if name.startswith(f"atl_{prefix}") and (extension == "xds" or name.endswith("_dat.xml")):
+        return f"gp_{name.removeprefix('atl_')}"
     return None
 
 
 def required_names() -> set[str]:
     """Every movie, and the atlas they all share."""
-    movies = {f"gp_{stem}.gfx" for stem in (*MOVIES, *AWAKENING_MOVIES)} | {f"{stem}.gfx" for stem in HUD_MOVIES}
+    movies = {f"gp_{stem}.gfx" for stem in MOVIES} | {f"{stem}.gfx" for stem in HUD_MOVIES}
+    for prefixes, stems in CAMPAIGN_MOVIES.items():
+        movies |= {f"gp_{prefix}{stem}.gfx" for prefix in prefixes.split() for stem in stems}
     return movies | {"gp_shared_dxt5_dat.xml", "gp_shared_dxt5_00.xds"}
 
 

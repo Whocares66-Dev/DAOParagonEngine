@@ -749,3 +749,172 @@ fn gp_abilities_dims_inactive_icons_via_color_transform() {
     );
     assert_eq!(check_ra(&mut gui, "_root.ic_locked"), Value::Number(1.0));
 }
+
+/// The installed console movie `stem`, as SWF; `None` without an install that has it.
+fn installed_console_movie(stem: &str) -> Option<(Arc<paragon_assets::Index>, Vec<u8>)> {
+    let game_dir = std::env::var("PARAGON_GAME").ok()?;
+    let profile = paragon_assets::profile_folder();
+    let index = Arc::new(
+        paragon_assets::Index::build(std::path::Path::new(&game_dir), profile.as_deref(), None).expect("open install"),
+    );
+    let raw = index.read(&format!("{stem}.gfx")).ok()?;
+    let (swf, _) = crate::gfx::to_swf(&raw, &mut |_| None).expect("convert the movie");
+    Some((index, swf))
+}
+
+/// `swf`, the console movie `stem` or a patched one, playing with no picture drawn.
+fn play_console_movie(index: &Arc<paragon_assets::Index>, stem: &str, swf: &[u8], host: Box<dyn Host>) -> Gui {
+    let own = crate::gfx::stage_size(swf).unwrap_or((1280, 720));
+    let index = index.clone();
+    let files = Box::new(move |url: &str| {
+        let file = url.rsplit('/').next().unwrap_or("");
+        let bytes = index.read(&file.replace(".swf", ".gfx")).ok()?;
+        crate::gfx::to_swf(&bytes, &mut |_| None)
+            .ok()
+            .map(|(s, _)| Arc::from(s))
+    });
+    let init = [
+        ("_root.Filename".to_owned(), Init::Str(stem.to_owned())),
+        ("_root.OriginalStageWidth".to_owned(), Init::Int(own.0 as i32)),
+        ("_root.OriginalStageHeight".to_owned(), Init::Int(own.1 as i32)),
+    ];
+    let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+        width: 1280,
+        height: 720,
+        scale_factor: 1.0,
+    });
+    let name = format!("{stem}.swf");
+    let mut gui = Gui::new(Box::new(renderer), swf, &name, (1280, 720), files, Some(host), &init).expect("build");
+    for _ in 0..20 {
+        gui.tick(16.7);
+        if gui.is_ready() {
+            break;
+        }
+    }
+    assert!(gui.is_ready());
+    gui
+}
+
+/// The console's book of abilities asks for every ability in one go once `load_abilities_at_once` has it, where it
+/// added a chain every four frames.
+#[test]
+fn gp_abilities_loads_every_chain_at_once() {
+    use std::sync::Mutex;
+
+    /// A mage's page of 24 chains of 4 abilities, and the abilities asked for.
+    const ABILITIES: usize = 96;
+    struct Book(Arc<Mutex<std::collections::BTreeSet<usize>>>);
+    impl Host for Book {
+        fn fscommand(&mut self, name: &str, args: &str) -> Option<Reply> {
+            match name {
+                "GetNumMembers" if args.ends_with("Chains") => Some(Value::Number(ABILITIES as f64).into()),
+                "GetTlkString" => Some(Value::String(args.to_owned()).into()),
+                _ => None,
+            }
+        }
+        fn external(&mut self, name: &str, args: &[Value]) -> Value {
+            let Some(Value::String(path)) = args.first() else {
+                return Value::Undefined;
+            };
+            if name != "GetAbilityAttributes" {
+                return Value::Undefined;
+            }
+            let Some(n) = path.rsplit('.').next().and_then(|n| n.parse::<usize>().ok()) else {
+                return Value::Undefined;
+            };
+            self.0.lock().unwrap().insert(n);
+            let prerequisite = if n % 4 == 0 { 0 } else { n };
+            Value::List(vec![
+                Value::Number((n + 1) as f64),
+                Value::Number(1.0),
+                Value::String(String::new()),
+                Value::Number(1.0),
+                Value::Number(prerequisite as f64),
+                Value::Number(0.0),
+            ])
+        }
+    }
+
+    let Some((index, vanilla)) = installed_console_movie("gp_abilities") else {
+        return;
+    };
+
+    // The abilities asked for after each frame of the first second.
+    let run = |swf: &[u8]| -> Vec<usize> {
+        let asked = Arc::new(Mutex::new(std::collections::BTreeSet::new()));
+        let mut gui = play_console_movie(&index, "gp_abilities", swf, Box::new(Book(asked.clone())));
+        for _ in 0..40 {
+            gui.tick(16.7);
+        }
+        asked.lock().unwrap().clear();
+        gui.invoke("Abilities", "LoadAbilitiesForCharacter", &[]);
+        (0..60)
+            .map(|_| {
+                let now = asked.lock().unwrap().len();
+                gui.tick(16.7);
+                now
+            })
+            .collect()
+    };
+
+    let paced = run(&vanilla);
+    assert!(paced[0] < ABILITIES, "the console's own pace: {paced:?}");
+    let patched = crate::patch::load_abilities_at_once(&vanilla).expect("patch gp_abilities");
+    let at_once = run(&patched);
+    assert_eq!(at_once[0], ABILITIES, "{at_once:?}");
+}
+
+/// A statistic of the character record moved to before the 22nd frame, which lists them, is highlighted then, and its
+/// details are asked for no sooner (`select_statistic_once_listed`): the console showed a box of `undefined`.
+#[test]
+fn gp_characterrecord_takes_a_press_before_its_statistics_are_listed() {
+    use std::sync::Mutex;
+
+    struct Record(Arc<Mutex<Vec<String>>>);
+    impl Host for Record {
+        fn fscommand(&mut self, name: &str, args: &str) -> Option<Reply> {
+            match name {
+                "GetTlkString" => Some(Value::String(format!("tlk_{args}")).into()),
+                "SetValue" | "SetValueUnicode" => {
+                    if args.starts_with("GUIPopupLayer.ExamineHeader") {
+                        self.0.lock().unwrap().push(args.to_owned());
+                    }
+                    None
+                }
+                _ => None,
+            }
+        }
+        fn external(&mut self, _: &str, _: &[Value]) -> Value {
+            Value::Undefined
+        }
+    }
+
+    let Some((index, vanilla)) = installed_console_movie("gp_characterrecord") else {
+        return;
+    };
+    // The details asked for before the statistics are listed, and after.
+    let run = |swf: &[u8]| -> (Vec<String>, Vec<String>) {
+        let shown = Arc::new(Mutex::new(Vec::new()));
+        let mut gui = play_console_movie(&index, "gp_characterrecord", swf, Box::new(Record(shown.clone())));
+        gui.start_scene_from_game();
+        gui.tick(16.7);
+        let stats = gui.get_variable("CharacterRecord.s_SECTION_STATS");
+        gui.set_variable("CharacterRecord.s_CurrentSelectableSection", stats);
+        gui.set_variable("CharacterRecord.s_CurrentSelectable", Value::Number(0.0));
+        gui.invoke("CharacterRecord", "ShowDetails", &[]);
+        let before = std::mem::take(&mut *shown.lock().unwrap());
+        for _ in 0..60 {
+            gui.tick(16.7);
+        }
+        gui.invoke("CharacterRecord", "ShowDetails", &[]);
+        let after = std::mem::take(&mut *shown.lock().unwrap());
+        (before, after)
+    };
+
+    let (before, _) = run(&vanilla);
+    assert!(before.iter().any(|text| text.contains("undefined")), "{before:?}");
+    let patched = crate::patch::select_statistic_once_listed(&vanilla).expect("patch gp_characterrecord");
+    let (before, after) = run(&patched);
+    assert!(before.is_empty(), "{before:?}");
+    assert_eq!(after.len(), 1, "{after:?}");
+}

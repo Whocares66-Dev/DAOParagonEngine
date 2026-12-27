@@ -17,8 +17,8 @@ pub use lists::{
     list_name, mode_effect, newest_first, story_listed,
 };
 pub use modules::{
-    get_module_list_with_current, import_enabled_after_refresh, import_leaves_out, module_override_tag,
-    save_quickbars_module_lists,
+    get_module_list_with_current, import_enabled_after_refresh, import_leaves_out, module_file_prefix,
+    module_override_tag, save_quickbars_module_lists,
 };
 pub use slots::{
     AUTOSAVE_SLOTS, FOLDER_KINDS, autosave_name, autosave_slot_of, free_manual_slot, next_slot, original_folder,

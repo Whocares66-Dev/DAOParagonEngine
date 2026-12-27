@@ -32,6 +32,60 @@ impl ControllerGlyphs {
             Self::PlayStation => "PS3",
         }
     }
+
+    /// The name of the button a talk-table mark stands for (`<RT/>` is `RT`, or `R2` on a PlayStation controller).
+    /// `None` for any other mark.
+    fn marked_button(self, mark: &str) -> Option<&'static str> {
+        let (xbox, playstation) = match mark {
+            "A" | "GUIInteractionEnter" => ("A", "Cross"),
+            "B" => ("B", "Circle"),
+            "X" => ("X", "Square"),
+            "Y" => ("Y", "Triangle"),
+            "LB" => ("LB", "L1"),
+            "RB" => ("RB", "R1"),
+            "LT" => ("LT", "L2"),
+            "RT" => ("RT", "R2"),
+            "Back" => ("Back", "Select"),
+            "theleftstick" => ("the left stick", "the left stick"),
+            "therightstick" => ("the right stick", "the right stick"),
+            "theleftstickbutton" => ("the left stick", "L3"),
+            "therightstickbutton" => ("the right stick", "R3"),
+            "theDpad" => ("the D-pad", "the directional buttons"),
+            "left" => ("left", "left"),
+            "right" => ("right", "right"),
+            _ => return None,
+        };
+        Some(match self {
+            Self::Xbox => xbox,
+            Self::PlayStation => playstation,
+        })
+    }
+
+    /// `text` with the buttons its marks stand for (`Press <RT/> to access three additional battle menu slots.`). The
+    /// PC's exe has no case for them (`ExpandDesignerTag` 0x0051D620), and a movie's text drops a tag it does not know.
+    /// That the console's exe filled them in, and with a picture or a name, is inferred.
+    pub fn name_buttons(self, text: String) -> String {
+        if !text.contains("/>") {
+            return text;
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text.as_str();
+        while let Some(open) = rest.find('<') {
+            out.push_str(&rest[..open]);
+            rest = &rest[open..];
+            let named = rest[1..]
+                .split_once("/>")
+                .and_then(|(mark, tail)| Some((self.marked_button(mark)?, tail)));
+            if let Some((name, tail)) = named {
+                out.push_str(name);
+                rest = tail;
+            } else {
+                out.push('<');
+                rest = &rest[1..];
+            }
+        }
+        out + rest
+    }
 }
 
 /// Startup/user preference for controller UI integration (`PARAGON_CONTROLLER`).
@@ -193,6 +247,8 @@ pub struct ControllerTreeState {
     /// Whether the console's movies (`battlemenu.gfx`, `radialquickbar.gfx`, `gp_*.gfx`) are installed
     /// (`tools/install_controller_ui.py`).
     pub console_movies_available: bool,
+    /// What the names of the console files of the campaign being played start with (`ep1_`), empty in the main game.
+    pub campaign_prefix: std::sync::Arc<str>,
     /// Active glyph family (`XBOX` vs `PS3`) when [`Self::active`] is true.
     pub glyphs: ControllerGlyphs,
     /// Whether the radial quickbar wheel is logically open (LT held or toggled).
@@ -250,6 +306,7 @@ impl Default for ControllerTreeState {
         Self {
             active: false,
             console_movies_available: false,
+            campaign_prefix: "".into(),
             glyphs: ControllerGlyphs::Xbox,
             radial_open: false,
             radial_toggle: false,
@@ -568,13 +625,15 @@ pub fn apply_radial_deadzone(x: f32, y: f32, deadzone: f32) -> (f32, f32) {
     (x * factor, y * factor)
 }
 
-/// Which of the console's two movies a scene with two plays ([`console_movie_stem`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Which of the console's movies a scene with more than one plays ([`resolve_movie_stem`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConsoleVariant {
     /// The inventory's scene is a loot window ([`super::tree::Tree::loot_window_up`]): `container`, not `inventory`.
     pub loot_window: bool,
     /// The loading screen shows the controller and what its buttons do: `load_controller`, not `load_town`.
     pub loading_controls: bool,
+    /// What the names of the campaign's own movies start with ([`ControllerTreeState::campaign_prefix`]).
+    pub campaign_prefix: std::sync::Arc<str>,
 }
 
 impl ConsoleVariant {
@@ -582,79 +641,106 @@ impl ConsoleVariant {
         Self {
             loot_window: tree.loot_window_up(),
             loading_controls: tree.loading_controls,
+            campaign_prefix: tree.controller.campaign_prefix.clone(),
         }
     }
 }
 
-/// Console `.gfx` stem corresponding to a logical scene movie name.
-///
-/// Most console screens live under `gp_<name>.gfx`, two of them with a second movie ([`ConsoleVariant`]), and
-/// `battlemenu` / `radialquickbar` use their own console HUD stems.
-pub fn console_movie_stem(logical: &str, variant: ConsoleVariant) -> Option<&'static str> {
-    Some(match logical {
-        "abilities" => "gp_abilities",
-        "bookback" => "gp_bookback",
-        "chanters" => "gp_chanters",
-        "characterrecord" => "gp_characterrecord",
-        "chargen" => "gp_chargen",
-        "conversation" => "gp_conversation",
-        "crafting" => "gp_crafting",
-        "deathscreen" => "gp_deathscreen",
-        "fademap" => "gp_fademap",
-        "floatylayer" => "gp_floatylayer",
-        "guicommunityfeatures" => "gp_guicommunityfeatures",
-        "inventory" => {
-            if variant.loot_window {
-                "gp_container"
-            } else {
-                "gp_inventory"
-            }
-        }
-        "itemupgrade" => "gp_itemupgrade",
-        "journal" => "gp_journal",
-        "levelup" => "gp_levelup",
-        "load_light" => "gp_load_light",
-        "load_town" => {
-            if variant.loading_controls {
-                "gp_load_controller"
-            } else {
-                "gp_load_town"
-            }
-        }
-        "mainmenu" => "gp_mainmenu",
-        "map" => "gp_map",
-        "minimap" => "gp_minimap",
-        "notifications" => "gp_notifications",
-        "optionsmenu" => "gp_optionsmenu",
-        "partypicker" => "gp_partypicker",
-        "popuplayer" => "gp_popuplayer",
-        "portraits" => "gp_portraits",
-        "prccontentmanager" => "gp_prccontentmanager",
-        "saveload" => "gp_saveload",
-        "store" => "gp_store",
-        "tactics" => "gp_tactics",
-        "worldmap" => "gp_worldmap",
-        "battlemenu" => "battlemenu",
-        "radialquickbar" => "radialquickbar",
-        _ => return None,
-    })
+/// What the names of the console's files start with where they are installed (`tools/install_controller_ui.py`).
+const CONSOLE_PREFIX: &str = "gp_";
+
+/// The console's movies: the scene each is for, and its installed name in the main game. The two the PC has no file of
+/// the name of keep their own.
+const CONSOLE_MOVIES: &[(&str, &str)] = &[
+    ("abilities", "gp_abilities"),
+    ("bookback", "gp_bookback"),
+    ("chanters", "gp_chanters"),
+    ("characterrecord", "gp_characterrecord"),
+    ("chargen", "gp_chargen"),
+    ("conversation", "gp_conversation"),
+    ("crafting", "gp_crafting"),
+    ("credits", "gp_credits"),
+    ("deathscreen", "gp_deathscreen"),
+    ("fademap", "gp_fademap"),
+    ("floatylayer", "gp_floatylayer"),
+    ("guicommunityfeatures", "gp_guicommunityfeatures"),
+    ("inventory", "gp_inventory"),
+    ("inventory", LOOT_WINDOW_MOVIE),
+    ("itemupgrade", "gp_itemupgrade"),
+    ("journal", "gp_journal"),
+    ("levelup", "gp_levelup"),
+    ("load_light", "gp_load_light"),
+    ("load_town", "gp_load_town"),
+    ("load_town", LOADING_CONTROLS_MOVIE),
+    ("mainmenu", "gp_mainmenu"),
+    ("map", "gp_map"),
+    ("minimap", "gp_minimap"),
+    ("notifications", "gp_notifications"),
+    ("optionsmenu", "gp_optionsmenu"),
+    ("partypicker", "gp_partypicker"),
+    ("popuplayer", "gp_popuplayer"),
+    ("portraits", "gp_portraits"),
+    ("prccontentmanager", "gp_prccontentmanager"),
+    ("saveload", "gp_saveload"),
+    ("savescreen", "gp_savescreen"),
+    ("store", "gp_store"),
+    ("tactics", "gp_tactics"),
+    ("worldmap", "gp_worldmap"),
+    ("battlemenu", "battlemenu"),
+    ("radialquickbar", "radialquickbar"),
+];
+const LOOT_WINDOW_MOVIE: &str = "gp_container";
+const LOADING_CONTROLS_MOVIE: &str = "gp_load_controller";
+
+/// The installed names of every console movie the scene `logical` plays in the main game.
+pub fn console_movie_stems(logical: &str) -> impl Iterator<Item = &'static str> {
+    CONSOLE_MOVIES
+        .iter()
+        .filter(move |(scene, _)| *scene == logical)
+        .map(|&(_, stem)| stem)
 }
 
-/// Resolves which `.gfx` / `.swf` stem to load for `logical`, selecting the console movie when `use_console` is true
-/// and the file exists in the active install/override index.
+/// The installed name of a campaign's own version of the console movie `stem`: the console's `ep1_levelup` is
+/// `gp_ep1_levelup`.
+pub fn campaign_movie_stem(stem: &str, campaign_prefix: &str) -> String {
+    let name = stem.strip_prefix(CONSOLE_PREFIX).unwrap_or(stem);
+    format!("{CONSOLE_PREFIX}{campaign_prefix}{name}")
+}
+
+/// The main game's console movie `stem` is a campaign's version of (`gp_ep1_levelup` is `gp_levelup`), or `stem` itself.
+pub fn main_game_movie_stem(stem: &str) -> &str {
+    let known = |name: &str| {
+        CONSOLE_MOVIES
+            .iter()
+            .map(|&(_, stem)| stem)
+            .find(|main| main.strip_prefix(CONSOLE_PREFIX).unwrap_or(main) == name)
+    };
+    stem.strip_prefix(CONSOLE_PREFIX)
+        .filter(|name| known(name).is_none())
+        .and_then(|name| known(name.split_once('_')?.1))
+        .unwrap_or(stem)
+}
+
+/// Resolves which `.gfx` / `.swf` stem to load for `logical`. With `use_console` it is the console movie of the
+/// campaign being played, or the main game's where the campaign has none, or `logical` where neither is installed.
 pub fn resolve_movie_stem(
     logical: &str,
     use_console: bool,
-    variant: ConsoleVariant,
+    variant: &ConsoleVariant,
     has_stem: impl Fn(&str) -> bool,
-) -> &str {
-    if use_console
-        && let Some(console_stem) = console_movie_stem(logical, variant)
-        && has_stem(console_stem)
-    {
-        return console_stem;
-    }
-    logical
+) -> String {
+    let console = match logical {
+        _ if !use_console => None,
+        "inventory" if variant.loot_window => Some(LOOT_WINDOW_MOVIE),
+        "load_town" if variant.loading_controls => Some(LOADING_CONTROLS_MOVIE),
+        _ => console_movie_stems(logical).next(),
+    };
+    console
+        .and_then(|stem| {
+            let campaign = campaign_movie_stem(stem, &variant.campaign_prefix);
+            [campaign, stem.to_owned()].into_iter().find(|stem| has_stem(stem))
+        })
+        .unwrap_or_else(|| logical.to_owned())
 }
 
 /// Whether `name` is a PC-only movie that must never open in [`UiMode::Console`].
@@ -681,12 +767,12 @@ pub fn movie_allowed_in_mode(name: &str, mode: UiMode) -> bool {
 
 /// Whether logical movie `name` consumes console `Scaleform.Platform` (`"XBOX"` / `"PS3"`).
 ///
-/// The front-end screens (`startmenu2`, `newgame`, `credits`) are always the PC's movies, and the loading screens show
+/// The front-end screens (`startmenu2`, `newgame`) are always the PC's movies, and the loading screens show
 /// nothing by platform: these must always see `"PC"` so PC ActionScript (such as `startmenu2.gfx`'s `ModuleList.OnSynchronizeComplete`
 /// `if (GUISystem.Platform != "PC") FocusManager.SetCurrentFocus(this)`, which auto-triggers Credits item 0) stays in
 /// PC mode.
 pub fn movie_uses_console_platform(name: &str) -> bool {
-    !matches!(name, "startmenu2" | "newgame" | "credits") && !name.starts_with("load_")
+    !matches!(name, "startmenu2" | "newgame") && !name.starts_with("load_")
 }
 
 /// Resolves a `GUIPopupLayer.Examine*` token path, treating a non-empty `GUIPopupLayer.ExamineText`
@@ -737,7 +823,7 @@ impl crate::gui::tree::Tree {
 
 /// The PC's string for one the console's movies ask for and its talk table lacks: core_*.tlk has the console's numbers,
 /// but where the text named the platform only a mark in its place (`<MadridSplit1/>`). Each is given the
-/// table's own words for the same thing.
+/// table's own words for the same thing. The saving screen's two name a console, so they are the PC's too.
 pub fn pc_string(id: u32) -> u32 {
     match id {
         // `Downloadable Content`: the download screen's title and the journal's tab.
@@ -751,6 +837,9 @@ pub fn pc_string(id: u32) -> u32 {
         5_000_734 | 5_000_358 => 5_000_500,
         // The options screen's header over the stick's settings: `Controller`.
         5_000_639 => 5_000_077,
+        // `Saving content. Do not turn off your console or remove your storage device.`, and the PlayStation's: the PC
+        // savescreen.gfx's `Saving game...`.
+        5_000_230 | 5_000_595 => 336_213,
         _ => id,
     }
 }
@@ -766,11 +855,28 @@ mod tests {
         // A string the table has is itself, and so is what one is replaced by.
         assert_eq!(pc_string(325_567), 325_567);
         for id in [
-            5_000_893, 384_625, 5_000_894, 5_000_579, 5_000_734, 5_000_639, 5_000_358,
+            5_000_893, 384_625, 5_000_894, 5_000_579, 5_000_734, 5_000_639, 5_000_358, 5_000_230, 5_000_595,
         ] {
             assert_ne!(pc_string(id), id);
             assert_eq!(pc_string(pc_string(id)), pc_string(id));
         }
+    }
+
+    #[test]
+    fn a_texts_button_marks_are_named_for_the_controller_in_use() {
+        let named = |glyphs: ControllerGlyphs, text: &str| glyphs.name_buttons(text.to_owned());
+        let slots = "Press <RT/> to access three additional battle menu slots.";
+        assert_eq!(
+            named(ControllerGlyphs::Xbox, slots),
+            "Press RT to access three additional battle menu slots."
+        );
+        assert_eq!(
+            named(ControllerGlyphs::PlayStation, slots),
+            "Press R2 to access three additional battle menu slots."
+        );
+        // Markup, and the marks the engine fills in itself, are left.
+        let other = "<b>a < b</b><br/><FirstName/> <A/>";
+        assert_eq!(named(ControllerGlyphs::Xbox, other), "<b>a < b</b><br/><FirstName/> A");
     }
 
     #[test]
@@ -794,34 +900,6 @@ mod tests {
         assert_eq!(state.platform_name(), "XBOX");
         state.glyphs = ControllerGlyphs::PlayStation;
         assert_eq!(state.platform_name(), "PS3");
-    }
-
-    #[test]
-    fn resolve_movie_stem_picks_gp_container_when_container_is_open() {
-        let normal = ConsoleVariant::default();
-        let loot = ConsoleVariant {
-            loot_window: true,
-            ..normal
-        };
-        let has_all = |_: &str| true;
-        assert_eq!(resolve_movie_stem("inventory", true, normal, has_all), "gp_inventory");
-        assert_eq!(resolve_movie_stem("inventory", true, loot, has_all), "gp_container");
-        assert_eq!(resolve_movie_stem("inventory", false, loot, has_all), "inventory");
-        assert_eq!(resolve_movie_stem("startmenu2", true, normal, has_all), "startmenu2");
-        let controls = ConsoleVariant {
-            loading_controls: true,
-            ..normal
-        };
-        assert_eq!(resolve_movie_stem("load_town", true, normal, has_all), "gp_load_town");
-        assert_eq!(
-            resolve_movie_stem("load_town", true, controls, has_all),
-            "gp_load_controller"
-        );
-        assert_eq!(resolve_movie_stem("load_town", false, controls, has_all), "load_town");
-        assert_eq!(
-            resolve_movie_stem("inventory", true, normal, |s| s == "inventory"),
-            "inventory"
-        );
     }
 
     #[test]
@@ -1123,15 +1201,66 @@ mod tests {
         );
     }
 
+    /// The console movie played: the campaign's own, else the main game's, else the PC's.
+    #[test]
+    fn a_campaign_plays_its_own_console_movies_and_the_main_games_for_the_rest() {
+        let installed = [
+            "gp_levelup",
+            "gp_ep1_levelup",
+            "gp_inventory",
+            "gp_container",
+            "gp_load_controller",
+            "radialquickbar",
+            "gp_ep1_radialquickbar",
+        ];
+        let play = |logical: &str, console: bool, prefix: &str, second: bool| {
+            let variant = ConsoleVariant {
+                loot_window: second,
+                loading_controls: second,
+                campaign_prefix: prefix.into(),
+            };
+            resolve_movie_stem(logical, console, &variant, |stem| installed.contains(&stem))
+        };
+        assert_eq!(play("levelup", true, "ep1_", false), "gp_ep1_levelup");
+        assert_eq!(play("levelup", true, "", false), "gp_levelup");
+        assert_eq!(play("levelup", true, "drk_", false), "gp_levelup");
+        assert_eq!(play("levelup", false, "ep1_", false), "levelup");
+        assert_eq!(play("radialquickbar", true, "ep1_", false), "gp_ep1_radialquickbar");
+        assert_eq!(play("radialquickbar", true, "", false), "radialquickbar");
+        assert_eq!(play("inventory", true, "ep1_", false), "gp_inventory");
+        assert_eq!(play("inventory", true, "ep1_", true), "gp_container");
+        assert_eq!(play("load_town", true, "ep1_", true), "gp_load_controller");
+        assert_eq!(play("store", true, "ep1_", false), "store");
+        assert_eq!(play("quickbar", true, "ep1_", false), "quickbar");
+        assert_eq!(play("startmenu2", true, "ep1_", false), "startmenu2");
+        assert_eq!(play("inventory", false, "", true), "inventory");
+    }
+
+    #[test]
+    fn a_campaigns_movie_is_known_by_the_main_games() {
+        for (stem, main) in [
+            ("gp_ep1_levelup", "gp_levelup"),
+            ("gp_gib_radialquickbar", "radialquickbar"),
+            ("gp_levelup", "gp_levelup"),
+            ("gp_load_town", "gp_load_town"),
+            ("battlemenu", "battlemenu"),
+            ("levelup", "levelup"),
+            ("gp_of_a_mod", "gp_of_a_mod"),
+        ] {
+            assert_eq!(main_game_movie_stem(stem), main, "{stem}");
+        }
+    }
+
     #[test]
     fn front_end_and_loading_movies_stay_on_pc_platform() {
-        for pc_movie in ["startmenu2", "newgame", "credits", "load_town", "load_light"] {
+        for pc_movie in ["startmenu2", "newgame", "load_town", "load_light"] {
             assert!(!movie_uses_console_platform(pc_movie), "{pc_movie}");
         }
         for console_movie in [
             "inventory",
             "journal",
             "chargen",
+            "credits",
             "saveload",
             "battlemenu",
             "radialquickbar",

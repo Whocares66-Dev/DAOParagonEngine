@@ -172,6 +172,7 @@ fn sync_saving_scene(tree: &SharedTree, mut saving: Mut<crate::save::saving::Sav
     }
     t.saving_up = saving.screen.up;
     t.saving_outro = saving.screen.outro;
+    t.saving_autosave = saving.screen.autosave;
 }
 
 /// The world map as the loading screen turning the book's black backing on (`GameModeLoading::UseWorldMapAsScreen`

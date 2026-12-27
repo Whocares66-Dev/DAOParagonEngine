@@ -745,7 +745,8 @@ TOOLS = {
         "cursor [x, y] (window pixels from the top left); key or keys (KeyCode names: KeyW, Space, Digit1, F5, "
         "ArrowUp, ShiftLeft) held for seconds (0 or absent: a tap), or action press|release to hold or let go; "
         "button Left|Right|Middle the same way; pad or pads (a controller's buttons by GamepadButton name: South, East, "
-        "DPadUp, LeftTrigger2, Start) the same way; motion [dx, dy] of the mouse spread over frames; wheel notches "
+        "DPadUp, LeftTrigger2, Start) the same way; stick and look [x, y], its left and right stick from -1 to 1, the same "
+        "way; motion [dx, dy] of the mouse spread over frames; wheel notches "
         "(positive in toward the close view).",
         {
             "cursor": "array",
@@ -756,6 +757,8 @@ TOOLS = {
             "button": "string",
             "pad": "string",
             "pads": "array",
+            "stick": "array",
+            "look": "array",
             "motion": "array",
             "frames": "number",
             "wheel": "number",

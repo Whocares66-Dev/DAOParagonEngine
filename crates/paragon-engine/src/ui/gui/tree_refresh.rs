@@ -11,6 +11,7 @@ use paragon_core::gui::panels::item_list::NewlyAcquiredShown;
 use paragon_core::gui::tree::Slot;
 use paragon_data::item_views::ItemCache;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 mod inventory;
 mod party;
@@ -104,7 +105,7 @@ impl RefreshCache {
         self.slots.clear();
         self.area_names.0.clear();
         self.area_names.1.clear();
-        self.items = ItemCache::default();
+        self.items = ItemCache::with_theme(self.items.theme);
         self.inventory.invalidate_localized();
         self.party.clear();
         self.quickbar.invalidate();
@@ -116,6 +117,22 @@ impl RefreshCache {
         }
         self.invalidate_derived();
         true
+    }
+
+    /// The items' descriptions are written for the box they are shown in, the console's or the PC's.
+    fn sync_console(&mut self, console_ui: bool) {
+        use paragon_core::gui::detailed_stats::TooltipTheme;
+        let theme = if console_ui {
+            TooltipTheme::ConsoleItem
+        } else {
+            TooltipTheme::Dark
+        };
+        if self.items.theme != theme {
+            self.items.theme = theme;
+            self.inventory.invalidate_localized();
+            self.party.clear();
+            self.quickbar.invalidate();
+        }
     }
 
     fn sync_install(&mut self, install: &std::sync::Arc<paragon_assets::Index>) -> bool {
@@ -152,6 +169,7 @@ pub(super) fn refresh_tree(
     let cache = guard.as_deref_mut().unwrap_or(&mut *local_cache);
     cache.sync_talks(&talks);
     cache.sync_install(&install.0);
+    cache.sync_console(tree.lock().controller.console_ui_active());
     let RefreshCache {
         slots,
         area_names,
@@ -383,16 +401,20 @@ pub(super) fn sync_controller_tree(
     controller: Option<Res<crate::input::controller::ControllerState>>,
     cache: Option<Res<super::movies::MovieCache>>,
     names: Option<Res<super::movies::MovieNames>>,
-    mut checked_overlay: Local<Option<u64>>,
-    mut warmed_console_overlay: Local<Option<u64>>,
+    campaign: Option<Res<crate::save::savegame::loading::ActiveCampaign>>,
+    mut checked: Local<Option<(u64, String)>>,
+    mut warmed_console: Local<Option<(u64, String)>>,
     mut movies_available: Local<bool>,
+    mut campaign_prefix: Local<Arc<str>>,
 ) {
-    let mut current_generation = None;
     if let Some(install) = install.as_deref() {
         let generation = install.0.overlay_generation();
-        current_generation = Some(generation);
-        if *checked_overlay != Some(generation) {
-            *checked_overlay = Some(generation);
+        let campaign = campaign.as_deref().map_or("", |c| c.0.as_str());
+        if !checked.as_ref().is_some_and(|(g, c)| *g == generation && c == campaign) {
+            *checked = Some((generation, campaign.to_owned()));
+            let prefixes = paragon_data::install_data::module_file_prefixes(&install.0);
+            *campaign_prefix =
+                paragon_core::gui::panels::saves::module_file_prefix(campaign, prefixes.as_deref()).into();
             *movies_available = install.0.has("battlemenu.gfx")
                 || install.0.has("radialquickbar.gfx")
                 || install.0.has("gp_mainmenu.gfx");
@@ -401,6 +423,9 @@ pub(super) fn sync_controller_tree(
     let console_ui_active = {
         let mut t = tree.lock();
         t.controller.console_movies_available = *movies_available;
+        if t.controller.campaign_prefix != *campaign_prefix {
+            t.controller.campaign_prefix = campaign_prefix.clone();
+        }
         if let Some(controller) = controller.as_deref() {
             t.controller.active = controller.is_gamepad();
             t.controller.glyphs = controller.glyphs;
@@ -410,12 +435,11 @@ pub(super) fn sync_controller_tree(
         t.controller.console_ui_active()
     };
     if console_ui_active
-        && let Some(generation) = current_generation
-        && *warmed_console_overlay != Some(generation)
+        && *warmed_console != *checked
         && let (Some(install), Some(cache), Some(names)) = (install.as_deref(), cache.as_deref(), names.as_deref())
     {
-        *warmed_console_overlay = Some(generation);
-        super::movies::convert_ahead_console(cache.clone(), install.0.clone(), names.0.clone());
+        warmed_console.clone_from(&checked);
+        super::movies::convert_ahead_console(cache.clone(), install.0.clone(), names.0.clone(), &campaign_prefix);
     }
 }
 
@@ -509,6 +533,21 @@ mod tests {
         assert!(cache.sync_talks(&talks));
         assert!(cache.slots.is_empty());
         assert!(cache.area_names.0.is_empty());
+    }
+
+    /// Taking up the controller, or putting it down, has the items described anew for the other box, and a new install
+    /// keeps the box.
+    #[test]
+    fn refresh_cache_describes_items_for_the_box_in_use() {
+        use paragon_core::gui::detailed_stats::TooltipTheme;
+        let mut cache = RefreshCache::default();
+        assert_eq!(cache.items.theme, TooltipTheme::Dark);
+        cache.sync_console(true);
+        assert_eq!(cache.items.theme, TooltipTheme::ConsoleItem);
+        cache.sync_install(&crate::test_support::fresh_empty_install());
+        assert_eq!(cache.items.theme, TooltipTheme::ConsoleItem);
+        cache.sync_console(false);
+        assert_eq!(cache.items.theme, TooltipTheme::Dark);
     }
 
     #[test]

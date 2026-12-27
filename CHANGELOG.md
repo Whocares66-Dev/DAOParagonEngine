@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Vanilla console UI:** Controller mode plays the Xbox 360 game's own interface files. Install them again as [CONTROLLER.md](docs/CONTROLLER.md) says; the *Ferelden on the Couch* files are no longer used. (#662)
+- **Vanilla console UI:** Controller mode plays the Xbox 360 game's own interface files, Awakening's and the DLC campaigns' included. Install them again as [CONTROLLER.md](docs/CONTROLLER.md) says; the *Ferelden on the Couch* files are no longer used. (#662)
 
 ## 0.2.0
 

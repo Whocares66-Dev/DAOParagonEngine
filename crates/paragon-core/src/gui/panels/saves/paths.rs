@@ -17,6 +17,9 @@ impl crate::gui::tree::Tree {
             ["CurrentHeroDir"] => Some(s.hero.clone()),
             ["SavingEnabled"] => Some(flag(self.saving_enabled)),
             ["LoadingEnabled"] => Some(flag(self.game_mode != crate::gui::GameMode::Loading)),
+            // The console's savescreen.gfx shows its autosave mark by it.
+            // inferred: the PC exe has no such attribute, and the Xbox 360 one's writer of it is unread.
+            ["DisplayAutosave"] => Some(flag(self.saving_up && self.saving_autosave)),
             ["ImportItemIssues"] => Some(flag(s.import_item_issues)),
             ["CanImportCharacter"] => Some(flag(s.can_import_character)),
             ["SaveFileWithLoadedMetaData"] => Some(s.highlighted.as_ref()?.index.to_string()),

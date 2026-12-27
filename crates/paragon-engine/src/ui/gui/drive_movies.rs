@@ -898,12 +898,11 @@ fn drive_movies(
                 let desired_stem = paragon_core::gui::controller::resolve_movie_stem(
                     logical_stem,
                     use_console_ui,
-                    console_variant,
+                    &console_variant,
                     |candidate| {
                         install_index.has(&format!("{candidate}.swf")) || install_index.has(&format!("{candidate}.gfx"))
                     },
-                )
-                .to_owned();
+                );
                 let platform_sensitive = paragon_core::gui::controller::movie_uses_console_platform(logical_stem);
                 let effective_font_scale = if super::movies::is_console_movie_stem(&desired_stem) {
                     paragon_plugin::gui::UiFontScale::DEFAULT
@@ -1364,7 +1363,7 @@ fn drive_movies(
                         paragon_core::gui::scenes::SCENE_SHOW_SOUND,
                     );
                 }
-                if movie.loaded_stem.eq_ignore_ascii_case("gp_abilities") {
+                if paragon_core::gui::controller::main_game_movie_stem(&movie.loaded_stem) == "gp_abilities" {
                     // Use BioWare's synchronous `LoadAbilityContainers` instead of the Xbox 360 incremental loader
                     // (`Abilities.INCREMENTAL = 1`), which creates only 1 talent/spell row every 4 frames (~1+ s pop-in).
                     gui.set_variable("Abilities.INCREMENTAL", ExternalValue::Number(0.0));

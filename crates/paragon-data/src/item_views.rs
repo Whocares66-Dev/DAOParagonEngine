@@ -36,6 +36,8 @@ struct BaseTexts {
 /// frame for every item shown).
 #[derive(Default)]
 pub struct ItemCache {
+    /// The look of what an item's description has added to it: that of the box items are described in.
+    pub theme: paragon_core::gui::detailed_stats::TooltipTheme,
     templates: std::collections::HashMap<String, TemplateTexts>,
     bases: std::collections::HashMap<i32, BaseTexts>,
     /// The icon a base item's variation names, by (base item, variation); empty where it names none.
@@ -62,6 +64,14 @@ fn icon_stem(icon: &str) -> &str {
 }
 
 impl ItemCache {
+    /// An empty cache whose items are described in `theme`.
+    pub fn with_theme(theme: paragon_core::gui::detailed_stats::TooltipTheme) -> Self {
+        Self {
+            theme,
+            ..Self::default()
+        }
+    }
+
     fn ensure_template(&mut self, install: &paragon_assets::Index, talks: &Talks, resref: &str) {
         if self.templates.contains_key(resref) {
             return;
@@ -162,6 +172,7 @@ pub fn item_view(
         &crate::install_data::InstallData::new(install, Some(talks)),
         id,
         template.description.clone().unwrap_or_default(),
+        cache.theme,
     );
     let slots = base.slots;
     let panel = base.panel;

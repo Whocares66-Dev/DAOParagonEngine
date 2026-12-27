@@ -18,7 +18,7 @@ mod table_lookup;
 use table_lookup::ScriptTable;
 mod templates;
 
-pub use module_overrides::{module_override_tags, module_overrides, worksheet_named};
+pub use module_overrides::{module_file_prefixes, module_override_tags, module_overrides, worksheet_named};
 
 /// Cached model metadata for a `prj_base` projectile row: whether its `.mmh` loads (`AnimBase::LoadModel` 0x00A5CEB0)
 /// and, when its `.msh` also loads, its `(length, width)` bounding-box extents along Y and X

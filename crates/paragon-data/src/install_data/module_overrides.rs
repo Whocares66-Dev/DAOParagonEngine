@@ -27,6 +27,13 @@ pub fn module_override_tags(install: &paragon_assets::Index) -> Option<Vec<(Stri
     module_overrides_column(install, TAG)
 }
 
+/// The ModuleOverrides table's rows as (ModuleName, the column 0x8CB2BE08), what the names of the module's own interface
+/// files start with ([`paragon_core::gui::panels::saves::module_file_prefix`]).
+pub fn module_file_prefixes(install: &paragon_assets::Index) -> Option<Vec<(String, String)>> {
+    const PREFIX: u32 = 0x8CB2_BE08;
+    module_overrides_column(install, PREFIX)
+}
+
 fn module_overrides_column(install: &paragon_assets::Index, column: u32) -> Option<Vec<(String, String)>> {
     const MODULE_NAME: u32 = 0xC911_2DDA; // ModuleName, 0x0062A560's and 0x006CFB60's tests
     let worksheet = worksheet_named(install, "ModuleOverrides")?;

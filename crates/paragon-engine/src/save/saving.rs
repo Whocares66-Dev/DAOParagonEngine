@@ -67,6 +67,8 @@ pub struct SavingScreen {
     pub up: bool,
     /// The mode has been left: the scene plays its Outro.
     pub outro: bool,
+    /// The save it is up for is an autosave.
+    pub autosave: bool,
 }
 
 impl Saving {
@@ -87,6 +89,7 @@ impl Saving {
             && let Some(run) = &mut saving.run
         {
             run.first = false;
+            saving.screen.autosave = run.request.asked.kind == SaveKind::Auto;
             saving.screen.key_frame = false;
             saving.screen.up = true;
             return true;

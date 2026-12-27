@@ -260,6 +260,8 @@ impl MovieCache {
         self.kept_movie_for(Some(index), &resolved, || {
             let _phase = paragon_assets::profile::phase("gui to_swf");
             let stem = resolved.rsplit_once('.').map_or(resolved.as_str(), |(s, _)| s);
+            // A campaign's version of a console movie takes the changes the main game's does.
+            let stem = paragon_core::gui::controller::main_game_movie_stem(stem);
             let mut at = self.movie_atlases(index, stem);
             let bytes = index.read(&resolved).map_err(|e| e.to_string())?;
             let (mut swf, report) = gfx::to_swf(&bytes, &mut |n| at.image(n))?;
@@ -293,6 +295,16 @@ impl MovieCache {
             if stem.eq_ignore_ascii_case("gp_inventory")
                 && let Some(patched) = paragon_gui::patch::disable_stagger_initial_load(&swf)
                     .and_then(|swf| paragon_gui::inventory_movie::open_list_on_its_tab(&swf))
+            {
+                swf = patched;
+            }
+            if stem.eq_ignore_ascii_case("gp_abilities")
+                && let Some(patched) = paragon_gui::patch::load_abilities_at_once(&swf)
+            {
+                swf = patched;
+            }
+            if stem.eq_ignore_ascii_case("gp_characterrecord")
+                && let Some(patched) = paragon_gui::patch::select_statistic_once_listed(&swf)
             {
                 swf = patched;
             }
@@ -624,26 +636,24 @@ pub(crate) fn convert_ahead(cache: MovieCache, index: Arc<paragon_assets::Index>
 /// Pre-converts console (`gp_*`, `battlemenu`, `radialquickbar`) variants across the bounded worker pool when
 /// controller UI activates so controller menus open without first-open hitching, while keyboard/mouse sessions pay
 /// zero memory or conversion time for unused console movies (#645).
-pub(crate) fn convert_ahead_console(cache: MovieCache, index: Arc<paragon_assets::Index>, movies: Vec<String>) {
+pub(crate) fn convert_ahead_console(
+    cache: MovieCache,
+    index: Arc<paragon_assets::Index>,
+    movies: Vec<String>,
+    campaign_prefix: &str,
+) {
+    use paragon_core::gui::controller::{campaign_movie_stem, console_movie_stems};
+    let installed = |stem: &str| index.has(&format!("{stem}.swf")) || index.has(&format!("{stem}.gfx"));
     let mut stems = Vec::new();
     for logical in movies {
-        if is_console_movie_stem(&logical)
-            && !stems.iter().any(|s| s == &logical)
-            && (index.has(&format!("{logical}.swf")) || index.has(&format!("{logical}.gfx")))
-        {
-            stems.push(logical.clone());
-        }
-        for other in [false, true] {
-            let variant = paragon_core::gui::controller::ConsoleVariant {
-                loot_window: other,
-                loading_controls: other,
-            };
-            if let Some(stem) = paragon_core::gui::controller::console_movie_stem(&logical, variant)
-                && stem != logical
-                && !stems.iter().any(|s| s == stem)
-                && (index.has(&format!("{stem}.swf")) || index.has(&format!("{stem}.gfx")))
+        for main in console_movie_stems(&logical) {
+            let stem = [campaign_movie_stem(main, campaign_prefix), main.to_owned()]
+                .into_iter()
+                .find(|stem| installed(stem));
+            if let Some(stem) = stem
+                && !stems.contains(&stem)
             {
-                stems.push(stem.to_owned());
+                stems.push(stem);
             }
         }
     }
@@ -1201,7 +1211,9 @@ impl Movie {
                 // Console `gp_worldmap.gfx` sends `WorldMap.WorldMapClosed` from `PlayOutro()` rather than
                 // `FinishScene()`. Because `GUIWorldMap` is a `SCENE_B_BOOK` screen (no outro), mirror PC
                 // `worldmap.gfx` by sending `WorldMap.WorldMapClosed` on stop so `TravelState` returns to `Idle`.
-                if self.loaded_stem.eq_ignore_ascii_case("gp_worldmap") && !self.outro_played {
+                if paragon_core::gui::controller::main_game_movie_stem(&self.loaded_stem) == "gp_worldmap"
+                    && !self.outro_played
+                {
                     let closed_by_travel = match gui.get_variable("WorldMap.m_bClosedByTravel") {
                         ExternalValue::Bool(true) => 1.0,
                         _ => 0.0,
@@ -1826,39 +1838,11 @@ mod tests {
             return;
         }
         let cache = MovieCache::default();
-        for file in [
-            "battlemenu.gfx",
-            "radialquickbar.gfx",
-            "gp_abilities.gfx",
-            "gp_bookback.gfx",
-            "gp_chanters.gfx",
-            "gp_characterrecord.gfx",
-            "gp_chargen.gfx",
-            "gp_container.gfx",
-            "gp_conversation.gfx",
-            "gp_crafting.gfx",
-            "gp_deathscreen.gfx",
-            "gp_fademap.gfx",
-            "gp_floatylayer.gfx",
-            "gp_guicommunityfeatures.gfx",
-            "gp_inventory.gfx",
-            "gp_itemupgrade.gfx",
-            "gp_journal.gfx",
-            "gp_levelup.gfx",
-            "gp_mainmenu.gfx",
-            "gp_map.gfx",
-            "gp_optionsmenu.gfx",
-            "gp_partypicker.gfx",
-            "gp_popuplayer.gfx",
-            "gp_prccontentmanager.gfx",
-            "gp_saveload.gfx",
-            "gp_store.gfx",
-            "gp_tactics.gfx",
-            "gp_worldmap.gfx",
-        ] {
-            if !install.has(file) {
-                continue;
-            }
+        let movies = install
+            .names()
+            .filter(|name| name.strip_suffix(".gfx").is_some_and(is_console_movie_stem));
+        for file in movies {
+            let file = file.as_str();
             let swf = cache
                 .converted(&install, file)
                 .unwrap_or_else(|e| panic!("{file}: {e}"));

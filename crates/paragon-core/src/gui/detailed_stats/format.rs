@@ -115,23 +115,14 @@ fn estimate_label_px(label_html: &str, theme: TooltipTheme) -> f32 {
             _ => {}
         }
     }
-    let px_per_unit = match theme {
-        TooltipTheme::Dark => 6.4,
-        TooltipTheme::Parchment => 7.6,
-        TooltipTheme::ConsolePanel => 11.4,
-    };
-    units * px_per_unit
+    units * theme.px_per_unit()
 }
 
 /// Computes the tab stop (pixels) that places a formatted numeric string so its decimal point (or units right edge for
 /// integer-only columns) aligns vertically across every row of a stat breakdown.
 fn decimal_aligned_tab_stop(plain_value: &str, decimals: usize, percent: bool, theme: TooltipTheme) -> f32 {
     let right_edge_px = theme.right_edge_px();
-    let num_scale = match theme {
-        TooltipTheme::Dark => 1.0,
-        TooltipTheme::Parchment => 7.6 / 6.4,
-        TooltipTheme::ConsolePanel => 11.4 / 6.4,
-    };
+    let num_scale = theme.num_scale();
     let suffix_px = if decimals > 0 {
         // Reserve room for `.` + `decimals` wide digits (`6.05` each) + optional `%`.
         (3.05 + (decimals as f32) * 6.05 + if percent { 7.05 } else { 0.0 }) * num_scale
@@ -156,28 +147,68 @@ fn decimal_aligned_tab_stop(plain_value: &str, decimals: usize, percent: bool, t
 /// - `Parchment`: light parchment panels (`abilities.gfx` `351px`, `levelup.gfx` `347px`, `chargen.gfx` `250px`) with
 ///   DAO's unmet-requirement crimson (`#990000`), matching deep forest green (`#1E6B24`), and a wider label column so
 ///   longer stat names like `Combat Stamina Regen` display in full without ellipses.
-/// - `ConsolePanel`: dark console cards (`gp_abilities.gfx`, `gp_levelup.gfx`, `gp_chargen.gfx`, `gp_popuplayer.gfx`)
-///   authored at `18pt` (`1.5×` PC's `12pt` parchment body font) with `#CEB874` warm gold text, bright green/red
-///   deltas, `<font size='20'>` section headers, and the console's own `img://abilities_IB2` header divider.
+/// - `ConsolePanel`: dark console cards (`gp_abilities.gfx`, `gp_levelup.gfx`, `gp_chargen.gfx`, `335px`) authored at
+///   `18pt` (`1.5×` PC's `12pt` parchment body font) with `#CEB874` warm gold text, bright green/red deltas,
+///   `<font size='20'>` section headers, and the console's own `img://abilities_IB2` header divider.
+/// - `ConsolePopup`: the same look in `gp_popuplayer.gfx`'s details box (`582px`, `16pt`), which the character record and
+///   the radial menu open, so names that a card has no room for show in full.
+/// - `ConsoleItem`: the same look in `gp_popuplayer.gfx`'s item box (`321px`, `16pt`), for Inspect and Compare.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TooltipTheme {
     #[default]
     Dark,
     Parchment,
     ConsolePanel,
+    ConsolePopup,
+    ConsoleItem,
 }
 
 impl TooltipTheme {
+    /// The theme of the text a console movie asks for: that of the box it is shown in.
+    pub fn of_console_movie(movie: &str) -> Self {
+        match movie.to_ascii_lowercase().as_str() {
+            "tooltips" => Self::Dark,
+            "characterrecord" | "radialquickbar" | "battlemenu" => Self::ConsolePopup,
+            "popuplayer" => Self::ConsoleItem,
+            _ => Self::ConsolePanel,
+        }
+    }
+
+    /// Whether the text is on one of the console's dark screens.
+    pub(crate) const fn is_console(self) -> bool {
+        matches!(self, Self::ConsolePanel | Self::ConsolePopup | Self::ConsoleItem)
+    }
+
+    /// Pixels to a unit of `char_width_units` at the body font's size.
+    const fn px_per_unit(self) -> f32 {
+        match self {
+            Self::Dark => 6.4,
+            Self::Parchment => 7.6,
+            Self::ConsolePanel => 11.4,
+            Self::ConsolePopup | Self::ConsoleItem => 11.4 * 16.0 / 18.0,
+        }
+    }
+
+    /// The body font's size against `Dark`'s, which the digits' widths are measured at.
+    const fn num_scale(self) -> f32 {
+        self.px_per_unit() / Self::Dark.px_per_unit()
+    }
+
+    /// The point size of a console section's header: the item box's own is 18pt, the others' 20pt and up.
+    const fn console_header_size(self) -> u8 {
+        if matches!(self, Self::ConsoleItem) { 18 } else { 20 }
+    }
+
     const fn good_color(self) -> &'static str {
         match self {
-            Self::Dark | Self::ConsolePanel => "#6BE06B",
+            Self::Dark | Self::ConsolePanel | Self::ConsolePopup | Self::ConsoleItem => "#6BE06B",
             Self::Parchment => "#1E6B24",
         }
     }
 
     const fn bad_color(self) -> &'static str {
         match self {
-            Self::Dark | Self::ConsolePanel => "#E05555",
+            Self::Dark | Self::ConsolePanel | Self::ConsolePopup | Self::ConsoleItem => "#E05555",
             Self::Parchment => "#990000",
         }
     }
@@ -187,7 +218,7 @@ impl TooltipTheme {
     /// styling from inventory `"Use: ..."` descriptions.
     const fn base_text_color(self) -> Option<&'static str> {
         match self {
-            Self::Dark | Self::ConsolePanel => Some("#CEB874"),
+            Self::Dark | Self::ConsolePanel | Self::ConsolePopup | Self::ConsoleItem => Some("#CEB874"),
             Self::Parchment => None,
         }
     }
@@ -196,6 +227,8 @@ impl TooltipTheme {
         match self {
             Self::Dark => 186.0,
             Self::Parchment | Self::ConsolePanel => 315.0,
+            Self::ConsolePopup => 560.0,
+            Self::ConsoleItem => 300.0,
         }
     }
 
@@ -203,7 +236,7 @@ impl TooltipTheme {
         match self {
             Self::Dark => 136.0,
             Self::Parchment => 255.0,
-            Self::ConsolePanel => 220.0,
+            Self::ConsolePanel | Self::ConsolePopup | Self::ConsoleItem => 220.0,
         }
     }
 
@@ -212,6 +245,8 @@ impl TooltipTheme {
             Self::Dark => 150.0,
             Self::Parchment => 270.0,
             Self::ConsolePanel => 250.0,
+            Self::ConsolePopup => 440.0,
+            Self::ConsoleItem => 230.0,
         }
     }
 
@@ -220,6 +255,8 @@ impl TooltipTheme {
             Self::Dark => 20.5,
             Self::Parchment => 36.0,
             Self::ConsolePanel => 21.5,
+            Self::ConsolePopup => 41.0,
+            Self::ConsoleItem => 22.5,
         }
     }
 }
@@ -541,16 +578,12 @@ struct SectionColumns {
 
 impl SectionColumns {
     fn measure<'a>(rows: impl Iterator<Item = &'a (String, String, String)>, theme: TooltipTheme) -> Self {
-        let num_scale = match theme {
-            TooltipTheme::Dark => 1.0,
-            TooltipTheme::Parchment => 7.6 / 6.4,
-            TooltipTheme::ConsolePanel => 11.4 / 6.4,
-        };
+        let num_scale = theme.num_scale();
         let use_kerning = matches!(theme, TooltipTheme::Dark);
         let min_gap = match theme {
             TooltipTheme::Dark => 10.0,
             TooltipTheme::Parchment => 18.0,
-            TooltipTheme::ConsolePanel => 20.0,
+            _ => 20.0,
         };
         let mut max_label_px = 0.0_f32;
         let mut max_int_px = 0.0_f32;
@@ -581,7 +614,7 @@ impl SectionColumns {
                 let content_anchor = (max_label_px + 30.0 + max_int_px).max(110.0);
                 content_anchor.min(max_anchor)
             }
-            TooltipTheme::ConsolePanel => {
+            _ => {
                 let content_anchor = (max_label_px + 30.0 + max_int_px).max(150.0);
                 content_anchor.min(max_anchor)
             }
@@ -592,7 +625,7 @@ impl SectionColumns {
                     + match theme {
                         TooltipTheme::Dark => 16.0,
                         TooltipTheme::Parchment => 24.0,
-                        TooltipTheme::ConsolePanel => 20.0,
+                        _ => 20.0,
                     },
             )
             .min(theme.default_tab_stop_px());
@@ -659,8 +692,9 @@ fn format_section_with_columns(
             "<br><br><font size='14'>{}</font><br><img src='parchment_linebreak' align='baseline' vspace='5'/><br>",
             escape_html(&localized_title)
         ),
-        (TooltipTheme::ConsolePanel, _) => format!(
-            "<br><br><font size='20' color='#CEB874'>{}</font><br><img src='img://abilities_IB2' align='baseline' vspace='5'/><br>",
+        (console, _) => format!(
+            "<br><br><font size='{}' color='#CEB874'>{}</font><br><img src='img://abilities_IB2' align='baseline' vspace='5'/><br>",
+            console.console_header_size(),
             escape_html(&localized_title)
         ),
     };
@@ -800,7 +834,9 @@ fn format_stat_breakdown_rows_html(
         body_rows.push((i18n::tr("Uncapped").into_owned(), raw_text.clone(), raw_text));
     }
 
-    let console_cols = (theme == TooltipTheme::ConsolePanel).then(|| SectionColumns::measure(body_rows.iter(), theme));
+    let console_cols = theme
+        .is_console()
+        .then(|| SectionColumns::measure(body_rows.iter(), theme));
     let append_row = |out: &mut String, label: &str, value_html: &str, plain: &str| {
         let stop = if let Some(cols) = &console_cols {
             let label_px = estimate_label_px(label, theme);
@@ -888,7 +924,7 @@ fn format_stat_breakdown_section_html(
     let escaped_title = escape_html(localized_title.trim_end());
     let base_color = theme.base_text_color();
     match (theme, base_color) {
-        (TooltipTheme::ConsolePanel, _) => format!(
+        (console, _) if console.is_console() => format!(
             "<br><br><font size='20' color='#CEB874'>{escaped_title}{total_suffix}</font><br><img src='img://abilities_IB2' align='baseline' vspace='5'/><br>{rows_html}",
         ),
         (_, Some(color)) => format!(
@@ -994,7 +1030,7 @@ pub fn finalize_console_examine(header: Option<&str>, text: &str) -> (Option<Str
                 Some("bad") => Some(false),
                 _ => None,
             };
-            let total_suffix = format_header_total_suffix(total, tone, TooltipTheme::ConsolePanel);
+            let total_suffix = format_header_total_suffix(total, tone, TooltipTheme::ConsolePopup);
             if let Some(hdr) = updated_header.as_deref()
                 && !hdr.is_empty()
                 && !header_has_ratio_parens(hdr)

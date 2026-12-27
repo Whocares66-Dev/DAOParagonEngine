@@ -117,12 +117,31 @@ pub fn module_override_tag(module: &str, table: Option<&[(String, String)]>) -> 
     if module.eq_ignore_ascii_case(SINGLE_PLAYER_MODULE) {
         tag = SINGLE_PLAYER_TAG.to_owned();
     }
-    for (name, row_tag) in table.unwrap_or_default() {
-        if trim(name).eq_ignore_ascii_case(module) {
-            tag.clone_from(row_tag);
-        }
+    if let Some(row_tag) = module_row(module, table.unwrap_or_default()) {
+        row_tag.clone_into(&mut tag);
     }
     tag
+}
+
+/// The value of the last ModuleOverrides row whose ModuleName, trimmed, is the module's without regard to case.
+/// `table`: the rows as (ModuleName, value).
+fn module_row<'a>(module: &str, table: &'a [(String, String)]) -> Option<&'a str> {
+    table
+        .iter()
+        .rev()
+        .find(|(name, _)| trim(name).eq_ignore_ascii_case(module))
+        .map(|(_, value)| value.as_str())
+}
+
+/// What the names of a module's own interface files start with (`ep1_` for Awakening), empty for a module with no
+/// ModuleOverrides row. `table`: the rows as (ModuleName, the prefix column 0x8CB2BE08).
+///
+/// inferred: the column's values are what the Xbox 360 game's campaign movies start with (`ep1_levelup.gfx`,
+/// `gib_map.gfx`); no reader of it is known.
+pub fn module_file_prefix(module: &str, table: Option<&[(String, String)]>) -> String {
+    module_row(module, table.unwrap_or_default())
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// The creation screen's ImportEnabled after `RefreshHeroesForImportMessage` (0x006D08A0): an empty hero list sets it

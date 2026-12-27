@@ -418,6 +418,60 @@ pub fn disable_stagger_initial_load(movie: &[u8]) -> Option<Vec<u8>> {
     append_do_action(movie, &code)
 }
 
+/// Has the console's book of spells, talents and skills (`gp_abilities.gfx`) load all its chains at once
+/// (`Abilities.LoadAbilitiesForCharacter`'s own other way), where the console added one every four frames, near two
+/// seconds of a mage's page.
+///
+/// Returns `None` where it is not that movie.
+pub fn load_abilities_at_once(movie: &[u8]) -> Option<Vec<u8>> {
+    use crate::as2;
+    as2::holds_name(movie, "LoadAbilityContainersIncremental").then_some(())?;
+    append_do_action(
+        movie,
+        &as2::set_member(as2::path("Abilities", &[]), "INCREMENTAL", as2::int(0)),
+    )
+}
+
+/// Has the console's character record (`gp_characterrecord.gfx`) take a press made before its statistics are listed.
+///
+/// `CharacterRecord.TL_InitSelectables` lists them on the 22nd frame, and a row moved to before then was left without its
+/// highlight, its details a box of `undefined`. The row is highlighted once it is listed, and has no details until then.
+///
+/// Returns `None` where it is not that movie.
+pub fn select_statistic_once_listed(movie: &[u8]) -> Option<Vec<u8>> {
+    use crate::as2::{dyn_member, equals, give, holds_name, if_then, member, null, path, run, set_member};
+    holds_name(movie, "TL_InitSelectables").then_some(())?;
+    let record = || path("CharacterRecord", &[]);
+    let on_a_statistic = || {
+        equals(
+            member(record(), "s_CurrentSelectableSection"),
+            member(record(), "s_SECTION_STATS"),
+        )
+    };
+    let row = || {
+        dyn_member(
+            member(record(), "s_Selectables"),
+            member(record(), "s_CurrentSelectable"),
+        )
+    };
+    let list = function(&join(&[
+        run(record(), "_paragonList", vec![]),
+        if_then(on_a_statistic(), run(row(), "onRollOverHitArea", vec![])),
+    ]));
+    // `undefined == null`, a row that is not there.
+    let unlisted = if_then(on_a_statistic(), if_then(equals(row(), null()), give(null())));
+    let details = function(&join(&[unlisted, run(record(), "_paragonDetails", vec![])]));
+    append_do_action(
+        movie,
+        &join(&[
+            set_member(record(), "_paragonList", member(record(), "TL_InitSelectables")),
+            set_member(record(), "TL_InitSelectables", list),
+            set_member(record(), "_paragonDetails", member(record(), "ShowDetails")),
+            set_member(record(), "ShowDetails", details),
+        ]),
+    )
+}
+
 /// Replaces `BookAbilityIcon`'s 75%-alpha black `Unavailable_mc` overlay with an equivalent 25% RGB `ColorTransform`
 /// (`ra/ga/ba = 25`) on `AbilityIconImage_mc`.
 ///

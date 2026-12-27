@@ -574,10 +574,32 @@ fn gda_details_cover_injuries_specializations_ability_fatigue_cost_and_item_sets
         .locals
         .ints
         .insert("ITEM_SET".to_owned(), 2);
-    let item_html = annotate_item_description(&w, &tables, boots, "Armored boots.".into());
+    let describe = |theme| annotate_item_description(&w, &tables, boots, "Armored boots.".into(), theme);
+    let item_html = describe(TooltipTheme::Dark);
     assert!(item_html.contains("Set Bonus (Effort)"), "{item_html}");
     assert!(item_html.contains("Fatigue"), "{item_html}");
     assert!(item_html.contains("-10%"), "{item_html}");
+    // The console's item box has not the PC tooltip's rule, so its own is asked for.
+    let console_html = describe(TooltipTheme::ConsoleItem);
+    assert!(
+        console_html.contains("Set Bonus (Effort)") && console_html.contains("-10%"),
+        "{console_html}"
+    );
+    assert!(console_html.contains("img://abilities_IB2"), "{console_html}");
+    assert!(!console_html.contains("tooltip_linebreak"), "{console_html}");
+}
+
+/// A long name is cut on the narrow card alone: the details box the character record opens is wide enough for it.
+#[test]
+fn the_consoles_wide_details_box_shows_long_names_in_full() {
+    let row = |theme| super::format::format_row_label("Orlesian Maille Armor", Some("Set Bonus"), theme);
+    assert!(row(TooltipTheme::ConsolePanel).contains("..."));
+    assert_eq!(row(TooltipTheme::ConsolePopup), "Orlesian Maille Armor (Set Bonus)");
+    assert_eq!(
+        TooltipTheme::of_console_movie("characterrecord"),
+        TooltipTheme::ConsolePopup
+    );
+    assert_eq!(TooltipTheme::of_console_movie("abilities"), TooltipTheme::ConsolePanel);
 }
 
 struct MapScripts(HashMap<String, Arc<Script>>);

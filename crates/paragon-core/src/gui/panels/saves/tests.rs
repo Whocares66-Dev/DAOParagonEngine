@@ -1025,6 +1025,14 @@ fn get_module_override_list_with_current_0x0062a560_tags_the_module() {
     assert_eq!(module_override_tag("single player", table.as_deref()), "ovr");
 }
 
+#[test]
+fn a_modules_file_prefix_is_its_rows() {
+    let table = rows(&[("0.000000", "INVALID"), ("DAO_PRC_EP_1", "ep1_")]);
+    assert_eq!(module_file_prefix("dao_prc_ep_1", Some(&table)), "ep1_");
+    assert_eq!(module_file_prefix("Single Player", Some(&table)), "");
+    assert_eq!(module_file_prefix("DAO_PRC_EP_1", None), "");
+}
+
 /// `SaveGame::SlotPrefix` (0x00642C70): a manual save's folders start `Slot_` (0x00B06824), an autosave's
 /// `AutoSave_`, a quicksave's `QuickSave_`, a post-campaign save's `PostCampaign_`; a kind past 3, or negative (the
 /// unsigned test at 0x00642C75), has the empty prefix (0x00ADEF14).
