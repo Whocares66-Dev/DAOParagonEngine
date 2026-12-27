@@ -1035,6 +1035,25 @@ fn turnbased_wasm_mod_runs_end_to_end_in_bevy_ecs() {
         );
     }
 
+    // Deactivating the sole enemy (e.g. Harrowing spirit wolf `SetObjectActive(false)`) ends combat cleanly.
+    {
+        let rules = ParagonWorld::from_ecs_mut(app.world_mut());
+        if let Some(a) = rules.activity_mut(foe) {
+            a.active = false;
+        }
+    }
+    app.world_mut()
+        .resource_mut::<Time<Real>>()
+        .advance_by(Duration::from_millis(16));
+    app.update();
+    let after_deact = call_discovered_mod_tool(app.world_mut(), "turnbased_state", "{}").unwrap();
+    assert_eq!(
+        after_deact["in_combat"], false,
+        "deactivating the last enemy must end turn-based combat: {after_deact}"
+    );
+    assert!(!app.world().resource::<EffectClockControl>().is_held());
+    assert!(!app.world().resource::<ModScaleform>().is_movie_visible("turnorder"));
+
     // Disabling the mod cleanly removes command gate, releases EffectClockControl, and hides turnorder.swf.
     assert_eq!(
         set_discovered_mod_enabled(app.world_mut(), "turnbased", false).unwrap(),

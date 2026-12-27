@@ -10,7 +10,7 @@ use paragon_mod_sdk::engine::{
     Abilities, ActiveHero, ActiveModule, Activity, CreatureData, EcsComponent, EffectClockControl, Effects, GameMode,
     Holdings, ItemData, ModelState, Object, Orders, PartyData, Place, PortraitNames,
 };
-use paragon_mod_sdk::{Vec3, ability, class, command, ecs, effect, property, table};
+use paragon_mod_sdk::{Vec3, ability, class, combat, command, ecs, effect, property, table};
 
 use crate::core::rules::{HOLDING_EFFECT_TYPES, WeaponStyle, shot_seconds, swing_seconds};
 use crate::core::types::{
@@ -55,7 +55,7 @@ impl FrameWorld {
         let Some(obj) = ecs::component::<Object>(entity) else {
             return missing_snapshot(id);
         };
-        self.snapshot_entity(id, entity, &obj, None)
+        self.snapshot_entity(id, entity, &obj, None, None)
     }
 
     pub fn snapshot_entity(
@@ -64,6 +64,7 @@ impl FrameWorld {
         entity: u64,
         obj: &Object,
         preloaded_place: Option<&Place>,
+        known_hostile: Option<bool>,
     ) -> CreatureSnapshot {
         let batch = ecs::ComponentBatch::read(
             entity,
@@ -90,7 +91,9 @@ impl FrameWorld {
                 ]
             },
         );
-        let active = batch.get::<Activity>().is_some_and(|a| a.is_active());
+        let active = batch
+            .get::<Activity>()
+            .is_some_and(|a| a.is_active() && !a.destroy_pending);
         let place = preloaded_place
             .copied()
             .or_else(|| batch.get::<Place>())
@@ -163,6 +166,7 @@ impl FrameWorld {
 
         let is_hero = id != 0 && id == self.hero;
         let in_party = self.party.in_party(id);
+        let hostile = known_hostile.unwrap_or_else(|| !in_party && self.hero != 0 && combat::is_hostile(self.hero, id));
         let (attack_cost_ms, has_staff) =
             compute_attack_cost_ms(id, in_party && !is_hero, holdings.as_ref(), abilities.as_ref());
         let own_mode_ability = if current_command == command::EXECUTE_EFFECT {
@@ -180,6 +184,7 @@ impl FrameWorld {
             exists: true,
             active,
             dead,
+            hostile,
             in_combat: creature.as_ref().is_some_and(CreatureData::is_in_combat),
             rank: creature.as_ref().map_or(2, |c| c.profile.rank),
             dexterity,

@@ -205,9 +205,24 @@ impl TurnBasedMod {
             if !near_party {
                 continue;
             }
-            let snap = frame_world.snapshot_entity(id, entity, &obj, Some(&place));
+            let snap = frame_world.snapshot_entity(id, entity, &obj, Some(&place), Some(true));
             if snap.exists && snap.active && (!snap.dead || in_combat_now) {
                 hostile_snaps.push(snap);
+            }
+        }
+
+        // Refresh every combatant already in the turn order that the area scan skipped — e.g.
+        // deactivated creatures (Harrowing spirit wolves calling `SetObjectActive(false)`),
+        // destroyed creatures, surrendered enemies no longer hostile, party members put out of the
+        // party, or enemies that moved beyond the discovery radius. Matches `DAOTurnBased`'s
+        // `Bridge::AddNotFound`.
+        if in_combat_now {
+            for fighter in self.machine.order.fighters() {
+                let id = fighter.id;
+                if party_snaps.iter().any(|p| p.id == id) || hostile_snaps.iter().any(|h| h.id == id) {
+                    continue;
+                }
+                hostile_snaps.push(frame_world.snapshot_creature(id));
             }
         }
 

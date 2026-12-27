@@ -24,6 +24,7 @@ fn make_snap(id: u32, name: &str, in_party: bool, hero: bool, in_combat: bool) -
         exists: true,
         active: true,
         dead: false,
+        hostile: !in_party,
         in_combat,
         rank: 2,
         dexterity: 14.0,
@@ -965,4 +966,46 @@ fn ordering_non_active_party_member_blocks_with_debounced_not_their_turn_floaty(
         )
         .collect();
     assert_eq!(after_cooldown.len(), 1);
+}
+
+#[test]
+fn deactivated_destroyed_or_surrendered_enemies_are_pruned_and_end_combat() {
+    // Regression for Mage Origin Harrowing spirit wolves (`bhm600cr_spirit_wolf`), which call
+    // `SetObjectActive(false)` on low/zero HP while still reporting a sliver of health, or vanish
+    // from the area scan completely.
+    let hero = make_snap(1, "Neria", true, true, true);
+    let mut wolf1 = make_snap(101, "Wolf", false, false, true);
+    wolf1.health_current = 4.0;
+    let mut wolf2 = make_snap(102, "Wolf", false, false, true);
+    wolf2.health_current = 4.0;
+
+    let mut m = TurnMachine::new(9);
+    tick_combat(
+        &mut m,
+        0.016,
+        std::slice::from_ref(&hero),
+        &[wolf1.clone(), wolf2.clone()],
+    );
+    assert!(m.in_combat());
+    assert_eq!(m.order.len(), 3);
+
+    // Wolf 1 is deactivated (`SetObjectActive(false)`) with >0 HP still showing -> pruned immediately.
+    wolf1.active = false;
+    tick_combat(&mut m, 0.016, std::slice::from_ref(&hero), &[wolf1, wolf2]);
+    assert!(m.in_combat());
+    assert!(!m.order.contains(101));
+    assert!(m.order.contains(102));
+
+    // Wolf 2 disappears from the scan entirely (e.g. `DestroyObject`) -> pruned and combat ends!
+    tick_combat(&mut m, 0.016, std::slice::from_ref(&hero), &[]);
+    assert!(!m.in_combat());
+    assert!(m.order.is_empty());
+
+    // Also verify surrender (`hostile = false`) ends combat immediately.
+    let mut foe = make_snap(103, "Duelist", false, false, true);
+    tick_combat(&mut m, 0.016, std::slice::from_ref(&hero), std::slice::from_ref(&foe));
+    assert!(m.in_combat());
+    foe.hostile = false;
+    tick_combat(&mut m, 0.016, &[hero], &[foe]);
+    assert!(!m.in_combat());
 }

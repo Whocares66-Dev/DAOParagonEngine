@@ -107,13 +107,19 @@ impl TurnOrder {
 
     /// Updates cached snapshots for all fighters already in the order, including `down` state
     /// (fallen party members stay in the order and automatically stand back up when revived).
+    /// Any fighter missing from `snapshots` is marked non-existent so it is pruned cleanly instead
+    /// of keeping a stale pre-death/pre-deactivation snapshot.
     pub fn refresh_snapshots(&mut self, snapshots: &[CreatureSnapshot]) {
-        for snap in snapshots {
-            if let Some(f) = self.fighter_mut(snap.id) {
+        for f in &mut self.fighters {
+            if let Some(snap) = snapshots.iter().find(|s| s.id == f.id) {
                 f.name.clone_from(&snap.name);
                 f.tactics_rank = effective_tactics_rank(snap.in_party, snap.tactics_rank, snap.rank);
                 f.down = snap.dead;
                 f.last_snapshot = snap.clone();
+            } else {
+                f.last_snapshot.exists = false;
+                f.last_snapshot.active = false;
+                f.down = true;
             }
         }
     }

@@ -886,9 +886,11 @@ impl TurnMachine {
             return;
         }
 
-        let living_party: Vec<&CreatureSnapshot> = party.iter().filter(|c| c.exists && !c.dead).collect();
-        let living_hostiles: Vec<&CreatureSnapshot> =
-            hostiles.iter().filter(|c| c.exists && c.active && !c.dead).collect();
+        let living_party: Vec<&CreatureSnapshot> = party.iter().filter(|c| c.exists && c.active && !c.dead).collect();
+        let living_hostiles: Vec<&CreatureSnapshot> = hostiles
+            .iter()
+            .filter(|c| c.exists && c.active && !c.dead && c.hostile)
+            .collect();
 
         if !self.in_combat() {
             let engaged_hostiles: Vec<&CreatureSnapshot> =
@@ -924,10 +926,14 @@ impl TurnMachine {
             }
         }
 
-        // Remove dead enemies and vanished creatures. Fallen party members STAY in `order` marked
-        // `down` so they can be revived mid-fight (exact DAOTurnBased behavior).
+        // Remove dead enemies, deactivated/destroyed creatures, enemies that turned non-hostile,
+        // and party members put out of the party. Active fallen party members STAY in `order`
+        // marked `down` so they can be revived mid-fight (exact DAOTurnBased behavior).
         let (removed_ids, active_removed, wrapped_round) = self.order.remove_where(|f| {
-            !f.last_snapshot.exists || (!f.is_party && (f.last_snapshot.dead || !f.last_snapshot.active))
+            !f.last_snapshot.exists
+                || !f.last_snapshot.active
+                || (f.is_party && !f.last_snapshot.in_party)
+                || (!f.is_party && (f.last_snapshot.dead || !f.last_snapshot.hostile))
         });
         for id in removed_ids {
             self.on_fighter_removed(id);

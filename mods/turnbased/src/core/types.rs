@@ -29,6 +29,7 @@ pub struct CreatureSnapshot {
     pub exists: bool,
     pub active: bool,
     pub dead: bool,
+    pub hostile: bool,
     pub in_combat: bool,
     pub rank: i32,
     pub dexterity: f32,
