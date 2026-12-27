@@ -9,7 +9,7 @@ use paragon_formats::{erf, gff4};
 use super::addins::{add_in_items, add_in_records, find_add_in_folder, offers};
 use super::archive::read_directory;
 use super::cache::{keep_directories, load_kept, system_time_to_i64};
-use super::paths::{extension, folders_sorted, path_to_slash, relative_slash};
+use super::paths::{EntryInfo, enter_symlink_dir, extension, folders_sorted, path_to_slash, relative_slash};
 use super::{
     ArchiveRecord, Base, CopyRecord, DirectoryData, DirectoryRead, InstallIndex, KeptDirectory, LOOSE, Options,
     PendingArchive, Source, SourceKind, Unused, campaign_file_name, find_ci,
@@ -387,43 +387,28 @@ impl IndexBuilder {
                     continue;
                 }
                 let path = entry.path();
-                let Ok(ft) = entry.file_type() else {
+                let Some(info) = EntryInfo::of(&entry, &path) else {
                     continue;
                 };
-                // `DirEntry::file_type()` and `DirEntry::metadata()` do not follow symlinks, so Vortex-deployed
-                // mods (which symlink loose overrides and archives) would be skipped or stamped with link metadata.
-                // Follow symlinks via `fs::metadata(&path)` and reuse that target metadata below.
-                let followed_meta = if ft.is_symlink() {
-                    let Ok(meta) = fs::metadata(&path) else {
-                        continue;
-                    };
-                    Some(meta)
-                } else {
-                    None
-                };
-                let is_dir = followed_meta.as_ref().map_or_else(|| ft.is_dir(), fs::Metadata::is_dir);
-                if is_dir {
+                if info.is_dir {
                     if let Some(ref sk) = skipped
                         && path_to_slash(&path).eq_ignore_ascii_case(sk)
                     {
                         continue;
                     }
-                    if ft.is_symlink() && !enter_symlink_dir(&dir, &path, &mut visited_links) {
+                    if info.is_symlink && !enter_symlink_dir(&dir, &path, &mut visited_links) {
                         continue;
                     }
                     stack.push(path);
                     continue;
                 }
-                let is_file = followed_meta
-                    .as_ref()
-                    .map_or_else(|| ft.is_file(), fs::Metadata::is_file);
-                if !selected || !is_file {
+                if !selected || !info.is_file {
                     continue;
                 }
                 let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
                 let ext = extension(&name);
                 if ext == "erf" || ext == "rim" {
-                    let meta = followed_meta.or_else(|| entry.metadata().ok());
+                    let meta = info.metadata(&entry);
                     let (stamped, size, written) = meta
                         .and_then(|m| {
                             let len = m.len();
@@ -445,7 +430,7 @@ impl IndexBuilder {
                 if name == "manifest.xml" || !paragon_formats::resources::is_valid_resource_name(&name) {
                     continue;
                 }
-                let size = followed_meta.or_else(|| entry.metadata().ok()).map_or(0, |m| m.len());
+                let size = info.metadata(&entry).map_or(0, |m| m.len());
                 let loose_idx = self.loose.len() as u32;
                 self.loose.push(relative_slash(&path, &base));
                 self.gathered.push((
@@ -593,28 +578,17 @@ fn directory_source_opens_inner(folder: &Path, subfolders: bool, visited_links: 
         return false;
     };
     entries.flatten().any(|entry| {
-        let Ok(kind) = entry.file_type() else {
+        let path = entry.path();
+        let Some(info) = EntryInfo::of(&entry, &path) else {
             return false;
         };
-        let path = entry.path();
-        let (is_dir, is_file) = if kind.is_symlink() {
-            let Ok(meta) = fs::metadata(&path) else {
-                return false;
-            };
-            (meta.is_dir(), meta.is_file())
-        } else {
-            (kind.is_dir(), kind.is_file())
-        };
-        if is_dir {
-            if !subfolders {
-                return false;
-            }
-            if kind.is_symlink() && !enter_symlink_dir(folder, &path, visited_links) {
+        if info.is_dir {
+            if !subfolders || (info.is_symlink && !enter_symlink_dir(folder, &path, visited_links)) {
                 return false;
             }
             return directory_source_opens_inner(&path, true, visited_links);
         }
-        if !is_file {
+        if !info.is_file {
             return false;
         }
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
@@ -623,19 +597,6 @@ fn directory_source_opens_inner(folder: &Path, subfolders: bool, visited_links: 
             _ => paragon_formats::resources::is_valid_resource_name(&name),
         }
     })
-}
-
-/// Guards directory symlink traversal against ancestor loops (`dir/loop -> dir`) and mutual cycles (`a -> b`, `b -> a`).
-fn enter_symlink_dir(parent: &Path, link: &Path, visited_links: &mut HashSet<PathBuf>) -> bool {
-    let Ok(canon) = fs::canonicalize(link) else {
-        return false;
-    };
-    if let Ok(canon_parent) = fs::canonicalize(parent)
-        && canon_parent.starts_with(&canon)
-    {
-        return false;
-    }
-    visited_links.insert(canon)
 }
 
 /// Matches a direct child name against [`RESOURCE_SOURCE_SKIP_NAMES`] the way `DirectorySource::Scan`

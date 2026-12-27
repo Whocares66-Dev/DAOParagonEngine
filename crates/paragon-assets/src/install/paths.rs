@@ -1,5 +1,57 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// Resolved kind and optional followed metadata of a directory entry.
+///
+/// `DirEntry::file_type()` and `DirEntry::metadata()` do not follow symlinks; when the entry is a symlink,
+/// `metadata` holds `fs::metadata(path)` so broken symlinks return `None` and callers can reuse the target's
+/// size and modification time without a second stat.
+pub(super) struct EntryInfo {
+    pub(super) is_dir: bool,
+    pub(super) is_file: bool,
+    pub(super) is_symlink: bool,
+    metadata: Option<fs::Metadata>,
+}
+
+impl EntryInfo {
+    pub(super) fn of(entry: &fs::DirEntry, path: &Path) -> Option<Self> {
+        let ft = entry.file_type().ok()?;
+        if ft.is_symlink() {
+            let meta = fs::metadata(path).ok()?;
+            Some(Self {
+                is_dir: meta.is_dir(),
+                is_file: meta.is_file(),
+                is_symlink: true,
+                metadata: Some(meta),
+            })
+        } else {
+            Some(Self {
+                is_dir: ft.is_dir(),
+                is_file: ft.is_file(),
+                is_symlink: false,
+                metadata: None,
+            })
+        }
+    }
+
+    pub(super) fn metadata(self, entry: &fs::DirEntry) -> Option<fs::Metadata> {
+        self.metadata.or_else(|| entry.metadata().ok())
+    }
+}
+
+/// Guards directory symlink traversal against ancestor loops (`dir/loop -> dir`) and mutual cycles (`a -> b`, `b -> a`).
+pub(super) fn enter_symlink_dir(parent: &Path, link: &Path, visited_links: &mut HashSet<PathBuf>) -> bool {
+    let Ok(canon) = fs::canonicalize(link) else {
+        return false;
+    };
+    if let Ok(canon_parent) = fs::canonicalize(parent)
+        && canon_parent.starts_with(&canon)
+    {
+        return false;
+    }
+    visited_links.insert(canon)
+}
 
 pub(super) fn campaign_file_name(campaign: &str) -> String {
     campaign
@@ -54,14 +106,8 @@ pub(super) fn folders_sorted(folder: &Path) -> Vec<(String, PathBuf)> {
     let mut out: Vec<(String, PathBuf)> = entries
         .flatten()
         .filter_map(|e| {
-            let ft = e.file_type().ok()?;
             let path = e.path();
-            let is_dir = if ft.is_symlink() {
-                fs::metadata(&path).ok()?.is_dir()
-            } else {
-                ft.is_dir()
-            };
-            if !is_dir {
+            if !EntryInfo::of(&e, &path)?.is_dir {
                 return None;
             }
             Some((e.file_name().to_string_lossy().into_owned(), path))
