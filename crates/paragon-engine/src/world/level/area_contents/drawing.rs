@@ -233,6 +233,7 @@ pub(super) enum Finish {
         /// Its index among the area's creatures.
         index: usize,
         object: u32,
+        hidden: bool,
         row: Option<i32>,
         /// What its figure was drawn in ([`DrawnIn`](crate::world::level::redraw::DrawnIn)): what its template's read
         /// equipped it with, or, for one a save or an area left before restores, what it was restored in.
@@ -267,6 +268,7 @@ fn finish_area(d: &mut Drawing, area: &Area, drawn: AreaDrawn, finish: Vec<Finis
             Finish::Creature {
                 index,
                 object,
+                hidden,
                 row,
                 worn,
             } => {
@@ -281,7 +283,7 @@ fn finish_area(d: &mut Drawing, area: &Area, drawn: AreaDrawn, finish: Vec<Finis
                 d.commands
                     .entity(entity)
                     .queue(crate::scripting::objects::drawing_of(object));
-                if !placed.active {
+                if hidden {
                     d.commands.entity(entity).insert(Visibility::Hidden);
                 }
                 d.animate_body(

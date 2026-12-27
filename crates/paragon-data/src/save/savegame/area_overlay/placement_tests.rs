@@ -162,3 +162,23 @@ fn store_list_distinguishes_absent_empty_and_populated_saves() {
         assert_eq!(actual, expected, "whole = {whole}");
     }
 }
+
+/// `CCTrigger::LoadFromStruct` (`0x0079A7E0`) -> `CCObject::LoadFromStruct` (`0x00698ED0`): a saved trigger with an
+/// empty `TemplateResRef` keeps `template` empty rather than copying `tag` into `resref`.
+#[test]
+fn saved_trigger_keeps_empty_template_empty() {
+    let mut area = file_area();
+    let saved = SavedArea {
+        whole: true,
+        triggers: vec![paragon_formats::save::SavedTrigger {
+            template: Some(String::new()),
+            tag: Some("my_reverb_zone".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    overlay_area(&mut area, &saved, 1);
+    assert_eq!(area.triggers.len(), 1);
+    assert_eq!(area.triggers[0].placed.template, "");
+    assert_eq!(area.triggers[0].placed.tag, "my_reverb_zone");
+}

@@ -185,7 +185,13 @@ fn creature_script(install: &Index, file: &Creature<'_>) -> TemplateScript {
         locals: locals_of(&file.var_table()),
         state,
         strings: Vec::new(),
-        dialog: file.dialog_res_ref().unwrap_or_default(),
+        // `CCCreature::ReadFields` (0x006C06F0) runs `CCObject::ReadFields` (0x0069AAD0, `"Conversation"`) first,
+        // then reads `"DialogResRef"` over it (0x006C0B69).
+        dialog: file
+            .dialog_res_ref()
+            .filter(|d| !d.is_empty())
+            .or_else(|| file.conversation())
+            .unwrap_or_default(),
         sound_set: file.sound_set().unwrap_or_default(),
         head_morph: look.and_then(|l| l.head_morph()).unwrap_or_default(),
         perception_range: perception_range(install, file),

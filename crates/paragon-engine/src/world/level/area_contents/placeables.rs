@@ -82,14 +82,6 @@ pub(super) fn make_placeables(
         if let (Some(m), Some(appearance)) = (world.model_state_mut(object), appearance) {
             m.appearance = appearance;
         }
-        if let Some(h) = world.placeable_mut(object) {
-            // Its state from the area's InitialState, as the engine's load sets it
-            // (SetPlaceableState(InitialState, 1): no transition, the state's idle and patch).
-            h.load(placed.state.max(0));
-            // The rooms it stands between (RoomIDs): a door's registration for the room visibility (rooms.rs).
-            h.rooms.room_1 = placed.rooms.0;
-            h.rooms.room_2 = placed.rooms.1;
-        }
         if let Some(t) = template {
             if let Some(o) = world.get_mut(object) {
                 // sf-creatures: its conversation (the template's Conversation, the object's +0x3D8, in lower case:
@@ -106,28 +98,41 @@ pub(super) fn make_placeables(
         // Its fields as the engine's load reads them (`CCPlaceable::LoadFromAreaInstance` 0x0074EFE0): the template's
         // (slot +0x1C0 at 0x0074F0BE) by its class's reader (`CCPlaceable::ReadFields` 0x00750370, core's
         // `placeable::saved::read_fields`), with the template's items at its end (0x007503A0 calling 0x00761EC0: a
-        // restored one's inventory is the save's), then the .are instance's struct by the same reader (slot +0x5C, flag
-        // 2, 0x0074F0FA), each field with the current value as the default: a field the instance has replaces the
-        // template's and one it lacks leaves it (#275). The Circle tower's second floor's barriers are team 134 in the
-        // .are and -1 in cir210ip_barrier.utp; the area script drops them on the blood mages' TEAM_DESTROYED with
-        // UT_TeamAppears(134, FALSE, OBJECT_TYPE_PLACEABLE), which finds them by GetTeam (#268). Useable is the
-        // engine's interactive flag (+0x42C), which a script reads with GetObjectInteractive (the Fade's portal, fire
-        // and weapon racks are 0 in the .are; Eluvian's GetObjectInteractive agrees): the portal's spawn script picks
-        // its effect on it (cir000ip_raw_fade_jump: 4045 active, 4046 inactive).
+        // restored one's inventory is the save's), then for a fresh instance the .are instance's struct by the same
+        // reader (slot +0x5C, flag 2, 0x0074F0FA), each field with the current value as the default: a field the
+        // instance has replaces the template's and one it lacks leaves it (#275). The Circle tower's second floor's
+        // barriers are team 134 in the .are and -1 in cir210ip_barrier.utp; the area script drops them on the blood
+        // mages' TEAM_DESTROYED with UT_TeamAppears(134, FALSE, OBJECT_TYPE_PLACEABLE), which finds them by GetTeam
+        // (#268). Useable is the engine's interactive flag (+0x42C), which a script reads with GetObjectInteractive
+        // (the Fade's portal, fire and weapon racks are 0 in the .are; Eluvian's GetObjectInteractive agrees): the
+        // portal's spawn script picks its effect on it (cir000ip_raw_fade_jump: 4045 active, 4046 inactive).
         with_install_data(world, install, |f| {
             f.game.tables.with_template_fields(&utp, &mut |s| {
                 paragon_core::world::objects::placeable::saved::read_fields(&mut f.game, object, s);
             });
             if placed.saved.is_none() {
                 paragon_core::game::items::give_placeable_items(&mut f.game, object, &placed.template);
+                let instance = paragon_data::fields::InstanceFields(&placed.fields);
+                paragon_core::world::objects::placeable::saved::read_fields(&mut f.game, object, &instance); // CALL 0x0074F0FA
             }
-            let instance = paragon_data::fields::InstanceFields(&placed.fields);
-            paragon_core::world::objects::placeable::saved::read_fields(&mut f.game, object, &instance); // CALL 0x0074F0FA
         });
+        // Applied after `.utp` `read_fields` so `.are` `InitialState` and `RoomID1`/`RoomID2` win over template
+        // values (matching `CCPlaceable::LoadFromAreaInstance` 0x0074EFE0); for saved placeables `rooms` comes from
+        // the `.are` X/Y match (`saved_placeable_rooms`) because saves omit RoomIDs, while `apply_saved` restores
+        // state and interaction radius below.
+        if let Some(h) = world.placeable_mut(object) {
+            if placed.saved.is_none() {
+                h.load(placed.state.max(0));
+            }
+            h.rooms.room_1 = placed.rooms.0;
+            h.rooms.room_2 = placed.rooms.1;
+        }
         // The rest of CCObject's part of the reader (0x0069AAD0, called by the placeable's ReadFields at 0x007503C9)
         // over the template's values just set: EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the
         // listeners, the reaction block, GroupId, AILevel and Conversation, each only where the instance has it.
-        world.read_instance_reactions(object, &placed.instance_reactions()); // call 0x007503C9
+        if placed.saved.is_none() {
+            world.read_instance_reactions(object, &placed.instance_reactions()); // call 0x007503C9
+        }
         // One a save restored: `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0) with the save's struct loads the
         // template (slot +0x1C0 at 0x0074F193), then the saved state over it (`LoadFromStruct` 0x0074FE30, slot +0x88
         // at 0x0074F1A3), and only then `FinishLoad` (slot +0x1C4 at 0x0074F1D2): its action labels are those of the

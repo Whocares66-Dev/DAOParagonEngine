@@ -9,6 +9,7 @@ use crate::vector::ToCore;
 use crate::world::area::{Area, Placed};
 use bevy::prelude::*;
 use paragon_assets::Index;
+use paragon_core::world::state::activity::Activity;
 use paragon_core::world::state::object::ObjectType;
 
 /// Each creature's looks, a save's where a save keeps it (`character::saved_look`).
@@ -213,6 +214,7 @@ pub(super) fn make_creatures(
             finish.push(Finish::Creature {
                 index,
                 object,
+                hidden: !world.activity(object).is_some_and(Activity::is_active),
                 row: start_row,
                 worn,
             });

@@ -1,6 +1,6 @@
 //! Restore whole trigger lists and apply partial records from older saves.
 
-use super::placed::placed_of;
+use super::placed::{placed_of, restored_tag};
 use crate::save::area::Trigger;
 use crate::save::savegame::{SavedObject, saved_objects::turn_of};
 use paragon_assets::AreaSound;
@@ -13,7 +13,10 @@ const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 /// its outline (each saved point, x, y and z, plus its place: `CCTrigger::LoadFromStruct` 0x0079A7E0) and its region's
 /// preset, sounds and music.
 pub(in crate::save) fn saved_trigger(s: &SavedTrigger) -> Trigger {
-    let (template, tag) = area_rules::names(s.template.as_deref().unwrap_or(""), s.tag.as_deref().unwrap_or(""));
+    // `CCTrigger::LoadFromStruct` (0x0079A7E0) -> `CCObject::LoadFromStruct` (0x00698ED0): keeps an empty
+    // `TemplateResRef` empty and falls back only an empty `Tag` to `TemplateResRef`, never `Tag` into `TemplateResRef`.
+    let template = s.template.as_deref().unwrap_or("").to_owned();
+    let tag = restored_tag(&template, s.tag.as_deref().unwrap_or(""));
     let pos = s.position.unwrap_or_default();
     let geometry = s.geometry.clone();
     let class = s.trigger_class();

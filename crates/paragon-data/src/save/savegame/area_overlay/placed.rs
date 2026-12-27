@@ -94,7 +94,7 @@ pub(super) fn overlay_placed(area: &mut Area, saved: &SavedArea, sel: CreatureSe
 }
 
 // Use the original resref as the default tag, even when the placement strips its extension.
-fn restored_tag(template: &str, tag: &str) -> String {
+pub(super) fn restored_tag(template: &str, tag: &str) -> String {
     if tag.is_empty() { template } else { tag }.to_owned()
 }
 
