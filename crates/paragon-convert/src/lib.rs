@@ -119,30 +119,71 @@ fn halve(width: u32, height: u32, rgba: &[u8], out: &mut [u8], linear_mips: bool
     }
 }
 
+/// Minimum side kept when applying `mip_skip` to uncompressed 2D textures (matches the 4×4 BC block floor).
+const MIN_MIP_SKIP_SIDE: u32 = 4;
+
 /// A picture and its halvings down to a pixel, as one Bevy image of that many mips. `linear_mips`
 /// chooses whether RGB channels are box-filtered in linear light independently of the GPU upload
 /// `format` (so authored-space `Rgba8Unorm` textures can keep linear-light mip quality). `fix` is
 /// applied to each halving (a normal map's vectors made length 1 again).
 pub fn with_mips(picture: &Picture, format: TextureFormat, linear_mips: bool, fix: impl Fn(&mut [u8])) -> Image {
-    mip_image(
+    with_mips_skipped(picture, format, linear_mips, 0, fix)
+}
+
+/// Like [`with_mips`], dropping up to `mip_skip` top mip levels (Medium = 1, Low = 2) while both
+/// halved dimensions stay at least `4×4`.
+pub fn with_mips_skipped(
+    picture: &Picture,
+    format: TextureFormat,
+    linear_mips: bool,
+    mip_skip: u32,
+    fix: impl Fn(&mut [u8]),
+) -> Image {
+    mip_image_skipped(
         picture.width,
         picture.height,
         Cow::Borrowed(&picture.rgba),
         format,
         linear_mips,
+        mip_skip,
         fix,
     )
 }
 
-fn baked_face_image(picture: Picture) -> Image {
-    mip_image(
+fn baked_face_image(picture: Picture, mip_skip: u32) -> Image {
+    mip_image_skipped(
         picture.width,
         picture.height,
         Cow::Owned(picture.rgba),
         TextureFormat::Rgba8Unorm,
         true,
+        mip_skip,
         |_| {},
     )
+}
+
+fn mip_image_skipped(
+    mut width: u32,
+    mut height: u32,
+    mut rgba: Cow<'_, [u8]>,
+    format: TextureFormat,
+    linear_mips: bool,
+    mip_skip: u32,
+    fix: impl Fn(&mut [u8]),
+) -> Image {
+    for _ in 0..mip_skip {
+        let (nw, nh) = (width / 2, height / 2);
+        if nw < MIN_MIP_SKIP_SIDE || nh < MIN_MIP_SKIP_SIDE {
+            break;
+        }
+        let mut next = vec![0u8; nw as usize * nh as usize * 4];
+        halve(width, height, &rgba, &mut next, linear_mips);
+        fix(&mut next);
+        width = nw;
+        height = nh;
+        rgba = Cow::Owned(next);
+    }
+    mip_image(width, height, rgba, format, linear_mips, fix)
 }
 
 fn mip_image(
@@ -298,6 +339,16 @@ pub struct FaceTextures<'a> {
 /// weighed by the mask's red, green and blue times the diffuse opacity, by their sum. The alpha is the highlight's
 /// strength: the age-blended diffuse's alpha less the facial hair's share (`mad r1.x, r4.x, -r2.w, r2.w`).
 pub fn tinted_face(textures: &FaceTextures, look: &FaceLook) -> paragon_assets::Result<Image> {
+    tinted_face_with_mip_skip(textures, look, 0)
+}
+
+/// Like [`tinted_face`], dropping up to `mip_skip` top mip levels (Medium = 1, Low = 2) before
+/// uploading so lower Texture Detail settings reduce baked face VRAM by 4× / 16×.
+pub fn tinted_face_with_mip_skip(
+    textures: &FaceTextures,
+    look: &FaceLook,
+    mip_skip: u32,
+) -> paragon_assets::Result<Image> {
     let mut picture = Picture::decode(textures.diffuse, false)?;
     let mask = Picture::decode(textures.mask, false)?;
     let age = textures.age.and_then(|b| Picture::decode(b, false).ok());
@@ -315,7 +366,7 @@ pub fn tinted_face(textures: &FaceTextures, look: &FaceLook) -> paragon_assets::
     };
     bake_face(&mut picture, &layers, look);
     drop(layers);
-    Ok(baked_face_image(picture))
+    Ok(baked_face_image(picture, mip_skip))
 }
 
 struct FaceLayers {
@@ -835,9 +886,50 @@ mod tests {
                     "{side}x{side} {format:?} linear_mips={linear_mips}"
                 );
             }
-            let baked = baked_face_image(picture.clone());
+            let baked = baked_face_image(picture.clone(), 0);
             assert_eq!(baked.texture_descriptor.format, TextureFormat::Rgba8Unorm);
             assert_eq!(&baked.data.unwrap()[picture.rgba.len()..], &srgb);
         }
+    }
+
+    #[test]
+    fn with_mips_skipped_matches_tail_of_full_chain_and_stops_at_four_texels() {
+        let pic = picture(16, 16, 42);
+        let full = with_mips(&pic, TextureFormat::Rgba8Unorm, true, |_| {});
+        let skip1 = with_mips_skipped(&pic, TextureFormat::Rgba8Unorm, true, 1, |_| {});
+        assert_eq!(
+            (
+                skip1.texture_descriptor.size.width,
+                skip1.texture_descriptor.size.height
+            ),
+            (8, 8)
+        );
+        assert_eq!(skip1.texture_descriptor.mip_level_count, 4);
+        let full_data = full.data.as_deref().unwrap();
+        let skip1_data = skip1.data.as_deref().unwrap();
+        assert_eq!(skip1_data, &full_data[16 * 16 * 4..]);
+
+        // Skip 2 halves to 4x4; skip 3 stops at the 4x4 floor.
+        let skip2 = with_mips_skipped(&pic, TextureFormat::Rgba8Unorm, true, 2, |_| {});
+        let skip3 = with_mips_skipped(&pic, TextureFormat::Rgba8Unorm, true, 3, |_| {});
+        assert_eq!(
+            (
+                skip2.texture_descriptor.size.width,
+                skip2.texture_descriptor.size.height
+            ),
+            (4, 4)
+        );
+        assert_eq!(skip2.texture_descriptor.mip_level_count, 3);
+        assert_eq!(skip2.data, skip3.data);
+        assert_eq!(skip2.data.as_deref().unwrap(), &full_data[(16 * 16 + 8 * 8) * 4..]);
+
+        // Baked face respects mip_skip identically.
+        let baked_full = baked_face_image(pic.clone(), 0);
+        let baked_skip1 = baked_face_image(pic, 1);
+        assert_eq!(baked_skip1.texture_descriptor.size.width, 8);
+        assert_eq!(
+            baked_skip1.data.as_deref().unwrap(),
+            &baked_full.data.as_deref().unwrap()[16 * 16 * 4..]
+        );
     }
 }

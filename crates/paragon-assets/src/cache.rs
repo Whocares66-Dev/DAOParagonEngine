@@ -170,28 +170,36 @@ impl<K: Eq + Hash + Clone, V> LruCache<K, V> {
     /// Updates the tracked byte budget, evicting least-recently-used entries if current usage exceeds it.
     pub fn set_max_bytes(&mut self, max_bytes: usize) {
         self.max_bytes = max_bytes;
-        if max_bytes == 0 {
-            self.clear();
-            return;
+        self.trim_to(max_bytes);
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+
+    /// Evicts least-recently-used entries until tracked bytes are at most `target_bytes` (or empty when
+    /// `target_bytes == 0`). Returns the number of tracked bytes freed.
+    pub fn trim_to(&mut self, target_bytes: usize) -> usize {
+        if self.entries.is_empty() || (target_bytes > 0 && self.bytes <= target_bytes) {
+            return 0;
         }
-        if self.bytes <= self.max_bytes {
-            return;
+        let before = self.bytes;
+        if target_bytes == 0 {
+            self.clear();
+            return before;
         }
         let mut order: Vec<(u64, K)> = self.entries.iter().map(|(k, v)| (v.last_used, k.clone())).collect();
         order.sort_unstable_by_key(|(used, _)| *used);
         for (_, key) in order {
-            if self.bytes <= self.max_bytes {
+            if self.bytes <= target_bytes {
                 break;
             }
             if let Some(removed) = self.entries.remove(&key) {
                 self.bytes = self.bytes.saturating_sub(removed.bytes);
             }
         }
-    }
-
-    pub fn clear(&mut self) {
-        self.entries.clear();
-        self.bytes = 0;
+        before.saturating_sub(self.bytes)
     }
 
     pub fn get<Q>(&mut self, key: &Q) -> Option<&V>
@@ -367,5 +375,32 @@ mod tests {
         cache.insert("zero", 4, 0);
         cache.insert("nonzero", 5, 16);
         assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn zero_byte_budget_disables_caching_and_trim_to_evicts_lru_first() {
+        let mut disabled = LruCache::with_budget(usize::MAX, 0);
+        disabled.insert("zero", 1, 0);
+        disabled.insert("nonzero", 2, 16);
+        assert!(disabled.is_empty());
+
+        let mut cache = LruCache::with_budget(usize::MAX, 1000);
+        cache.insert("a", 1, 300);
+        cache.insert("b", 2, 300);
+        cache.insert("c", 3, 300);
+        // Touch "a" so "b" is now least recently used.
+        assert_eq!(cache.get(&"a"), Some(&1));
+
+        let freed = cache.trim_to(600);
+        assert_eq!(freed, 300);
+        assert_eq!(cache.bytes(), 600);
+        assert_eq!(cache.get(&"b"), None);
+        assert_eq!(cache.get(&"a"), Some(&1));
+        assert_eq!(cache.get(&"c"), Some(&3));
+
+        // Trimming to 0 clears everything.
+        assert_eq!(cache.trim_to(0), 600);
+        assert!(cache.is_empty());
+        assert_eq!(cache.bytes(), 0);
     }
 }

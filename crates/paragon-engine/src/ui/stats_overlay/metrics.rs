@@ -26,6 +26,15 @@ pub(super) struct MetricsSnapshot {
     pub system_cpu_pct: Option<f32>,
 }
 
+/// Lightweight cross-platform GPU VRAM `(used_bytes, budget_bytes)` query used to evict cached
+/// textures under OS/driver VRAM pressure before `wgpu` hits out-of-memory errors (`#657`, `#658`).
+pub(crate) fn query_vram_budget(
+    render_device: Option<&RenderDevice>,
+    render_adapter: Option<&RenderAdapter>,
+) -> Option<(u64, u64)> {
+    platform::vram_budget(render_device, render_adapter)
+}
+
 /// Process and whole-device GPU memory sample.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct VramSample {
@@ -553,6 +562,19 @@ mod platform {
         classify_gpu_memory(device_type, dedicated, None, paragon_assets::cache::system_ram_bytes())
     }
 
+    pub(super) fn vram_budget(
+        render_device: Option<&RenderDevice>,
+        _render_adapter: Option<&RenderAdapter>,
+    ) -> Option<(u64, u64)> {
+        let dev = render_device?;
+        // SAFETY: `as_hal::<Metal>()` returns `None` when not on the Metal backend.
+        let hal_dev = unsafe { dev.wgpu_device().as_hal::<wgpu_hal::api::Metal>() }?;
+        let raw = hal_dev.raw_device();
+        let used = raw.currentAllocatedSize() as u64;
+        let budget = raw.recommendedMaxWorkingSetSize();
+        (budget > 0).then_some((used, budget))
+    }
+
     pub(super) fn memory_and_vram(
         gpu_state: &mut GpuSamplerState,
         render_device: Option<&RenderDevice>,
@@ -996,6 +1018,19 @@ mod platform {
         classify_gpu_memory(device_type, dedicated, shared, system_ram)
     }
 
+    pub(super) fn vram_budget(
+        render_device: Option<&RenderDevice>,
+        render_adapter: Option<&RenderAdapter>,
+    ) -> Option<(u64, u64)> {
+        if let Some(vk) = render_device.and_then(vulkan_vram_budget)
+            && vk.budget > 0
+        {
+            return Some((vk.process_used, vk.budget));
+        }
+        let dxgi = query_dxgi_vram(render_adapter)?;
+        (dxgi.budget > 0).then_some((dxgi.process_used, dxgi.budget))
+    }
+
     pub(super) fn memory_and_vram(
         gpu_state: &mut GpuSamplerState,
         render_device: Option<&RenderDevice>,
@@ -1367,6 +1402,22 @@ mod platform {
         classify_gpu_memory(device_type, dedicated, None, system_ram)
     }
 
+    pub(super) fn vram_budget(
+        render_device: Option<&RenderDevice>,
+        render_adapter: Option<&RenderAdapter>,
+    ) -> Option<(u64, u64)> {
+        if let Some(vk) = render_device.and_then(vulkan_vram_budget)
+            && vk.budget > 0
+        {
+            return Some((vk.process_used, vk.budget));
+        }
+        let wanted_ids = render_adapter.map(|a| {
+            let info = a.get_info();
+            (info.vendor, info.device)
+        });
+        sysfs_device_vram(wanted_ids, false)
+    }
+
     pub(super) fn memory_and_vram(
         gpu_state: &mut GpuSamplerState,
         render_device: Option<&RenderDevice>,
@@ -1493,6 +1544,13 @@ mod platform {
             None,
             paragon_assets::cache::system_ram_bytes(),
         )
+    }
+
+    pub(super) fn vram_budget(
+        _render_device: Option<&RenderDevice>,
+        _render_adapter: Option<&RenderAdapter>,
+    ) -> Option<(u64, u64)> {
+        None
     }
 
     pub(super) fn memory_and_vram(

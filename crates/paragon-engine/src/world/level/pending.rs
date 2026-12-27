@@ -12,21 +12,25 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 /// Per-frame limits for draining completed background assets during live gameplay so streaming
-/// textures and clips never cause a single-frame upload hitch.
+/// textures and clips never cause a single-frame upload hitch or `wgpu` staging-memory spike.
 const POLL_BUDGET: Duration = Duration::from_millis(5);
 const POLL_MAX_IMAGES_PER_FRAME: usize = 48;
+const POLL_MAX_IMAGE_BYTES_PER_FRAME: usize = 16 * 1024 * 1024;
 const POLL_MAX_CLIPS_PER_FRAME: usize = 96;
 
 /// Higher per-frame limits while an opaque loading screen covers the 3D scene (`LoadScreen::loading_in_progress`),
-/// keeping the 30 Hz loading spinner smooth while draining ready assets without artificial frame throttling.
+/// keeping the 30 Hz loading spinner smooth while bounding simultaneous `wgpu::Queue::write_texture` staging buffers
+/// (`#657`, `#658`).
 const LOAD_POLL_BUDGET: Duration = Duration::from_millis(16);
 const LOAD_POLL_MAX_IMAGES_PER_FRAME: usize = 256;
+const LOAD_POLL_MAX_IMAGE_BYTES_PER_FRAME: usize = 32 * 1024 * 1024;
 const LOAD_POLL_MAX_CLIPS_PER_FRAME: usize = 512;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PollLimits {
     pub(crate) budget: Duration,
     pub(crate) max_images: usize,
+    pub(crate) max_image_bytes: usize,
     pub(crate) max_clips: usize,
 }
 
@@ -34,6 +38,7 @@ impl PollLimits {
     const GAMEPLAY: Self = Self {
         budget: POLL_BUDGET,
         max_images: POLL_MAX_IMAGES_PER_FRAME,
+        max_image_bytes: POLL_MAX_IMAGE_BYTES_PER_FRAME,
         max_clips: POLL_MAX_CLIPS_PER_FRAME,
     };
 
@@ -41,6 +46,7 @@ impl PollLimits {
         Self {
             budget: (delta / 4).clamp(LOAD_POLL_BUDGET, Duration::from_millis(40)),
             max_images: LOAD_POLL_MAX_IMAGES_PER_FRAME,
+            max_image_bytes: LOAD_POLL_MAX_IMAGE_BYTES_PER_FRAME,
             max_clips: LOAD_POLL_MAX_CLIPS_PER_FRAME,
         }
     }
@@ -110,23 +116,29 @@ impl PendingAssets {
 
     /// Drain completed background tasks into Bevy's asset stores without blocking, bounded by a
     /// per-frame time/item budget (always guaranteeing at least one ready item drains per frame).
+    /// Returns total image bytes inserted into `Assets<Image>` this frame.
     pub(crate) fn poll(
         &mut self,
         images: &mut Assets<Image>,
         picture_stats: &mut PictureStats,
         clips: &mut Assets<AnimationClip>,
         limits: PollLimits,
-    ) {
+    ) -> usize {
         let started = Instant::now();
         let mut drained_images = 0usize;
+        let mut drained_image_bytes = 0usize;
         let mut i = 0;
         while i < self.pictures.len() {
-            if drained_images >= limits.max_images || (drained_images > 0 && started.elapsed() >= limits.budget) {
+            if drained_images >= limits.max_images
+                || (drained_images > 0
+                    && (drained_image_bytes >= limits.max_image_bytes || started.elapsed() >= limits.budget))
+            {
                 break;
             }
             if let Some(made) = self.pictures[i].task.try_take() {
                 let pending = self.pictures.swap_remove(i);
-                put_pictures(images, picture_stats, &pending.handles, pending.cache_key, made);
+                let bytes = put_pictures(images, picture_stats, &pending.handles, pending.cache_key, made);
+                drained_image_bytes = drained_image_bytes.saturating_add(bytes);
                 drained_images += 1;
             } else {
                 i += 1;
@@ -156,11 +168,17 @@ impl PendingAssets {
                 }
             }
         }
+        drained_image_bytes
     }
 }
 
+/// Trigger a live VRAM-pressure check after every `64 MiB` of newly drained texture data so
+/// heavy load screens cannot outpace eviction while idle/light frames do zero driver queries.
+const VRAM_PRESSURE_CHECK_BYTES: usize = 64 * 1024 * 1024;
+
 /// Non-blockingly drains completed pool textures and animation clips into Bevy assets every frame,
 /// including while an [`crate::world::transition::ActiveLoad`] or loading screen is active.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn poll_pending_assets(
     mut pending: ResMut<PendingAssets>,
     time: Res<Time<Real>>,
@@ -168,6 +186,9 @@ pub(crate) fn poll_pending_assets(
     mut images: Option<ResMut<Assets<Image>>>,
     mut picture_stats: Option<ResMut<PictureStats>>,
     mut clips: Option<ResMut<Assets<AnimationClip>>>,
+    render_device: Option<Res<bevy::render::renderer::RenderDevice>>,
+    render_adapter: Option<Res<bevy::render::renderer::RenderAdapter>>,
+    mut bytes_since_pressure_check: Local<usize>,
 ) {
     if pending.is_empty() {
         return;
@@ -187,7 +208,16 @@ pub(crate) fn poll_pending_assets(
     } else {
         PollLimits::GAMEPLAY
     };
-    pending.poll(images, picture_stats, clips, limits);
+    let drained_bytes = pending.poll(images, picture_stats, clips, limits);
+    if picture_stats.cache_usage().0 == 0 {
+        *bytes_since_pressure_check = 0;
+    } else if drained_bytes > 0 {
+        *bytes_since_pressure_check = bytes_since_pressure_check.saturating_add(drained_bytes);
+        if *bytes_since_pressure_check >= VRAM_PRESSURE_CHECK_BYTES {
+            *bytes_since_pressure_check = 0;
+            picture_stats.evict_under_pressure(render_device.as_deref(), render_adapter.as_deref());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -239,5 +269,72 @@ mod tests {
         pending.poll(&mut images, &mut stats, &mut clips, PollLimits::GAMEPLAY);
         assert!(images.get(&stale_handle).is_none());
         assert!(clips.get(&stale_clip).is_none());
+    }
+
+    #[test]
+    fn poll_caps_image_upload_bytes_per_frame_while_guaranteeing_progress() {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+
+        let make_image = |side: u32| {
+            Image::new(
+                Extent3d {
+                    width: side,
+                    height: side,
+                    depth_or_array_layers: 1,
+                },
+                TextureDimension::D2,
+                vec![0u8; (side * side * 4) as usize],
+                TextureFormat::Rgba8Unorm,
+                RenderAssetUsages::RENDER_WORLD,
+            )
+        };
+
+        let mut images = Assets::<Image>::default();
+        let mut stats = PictureStats::default();
+        let mut clips = Assets::<AnimationClip>::default();
+        let mut pending = PendingAssets::default();
+
+        // Three 512x512 RGBA8 images (1 MiB each) under a 1.5 MiB per-frame cap:
+        // frame 1 drains 2 (2 MiB >= 1.5 MiB cap), deferring the 3rd to frame 2.
+        let handles: Vec<_> = (0..3)
+            .map(|_| {
+                let handle = images.reserve_handle();
+                pending.push_pictures([Pending {
+                    handles: vec![handle.clone()],
+                    cache_key: None,
+                    task: Work::Done(Ok(vec![make_image(512)])),
+                }]);
+                handle
+            })
+            .collect();
+
+        let limits = PollLimits {
+            budget: Duration::from_secs(5),
+            max_images: 100,
+            max_image_bytes: 1536 * 1024,
+            max_clips: 100,
+        };
+        pending.poll(&mut images, &mut stats, &mut clips, limits);
+        assert_eq!(
+            pending.remaining(),
+            1,
+            "byte cap must defer remaining images to next frame"
+        );
+
+        pending.poll(&mut images, &mut stats, &mut clips, limits);
+        assert!(pending.is_empty());
+        assert!(handles.iter().all(|h| images.get(h).is_some()));
+
+        // A single image larger than `max_image_bytes` must still drain (never livelock).
+        let huge = images.reserve_handle();
+        pending.push_pictures([Pending {
+            handles: vec![huge.clone()],
+            cache_key: None,
+            task: Work::Done(Ok(vec![make_image(1024)])),
+        }]);
+        pending.poll(&mut images, &mut stats, &mut clips, limits);
+        assert!(pending.is_empty());
+        assert!(images.get(&huge).is_some());
     }
 }

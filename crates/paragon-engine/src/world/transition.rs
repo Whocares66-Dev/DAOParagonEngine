@@ -991,6 +991,15 @@ pub(crate) fn despawn_level(world: &mut World) {
     if let Some(mut pending) = world.get_resource_mut::<crate::world::level::pending::PendingAssets>() {
         pending.advance_generation();
     }
+    if world.contains_resource::<crate::world::level::pictures::PictureStats>() {
+        world.resource_scope(
+            |world, mut pictures: Mut<crate::world::level::pictures::PictureStats>| {
+                let device = world.get_resource::<bevy::render::renderer::RenderDevice>();
+                let adapter = world.get_resource::<bevy::render::renderer::RenderAdapter>();
+                pictures.evict_under_pressure(device, adapter);
+            },
+        );
+    }
     if world.contains_resource::<crate::audio::creature_sound::ClipNames>() {
         world.resource_scope(|world, mut names: Mut<crate::audio::creature_sound::ClipNames>| {
             if let Some(assets) = world.get_resource::<Assets<AnimationClip>>() {

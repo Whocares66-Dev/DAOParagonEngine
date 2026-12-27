@@ -44,14 +44,27 @@ use crate::ui::stats_overlay::{GpuMemory, query_active_gpu_memory};
 const MIN_TEXTURE_CACHE_BYTES: usize = 256 * 1024 * 1024;
 const DEFAULT_TEXTURE_CACHE_BYTES: usize = 1024 * 1024 * 1024;
 const MAX_TEXTURE_CACHE_BYTES: usize = 8 * 1024 * 1024 * 1024;
+/// Dedicated GPUs at or below 4 GiB disable cross-load texture retention so previous-area textures
+/// never compete with the active area or shadow maps for scarce VRAM (`#657`, `#658`).
+const MIN_DEDICATED_VRAM_FOR_CACHE: u64 = 4 * 1024 * 1024 * 1024;
+/// Unified-memory systems at or below 8 GiB total RAM likewise disable cross-load texture retention.
+const MIN_UNIFIED_RAM_FOR_CACHE: u64 = 8 * 1024 * 1024 * 1024;
+
+/// VRAM usage thresholds (percentage of OS/driver budget) for proactive cross-load cache eviction.
+const VRAM_PRESSURE_TRIM_PCT: u128 = 75;
+const VRAM_PRESSURE_CLEAR_PCT: u128 = 85;
 
 /// Computes the GPU texture cache budget from detected GPU memory:
-/// - Dedicated VRAM: `25%` (`vram / 4`), e.g. 4 GiB → 1 GiB, 8 GiB → 2 GiB, 24 GiB → 6 GiB, 32+ GiB → 8 GiB.
-/// - Unified RAM: `12.5%` (`ram / 8`), e.g. 8 GiB → 1 GiB, 16 GiB → 2 GiB, 64 GiB → 8 GiB.
+/// - Dedicated VRAM `<= 4 GiB`: `0` (disabled — active area materials still own their handles).
+/// - Dedicated VRAM `> 4 GiB`: `25%` (`vram / 4`), e.g. 6 GiB → 1.5 GiB, 8 GiB → 2 GiB, 24 GiB → 6 GiB, 32+ GiB → 8 GiB.
+/// - Unified RAM `<= 8 GiB`: `0` (disabled).
+/// - Unified RAM `> 8 GiB`: `12.5%` (`ram / 8`), e.g. 16 GiB → 2 GiB, 64 GiB → 8 GiB.
 ///
-/// Clamped to `[256 MiB, 8 GiB]`, falling back to `1 GiB` if memory cannot be queried.
+/// Non-zero budgets are clamped to `[256 MiB, 8 GiB]`, falling back to `1 GiB` if memory cannot be queried.
 fn budget_for_gpu_memory(memory: Option<GpuMemory>) -> usize {
     let (bytes, divisor) = match memory {
+        Some(GpuMemory::Dedicated(v)) if v <= MIN_DEDICATED_VRAM_FOR_CACHE => return 0,
+        Some(GpuMemory::Unified(v)) if v <= MIN_UNIFIED_RAM_FOR_CACHE => return 0,
         Some(GpuMemory::Dedicated(v)) => (Some(v), 4),
         Some(GpuMemory::Unified(v)) => (Some(v), 8),
         None => (None, 4),
@@ -65,6 +78,23 @@ fn budget_for_gpu_memory(memory: Option<GpuMemory>) -> usize {
     )
 }
 
+/// Target cross-load cache byte size under live VRAM pressure (`None` when VRAM is healthy):
+/// - `>= 85%` of budget: evict all (`Some(0)`), dropping unused previous-area textures immediately.
+/// - `>= 75%` of budget: trim oldest half (`Some(cache_bytes / 2)`).
+fn pressure_target_bytes(used_vram: u64, budget_vram: u64, cache_bytes: usize) -> Option<usize> {
+    if budget_vram == 0 || cache_bytes == 0 {
+        return None;
+    }
+    let used_pct_num = u128::from(used_vram) * 100;
+    let budget = u128::from(budget_vram);
+    if used_pct_num >= budget * VRAM_PRESSURE_CLEAR_PCT {
+        Some(0)
+    } else if used_pct_num >= budget * VRAM_PRESSURE_TRIM_PCT {
+        Some(cache_bytes / 2)
+    } else {
+        None
+    }
+}
 /// Cache key for immutable level/figure textures retained across area loads.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum TextureKey {
@@ -179,6 +209,42 @@ impl PictureStats {
         self.cache.clear();
     }
 
+    /// Evicts least-recently-used cross-load texture handles down to `target_bytes`, returning freed bytes.
+    /// Active area materials hold their own strong `Handle<Image>` references, so only unreferenced
+    /// textures from previous areas are released from `Assets<Image>` / VRAM.
+    pub(crate) fn trim_to(&mut self, target_bytes: usize) -> usize {
+        self.cache.trim_to(target_bytes)
+    }
+
+    /// Queries live OS/driver VRAM budget and evicts stale cached textures if usage is high (`>= 75%`
+    /// halves the cache; `>= 85%` clears it completely). Returns the number of cached bytes evicted.
+    pub(crate) fn evict_under_pressure(
+        &mut self,
+        render_device: Option<&bevy::render::renderer::RenderDevice>,
+        render_adapter: Option<&bevy::render::renderer::RenderAdapter>,
+    ) -> usize {
+        if self.cache.is_empty() {
+            return 0;
+        }
+        let Some((used, budget)) = crate::ui::stats_overlay::query_vram_budget(render_device, render_adapter) else {
+            return 0;
+        };
+        let Some(target) = pressure_target_bytes(used, budget, self.cache.bytes()) else {
+            return 0;
+        };
+        let evicted = self.trim_to(target);
+        if evicted > 0 {
+            const MIB: u64 = 1024 * 1024;
+            info!(
+                "evicted {} MiB from texture cache under VRAM pressure ({} / {} MiB)",
+                evicted / (MIB as usize),
+                used / MIB,
+                budget / MIB,
+            );
+        }
+        evicted
+    }
+
     /// Reads and caches a texture synchronously in the cross-load LRU cache.
     pub(crate) fn load_image(
         &mut self,
@@ -258,14 +324,14 @@ impl FaceBake {
 }
 
 /// A figure's tinted bake (convert.rs), in sRGB.
-fn baked(install: &Index, face: FaceBake, look: &convert::FaceLook) -> Result<Image, String> {
+fn baked(install: &Index, face: FaceBake, look: &convert::FaceLook, mip_skip: u32) -> Result<Image, String> {
     let _phase = paragon_assets::profile::phase("tinted bake (pool)");
     let read = |file: &str| install.read(file).map_err(|e| e.to_string());
     let optional = |f: Option<String>| f.and_then(|f| read(&f).ok());
     let (age, stubble, tattoo) = (optional(face.age), optional(face.stubble), optional(face.tattoo));
     let emotions = face.emotions.map(optional);
     let (diffuse, mask) = (read(&face.diffuse)?, read(&face.mask)?);
-    convert::tinted_face(
+    convert::tinted_face_with_mip_skip(
         &convert::FaceTextures {
             diffuse: &diffuse,
             mask: &mask,
@@ -275,6 +341,7 @@ fn baked(install: &Index, face: FaceBake, look: &convert::FaceLook) -> Result<Im
             tattoo: tattoo.as_deref(),
         },
         look,
+        mip_skip,
     )
     .map_err(|e| e.to_string())
 }
@@ -360,7 +427,8 @@ pub(super) fn put_pictures(
     handles: &[Handle<Image>],
     cache_key: Option<TextureKey>,
     made: Result<Vec<Image>, String>,
-) {
+) -> usize {
+    let mut total_bytes = 0usize;
     match made {
         Ok(made) if made.len() == handles.len() => {
             let mut cache_key = cache_key;
@@ -369,6 +437,7 @@ pub(super) fn put_pictures(
                     stats.record(&image);
                 }
                 let bytes = image_bytes(&image);
+                total_bytes = total_bytes.saturating_add(bytes);
                 let _ = images.insert(handle.id(), image);
                 if let Some(key) = cache_key.take() {
                     stats.insert_cached(key, handle.clone(), bytes);
@@ -385,10 +454,12 @@ pub(super) fn put_pictures(
                     bevy::render::render_resource::TextureFormat::Rgba8Unorm,
                     RenderAssetUsages::RENDER_WORLD,
                 );
+                total_bytes = total_bytes.saturating_add(image_bytes(&black));
                 let _ = images.insert(handle.id(), black);
             }
         }
     }
+    total_bytes
 }
 
 impl Loader<'_> {
@@ -588,12 +659,13 @@ impl Loader<'_> {
 
     /// A tinted sRGB bake made on the pool and retained in the bounded cross-load texture cache under `cache_key`.
     pub(super) fn bake(&mut self, cache_key: String, face: FaceBake, look: &convert::FaceLook) -> Handle<Image> {
-        let key = TextureKey::Bake(cache_key, paragon_assets::mip_skip());
+        let mip_skip = paragon_assets::mip_skip();
+        let key = TextureKey::Bake(cache_key, mip_skip);
         if let Some(hit) = self.picture_stats.get_cached(&key) {
             return hit;
         }
         let look = look.clone();
-        self.later(Some(key), move |install| baked(install, face, &look))
+        self.later(Some(key), move |install| baked(install, face, &look, mip_skip))
     }
 }
 
@@ -654,7 +726,7 @@ fn read_image_sampled(
         } else {
             TextureFormat::Rgba8Unorm
         };
-        let mut image = convert::with_mips(&picture, format, srgb, |_| {});
+        let mut image = convert::with_mips_skipped(&picture, format, srgb, mip_skip, |_| {});
         image.sampler = picture_sampler(sampler);
         return Ok(image);
     }
@@ -919,12 +991,14 @@ mod tests {
         const MIB: usize = 1024 * 1024;
         const GIB: u64 = 1024 * 1024 * 1024;
         assert_eq!(budget_for_gpu_memory(None), 1024 * MIB);
-        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(GIB))), 256 * MIB);
-        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(4 * GIB))), 1024 * MIB);
+        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(GIB))), 0);
+        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(4 * GIB))), 0);
+        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(6 * GIB))), 1536 * MIB);
         assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(8 * GIB))), 2048 * MIB);
         assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(24 * GIB))), 6144 * MIB);
         assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(48 * GIB))), 8192 * MIB);
-        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Unified(8 * GIB))), 1024 * MIB);
+        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Unified(8 * GIB))), 0);
+        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Unified(16 * GIB))), 2048 * MIB);
         assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Unified(64 * GIB))), 8192 * MIB);
     }
 
@@ -946,10 +1020,10 @@ mod tests {
             Some(2048 * MIB)
         );
         assert_eq!(
-            auto.apply_gpu_memory_budget(Some(GpuMemory::Dedicated(2 * GIB))),
-            Some(512 * MIB)
+            auto.apply_gpu_memory_budget(Some(GpuMemory::Dedicated(4 * GIB))),
+            Some(0)
         );
-        assert_eq!(auto.cache_usage().1, 512 * MIB);
+        assert_eq!(auto.cache_usage().1, 0);
 
         let mut overridden = PictureStats::new(Some(384), false);
         assert_eq!(overridden.cache_usage().1, 384 * MIB);
@@ -977,8 +1051,8 @@ mod tests {
         app.world_mut().run_schedule(PreStartup);
         let budget = app.world().resource::<PictureStats>().cache_usage().1;
         assert!(
-            (256 * MIB..=8192 * MIB).contains(&budget),
-            "auto-configured budget {budget} outside clamped bounds"
+            budget == 0 || (256 * MIB..=8192 * MIB).contains(&budget),
+            "auto-configured budget {budget} outside expected bounds"
         );
 
         let mut override_app = App::new();
@@ -990,6 +1064,20 @@ mod tests {
             override_app.world().resource::<PictureStats>().cache_usage().1,
             128 * MIB
         );
+    }
+
+    #[test]
+    fn vram_pressure_thresholds_trim_half_at_75_pct_and_clear_at_85_pct() {
+        use super::pressure_target_bytes;
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let cache = 1000;
+        assert_eq!(pressure_target_bytes(0, 0, cache), None);
+        assert_eq!(pressure_target_bytes(8 * GIB, 8 * GIB, 0), None);
+        assert_eq!(pressure_target_bytes(74, 100, cache), None);
+        assert_eq!(pressure_target_bytes(75, 100, cache), Some(500));
+        assert_eq!(pressure_target_bytes(84, 100, cache), Some(500));
+        assert_eq!(pressure_target_bytes(85, 100, cache), Some(0));
+        assert_eq!(pressure_target_bytes(100, 100, cache), Some(0));
     }
 
     #[test]

@@ -22,7 +22,7 @@ use paragon_types::options::{META_ENABLE_CONSOLE, META_SHOW_STATS, SECTION_DEBUG
 
 use crate::world::level::Install;
 use crate::world::level::pictures::PictureStats;
-pub(crate) use metrics::{GpuMemory, query_active_gpu_memory};
+pub(crate) use metrics::{GpuMemory, query_active_gpu_memory, query_vram_budget};
 use metrics::{MetricsSnapshot, SystemMetricsSampler};
 
 pub use paragon_types::options::{DEBUG_MOD_ID, KEY_ENABLE_CONSOLE, KEY_SHOW_STATS};

@@ -26,8 +26,13 @@ use fitting::fit;
 
 /// Unified shadow map side length in texels per cascade.
 pub const SHADOW_MAP_SIZE: usize = 2048;
-/// Cube shadow map side length per face for indoor/night dynamic practical point lights.
+/// Cube shadow map side length per face for indoor/night dynamic practical point lights on High/Very High.
 pub const POINT_SHADOW_MAP_SIZE: usize = 1024;
+/// Reduced cube shadow map side length per face on Low/Medium graphics detail (`24 MiB` vs `96 MiB` for 4 lights).
+pub const POINT_SHADOW_MAP_SIZE_MEDIUM: usize = 512;
+/// Minimal `1×1` placeholder cube side when practical point-light shadows are inactive (matching
+/// Bevy's own `FallbackImage` `1×1×6` cube-array convention, vs `24 MiB` at `1024×1024`).
+pub const POINT_SHADOW_MAP_SIZE_OFF: usize = 1;
 /// Maximum number of concurrent shadow-casting indoor/night practical point lights.
 const MAX_PRACTICAL_SHADOW_LIGHTS: usize = 4;
 /// Minimum separation (metres) between selected shadow-casting practical lights so paired flame
@@ -70,7 +75,7 @@ pub(crate) fn register(app: &mut App) {
         embedded_asset!(app, "shaders/dao_shadow.wesl");
     }
     app.insert_resource(PointLightShadowMap {
-        size: POINT_SHADOW_MAP_SIZE,
+        size: POINT_SHADOW_MAP_SIZE_OFF,
     })
     .add_systems(Startup, (read_quality, load_library).chain())
     .init_resource::<Reach>()
@@ -136,15 +141,37 @@ pub(crate) fn graphics_detail_from(options_file: Option<&std::path::Path>) -> i3
     paragon_core::rendering::shadow_maps::graphics_detail_of(&crate::ui::options::load_from(options_file))
 }
 
-fn read_quality(mut commands: Commands, settings: Option<Res<crate::settings::Settings>>) {
+/// Cube shadow map face resolution for the current graphics detail, real-time shadow setting, and
+/// whether the active level is eligible for practical point-light shadows (indoor or night/twilight).
+/// Daytime outdoor levels and disabled states use [`POINT_SHADOW_MAP_SIZE_OFF`] (`1×1`) so
+/// `bevy_pbr`'s mandatory placeholder cube does not reserve `24 MiB` of unused `Depth32Float` VRAM.
+pub(crate) fn point_shadow_map_size(quality: &ShadowMaps, realtime: bool, practical_eligible: bool) -> usize {
+    if quality.maps().is_none() || !realtime || !practical_eligible {
+        POINT_SHADOW_MAP_SIZE_OFF
+    } else if quality.detail() <= 1 {
+        POINT_SHADOW_MAP_SIZE_MEDIUM
+    } else {
+        POINT_SHADOW_MAP_SIZE
+    }
+}
+
+fn read_quality(
+    mut commands: Commands,
+    settings: Option<Res<crate::settings::Settings>>,
+    enhancements: Option<Res<crate::render::enhancements::GraphicsEnhancements>>,
+) {
     let options = crate::ui::options::load_from(settings.as_ref().and_then(|s| s.options_file.as_deref()));
     let quality = Quality(ShadowMaps::at_start(&options));
+    let realtime = enhancements.as_deref().is_none_or(|e| e.realtime_shadows);
+    let point_size = point_shadow_map_size(&quality.0, realtime, true);
     info!(
-        "sun shadow maps: enabled={} ({} cascades @ {}x{})",
+        "sun shadow maps: enabled={} ({} cascades @ {}x{}, point {}x{})",
         quality.0.maps().is_some(),
         CASCADE_BOUNDS.len(),
         SHADOW_MAP_SIZE,
         SHADOW_MAP_SIZE,
+        point_size,
+        point_size,
     );
     commands.insert_resource(quality);
 }
@@ -868,7 +895,9 @@ fn far_reach(
 fn apply(
     quality: Res<Quality>,
     enhancements: Option<Res<crate::render::enhancements::GraphicsEnhancements>>,
+    lights: Option<Res<crate::world::level::lights::LevelLights>>,
     mut map: ResMut<DirectionalLightShadowMap>,
+    mut point_map: Option<ResMut<PointLightShadowMap>>,
     mut suns: Query<(&mut DirectionalLight, Ref<VanillaSun>)>,
 ) {
     let enabled = quality.0.maps().is_some();
@@ -895,6 +924,13 @@ fn apply(
     };
     if map.size != size {
         map.size = size;
+    }
+    if let Some(point_map) = point_map.as_deref_mut() {
+        let eligible = practical_point_shadows_eligible(lights.as_deref());
+        let point_size = point_shadow_map_size(&quality.0, realtime, eligible);
+        if point_map.size != point_size {
+            point_map.size = point_size;
+        }
     }
 }
 

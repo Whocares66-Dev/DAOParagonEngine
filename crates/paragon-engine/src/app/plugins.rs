@@ -75,6 +75,11 @@ pub(super) fn add_engine_plugins(app: &mut App) {
                     // SDK's validation layer where one is installed: its memory grew about 220 MB a minute standing in
                     // one area at 1920x1200, 15.9 GB within the hour (#615).
                     instance_flags: bevy::render::settings::InstanceFlags::empty().with_env(),
+                    // wgpu's default `MemoryHints::Performance` asks Vulkan/DX12 (`gpu-allocator`) for 128–256 MiB
+                    // contiguous device slabs and 64–128 MiB host slabs with no smaller-block retry on OOM, causing
+                    // premature `VK_ERROR_OUT_OF_DEVICE_MEMORY` crashes on area/save loads (#657, #658). `MemoryUsage`
+                    // uses 8–64 MiB device / 4–32 MiB host slabs with zero steady-state render overhead (no-op on Metal).
+                    memory_hints: bevy::render::settings::MemoryHints::MemoryUsage,
                     ..default()
                 }
                 .into(),

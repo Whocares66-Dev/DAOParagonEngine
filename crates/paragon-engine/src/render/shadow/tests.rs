@@ -1419,3 +1419,89 @@ fn a_rooms_shadow_way_falls_back_from_the_game_vector_to_the_direction() {
 fn bytes_that_are_no_room_give_no_dynamic_shadow() {
     assert_eq!(dyn_shadow_of(b"not a gff4"), None);
 }
+
+#[test]
+fn point_shadow_map_resolution_scales_with_graphics_detail_and_realtime_shadows() {
+    use crate::world::level::lights::LevelLights;
+    use paragon_core::rendering::lights::sun::{LayoutSun, SceneLayout};
+
+    let mut app = App::new();
+    app.insert_resource(Quality(ShadowMaps::default()))
+        .insert_resource(crate::render::enhancements::GraphicsEnhancements {
+            realtime_shadows: true,
+            ..default()
+        })
+        .insert_resource(DirectionalLightShadowMap { size: SIDE })
+        .insert_resource(PointLightShadowMap {
+            size: POINT_SHADOW_MAP_SIZE,
+        })
+        .add_systems(Update, apply);
+
+    // Without a loaded level (title screen / menu), placeholder stays at 1x1.
+    app.update();
+    assert_eq!(
+        app.world().resource::<PointLightShadowMap>().size,
+        POINT_SHADOW_MAP_SIZE_OFF
+    );
+
+    // Indoor / night level (sun colour == 0) enables practical point shadows scaled by detail.
+    app.insert_resource(LevelLights::of_fills(Vec::new(), 3));
+
+    // Very High (3) and High (2) use full 1024x1024 cube faces.
+    for detail in [3, 2] {
+        app.world_mut()
+            .resource_mut::<Quality>()
+            .0
+            .set_graphics_detail_level(detail);
+        app.update();
+        assert_eq!(
+            app.world().resource::<PointLightShadowMap>().size,
+            POINT_SHADOW_MAP_SIZE,
+            "detail {detail}"
+        );
+    }
+
+    // Medium (1) drops to 512x512 (72 MiB saved across 4 practical lights).
+    app.world_mut().resource_mut::<Quality>().0.set_graphics_detail_level(1);
+    app.update();
+    assert_eq!(
+        app.world().resource::<PointLightShadowMap>().size,
+        POINT_SHADOW_MAP_SIZE_MEDIUM
+    );
+
+    // Low (0) disables shadows and shrinks the placeholder cube to 1x1.
+    app.world_mut().resource_mut::<Quality>().0.set_graphics_detail_level(0);
+    app.update();
+    assert_eq!(
+        app.world().resource::<PointLightShadowMap>().size,
+        POINT_SHADOW_MAP_SIZE_OFF
+    );
+
+    // Turning off Paragon real-time shadows also shrinks the placeholder cube even on Very High.
+    app.world_mut().resource_mut::<Quality>().0.set_graphics_detail_level(3);
+    app.world_mut()
+        .resource_mut::<crate::render::enhancements::GraphicsEnhancements>()
+        .realtime_shadows = false;
+    app.update();
+    assert_eq!(
+        app.world().resource::<PointLightShadowMap>().size,
+        POINT_SHADOW_MAP_SIZE_OFF
+    );
+
+    // Bright daytime outdoor level shrinks the unused placeholder cube to 1x1 even on Very High + real-time shadows.
+    app.world_mut()
+        .resource_mut::<crate::render::enhancements::GraphicsEnhancements>()
+        .realtime_shadows = true;
+    let daytime = SceneLayout::Terrain(LayoutSun {
+        direction: paragon_core::math::Vec3::new(0.0, 0.0, -1.0),
+        level_colour: [1.0, 1.0, 1.0, 1.0],
+        figure_colour: [1.0, 1.0, 1.0, 1.0],
+        occludable: true,
+    });
+    app.insert_resource(LevelLights::of_sun_subsets(daytime, vec![vec![-1]], &[], 3));
+    app.update();
+    assert_eq!(
+        app.world().resource::<PointLightShadowMap>().size,
+        POINT_SHADOW_MAP_SIZE_OFF
+    );
+}
