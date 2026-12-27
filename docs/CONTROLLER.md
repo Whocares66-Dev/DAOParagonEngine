@@ -77,6 +77,7 @@ Button labels below are shown as **Xbox / PlayStation**.
 - **D-Pad Down (Tactical Camera Toggle):** Vanilla console releases did not include PC's overhead tactical camera. Paragon maps **D-Pad Down** to toggle between overhead tactical view and over-the-shoulder view (with **LB / RB** smoothly panning to each party member without rotating while in tactical view).
 - **Right Stick Click / R3 (Reset Camera):** Smoothly eases the camera behind your controlled character so you can recenter at any time with a single click.
 
+- **Button names:** Tutorials and prompts name your controller's button (*RT* on Xbox, *R2* on PlayStation) in place of the PC's key.
 - **Options:** The Audio/Video tab adds the PC's display and graphics settings and Paragon's FPS limit, and a Paragon tab takes the place of the Online one.
 - **Downloadable Content:** The screen lists the content you have installed and turns it on and off.
 

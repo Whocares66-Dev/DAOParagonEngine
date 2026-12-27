@@ -42,6 +42,10 @@ impl Tree {
                 Cow::Owned(current) => std::mem::swap(current, &mut scratch),
             }
         }
+        // The console's screens name the controller's buttons, a party or none.
+        if self.controller.console_ui_active() {
+            text = Cow::Owned(self.controller.glyphs.name_buttons(text.into_owned()));
+        }
         // ExpandDesignerTag copies every tag back unchanged while there is no party.
         if self.partyless {
             return text.into_owned();
@@ -181,6 +185,27 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use crate::gui::tree::tests_support::named_tree;
+
+    /// With the console's screens up, a text's buttons and the keys a button stands in for are the controller's; the
+    /// rest, and every one on the PC's screens, are as the exe has them.
+    #[test]
+    fn the_consoles_screens_name_the_controllers_buttons() {
+        use crate::gui::controller::ControllerGlyphs;
+        let mut t = named_tree();
+        let bound = |key: &str| [key.to_owned(), String::new()];
+        t.keys.insert("ToggleInventory".into(), bound("I"));
+        t.keys.insert("QuickSave".into(), bound("F5"));
+        let text = "<RT/>, <InventoryKey/>, <QuickSaveKey/>";
+        assert_eq!(t.replace_designer_tags(text, &[], |_| None), "<RT/>, I, F5");
+        t.controller.active = true;
+        assert_eq!(t.replace_designer_tags(text, &[], |_| None), "<RT/>, I, F5");
+        t.controller.console_movies_available = true;
+        assert_eq!(t.replace_designer_tags(text, &[], |_| None), "RT, Back, F5");
+        t.controller.glyphs = ControllerGlyphs::PlayStation;
+        assert_eq!(t.replace_designer_tags(text, &[], |_| None), "R2, Select, F5");
+        t.partyless = true;
+        assert_eq!(t.replace_designer_tags("<RT/>", &[], |_| None), "R2");
+    }
 
     /// ExpandDesignerTag (0x0051D620): with no party (GetParty 0x005D57C0 null) every tag, a known one too, is copied
     /// back as it came (0x0051D667), before the switch.

@@ -33,8 +33,9 @@ impl ControllerGlyphs {
         }
     }
 
-    /// The name of the button a talk-table mark stands for (`<RT/>` is `RT`, or `R2` on a PlayStation controller).
-    /// `None` for any other mark.
+    /// The name of the button a talk-table mark stands for (`<RT/>` is `RT`, or `R2` on a PlayStation controller): the
+    /// console's own marks, and the PC's keys for what a button of Paragon's does or leads to (`input/controller.rs`;
+    /// docs/CONTROLLER.md). `None` for any other mark, a key with no such button among them.
     fn marked_button(self, mark: &str) -> Option<&'static str> {
         let (xbox, playstation) = match mark {
             "A" | "GUIInteractionEnter" => ("A", "Cross"),
@@ -53,6 +54,16 @@ impl ControllerGlyphs {
             "theDpad" => ("the D-pad", "the directional buttons"),
             "left" => ("left", "left"),
             "right" => ("right", "right"),
+            "PauseKey" => ("D-pad Up", "D-pad Up"),
+            "ZoomInMouse" | "ZoomOutMouse" => ("D-pad Down", "D-pad Down"),
+            "HighlightKey" => ("the left stick", "L3"),
+            "MainMenuKey" => ("Start", "Start"),
+            // The book, whose pages LT and RT turn.
+            "InventoryKey" | "JournalKey" | "AreaMapKey" | "CharacterRecordKey" | "SkillsKey" | "SpellsTalentsKey" => {
+                return self.marked_button("Back");
+            }
+            // The radial menu, which has the tactics and the party's orders.
+            "TacticsKey" | "HoldPositionsKey" => return self.marked_button("LT"),
             _ => return None,
         };
         Some(match self {
@@ -62,8 +73,9 @@ impl ControllerGlyphs {
     }
 
     /// `text` with the buttons its marks stand for (`Press <RT/> to access three additional battle menu slots.`). The
-    /// PC's exe has no case for them (`ExpandDesignerTag` 0x0051D620), and a movie's text drops a tag it does not know.
-    /// That the console's exe filled them in, and with a picture or a name, is inferred.
+    /// console's movies pass every text with a tag through `ReplaceDesignerTags` (`TextField.ProcessText`), but the PC's
+    /// exe has no case for the console's marks (`ExpandDesignerTag` 0x0051D620), and a text field drops a tag it does
+    /// not know. Whether the console's exe put a picture or a name there is not read (inferred: a name serves).
     pub fn name_buttons(self, text: String) -> String {
         if !text.contains("/>") {
             return text;
@@ -875,8 +887,11 @@ mod tests {
             "Press R2 to access three additional battle menu slots."
         );
         // Markup, and the marks the engine fills in itself, are left.
-        let other = "<b>a < b</b><br/><FirstName/> <A/>";
-        assert_eq!(named(ControllerGlyphs::Xbox, other), "<b>a < b</b><br/><FirstName/> A");
+        let other = "<b>a < b</b><br/><FirstName/> <QuickSaveKey/> <A/>";
+        assert_eq!(
+            named(ControllerGlyphs::Xbox, other),
+            "<b>a < b</b><br/><FirstName/> <QuickSaveKey/> A"
+        );
     }
 
     #[test]

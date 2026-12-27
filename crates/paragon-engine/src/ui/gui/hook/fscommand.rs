@@ -19,14 +19,6 @@ impl Hook {
                     id = paragon_core::gui::controller::pc_string(i);
                     self.talks.string(id)
                 });
-                let text = {
-                    let tree = self.tree.lock();
-                    if tree.controller.console_ui_active() {
-                        tree.controller.glyphs.name_buttons(text)
-                    } else {
-                        text
-                    }
-                };
                 // The options movie's labels of what Paragon does not act on say so.
                 let text = if self.movie == "optionsmenu" {
                     paragon_core::gui::panels::options::annotate(id, text)
