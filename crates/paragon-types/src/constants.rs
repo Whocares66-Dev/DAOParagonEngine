@@ -51,8 +51,10 @@ pub mod property {
     pub const MELEE_CRIT_CHANCE: i32 = 21;
     pub const RANGED_CRIT_CHANCE: i32 = 23;
     pub const MENTAL_RESISTANCE: i32 = 24;
+    pub const RANGED_AIM_SPEED: i32 = 24;
     pub const PHYSICAL_RESISTANCE: i32 = 25;
     pub const CURRENT_CLASS: i32 = 27;
+    pub const ATTACK_SPEED_MODIFIER: i32 = 31;
     pub const OFFHAND_DAMAGE: i32 = 49;
     pub const MAINHAND_DAMAGE: i32 = 50;
     pub const ARMOR_PENETRATION: i32 = 53;
@@ -82,11 +84,12 @@ pub mod table {
     pub const ABILITIES: i32 = 1;
     pub const APPEARANCE: i32 = 2;
     pub const RULES_CLASSES: i32 = 3;
-    pub const ITEMS: i32 = 4;
+    pub const ITEMS: i32 = 6;
     pub const PROPERTIES: i32 = 98;
     pub const ITEMSTATDEFINES: i32 = 109;
     pub const ITEMSTATS: i32 = 110;
     pub const SPELL_CONJURE_SPEEDS: i32 = 135;
+    pub const EFFECTS: i32 = 136;
 }
 
 /// `cla_data.gda` base class IDs.

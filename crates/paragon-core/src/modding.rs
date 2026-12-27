@@ -421,8 +421,31 @@ impl ModCoreEvents {
 
 use bevy_ecs::reflect::ReflectResource;
 
-/// Controls temporary effect aging, creature regeneration, and held spell conjures for mods that
-/// manage combat time (such as turn-based combat).
+/// Minimum delay (in milliseconds) for script timers (`DelayEvent` and `AreaOfEffect` destroy
+/// timers) to be paused onto the mod-controlled clock while [`EffectClockControl::is_held`] is
+/// active. Shorter delays (`< 1000 ms`) are sequencing hand-offs (e.g. shapeshifting, follow-up
+/// hit events) and stay on the world clock.
+pub const SCRIPT_TIMER_HOLD_MIN_MS: i64 = 1000;
+
+/// A delayed script or AoE-destroy event paused on [`EffectClockControl`] until its owner's
+/// (or the shared round) clock has advanced past `remaining_ms`.
+#[derive(Clone, Debug)]
+pub struct HeldScriptTimer {
+    pub to: u32,
+    pub caller: u32,
+    pub remaining_ms: i64,
+    pub queued: crate::scripting::events::Queued,
+}
+
+fn take_shared_delta_ms(seen_map: &mut HashMap<u32, u64>, shared_total_ms: u64, object: u32) -> u64 {
+    let seen = seen_map.entry(object).or_insert(0);
+    let delta = shared_total_ms.saturating_sub(*seen);
+    *seen = shared_total_ms;
+    delta
+}
+
+/// Controls temporary effect aging, creature regeneration, ability cooldowns, delayed script
+/// timers, and held spell conjures for mods that manage combat time (such as turn-based combat).
 #[derive(Resource, Default, Debug, bevy_reflect::Reflect)]
 #[reflect(Resource)]
 pub struct EffectClockControl {
@@ -434,19 +457,27 @@ pub struct EffectClockControl {
     #[reflect(ignore)]
     shared_seen_regen: HashMap<u32, u64>,
     #[reflect(ignore)]
+    shared_seen_cooldowns: HashMap<u32, u64>,
+    #[reflect(ignore)]
     own_effect_ms: HashMap<u32, u32>,
     #[reflect(ignore)]
     own_regen_ms: HashMap<u32, u32>,
+    /// `(holder, effect_step_ms, natural_ms)` cached for the active effect-aging pass.
     #[reflect(ignore)]
-    active_effect_step: Option<(u32, u32)>,
+    active_effect_step: Option<(u32, u32, u32)>,
     held_conjures: HashSet<u32>,
     #[reflect(ignore)]
     release_conjures: HashSet<u32>,
+    #[reflect(ignore)]
+    timers_captured: bool,
+    #[reflect(ignore)]
+    held_script_timers: Vec<HeldScriptTimer>,
 }
 
 impl EffectClockControl {
-    /// Holds or releases temporary effect aging and regeneration. Releasing clears all per-creature
-    /// clock assignments and held conjures.
+    /// Holds or releases temporary effect aging, regeneration, cooldown ticking, and delayed
+    /// script timers. Releasing clears all per-creature clock assignments and held conjures;
+    /// any held script timers are restored to `EventQueue` on the next sync.
     pub fn set_held(&mut self, held: bool) {
         if self.held == held {
             return;
@@ -455,9 +486,11 @@ impl EffectClockControl {
         self.shared_total_ms = 0;
         self.shared_seen_effects.clear();
         self.shared_seen_regen.clear();
+        self.shared_seen_cooldowns.clear();
         self.own_effect_ms.clear();
         self.own_regen_ms.clear();
         self.active_effect_step = None;
+        self.timers_captured = false;
         if !held {
             self.own_clocks.clear();
             self.held_conjures.clear();
@@ -480,6 +513,7 @@ impl EffectClockControl {
             self.own_regen_ms.remove(&object);
             self.shared_seen_effects.insert(object, self.shared_total_ms);
             self.shared_seen_regen.insert(object, self.shared_total_ms);
+            self.shared_seen_cooldowns.insert(object, self.shared_total_ms);
         }
     }
 
@@ -491,16 +525,31 @@ impl EffectClockControl {
     pub fn advance_shared_ms(&mut self, ms: u32) {
         if self.held && ms > 0 {
             self.shared_total_ms = self.shared_total_ms.saturating_add(u64::from(ms));
+            let step = i64::from(ms);
+            for timer in &mut self.held_script_timers {
+                if !self.own_clocks.contains(&timer.to) {
+                    timer.remaining_ms = timer.remaining_ms.saturating_sub(step);
+                }
+            }
         }
     }
 
-    /// Advances one creature's own clock (its temporary effects and regeneration) by `ms`.
+    /// Advances one creature's own clock (its temporary effects, regeneration, and held script
+    /// timers) by `ms`.
     pub fn advance_object_ms(&mut self, object: u32, ms: u32) {
         if self.held && ms > 0 {
             let eff = self.own_effect_ms.entry(object).or_default();
             *eff = eff.saturating_add(ms);
             let reg = self.own_regen_ms.entry(object).or_default();
             *reg = reg.saturating_add(ms);
+            if self.own_clocks.contains(&object) {
+                let step = i64::from(ms);
+                for timer in &mut self.held_script_timers {
+                    if timer.to == object {
+                        timer.remaining_ms = timer.remaining_ms.saturating_sub(step);
+                    }
+                }
+            }
         }
     }
 
@@ -508,7 +557,7 @@ impl EffectClockControl {
     /// any re-entrant [`crate::game::effects::age`] callbacks on the same holder.
     pub(crate) fn begin_holder_effect_step(&mut self, holder: u32, natural_ms: u32) -> u32 {
         let step = self.take_effect_step_ms(holder, natural_ms);
-        self.active_effect_step = Some((holder, step));
+        self.active_effect_step = Some((holder, step, natural_ms));
         step
     }
 
@@ -519,14 +568,30 @@ impl EffectClockControl {
             return natural_ms;
         }
         match self.active_effect_step {
-            Some((active, step)) if active == holder => step,
+            Some((active, step, _)) if active == holder => step,
             _ => 0,
+        }
+    }
+
+    /// Effect-aging step for a spell's conjure visual effect (`HELD_MARK != 0`): pauses while the
+    /// caster's conjure is held across turns, and ages in real time otherwise so conjure visuals
+    /// stay in sync with the conjure animation.
+    pub(crate) fn conjure_visual_step_ms(&self, holder: u32, natural_ms: u32) -> u32 {
+        if !self.held {
+            return natural_ms;
+        }
+        if self.held_conjures.contains(&holder) {
+            return 0;
+        }
+        match self.active_effect_step {
+            Some((active, _, cached_natural)) if active == holder => cached_natural,
+            _ => natural_ms,
         }
     }
 
     /// Ends the active effect-aging pass for `holder`.
     pub(crate) fn end_holder_effect_step(&mut self, holder: u32) {
-        if self.active_effect_step.is_some_and(|(active, _)| active == holder) {
+        if self.active_effect_step.is_some_and(|(active, _, _)| active == holder) {
             self.active_effect_step = None;
         }
     }
@@ -539,9 +604,7 @@ impl EffectClockControl {
         if self.own_clocks.contains(&holder) {
             return self.own_effect_ms.remove(&holder).unwrap_or(0);
         }
-        let seen = self.shared_seen_effects.entry(holder).or_insert(0);
-        let delta = self.shared_total_ms.saturating_sub(*seen);
-        *seen = self.shared_total_ms;
+        let delta = take_shared_delta_ms(&mut self.shared_seen_effects, self.shared_total_ms, holder);
         u32::try_from(delta).unwrap_or(u32::MAX)
     }
 
@@ -553,10 +616,67 @@ impl EffectClockControl {
         if self.own_clocks.contains(&creature) {
             return self.own_regen_ms.remove(&creature).unwrap_or(0) as f32;
         }
-        let seen = self.shared_seen_regen.entry(creature).or_insert(0);
-        let delta = self.shared_total_ms.saturating_sub(*seen);
-        *seen = self.shared_total_ms;
-        delta as f32
+        take_shared_delta_ms(&mut self.shared_seen_regen, self.shared_total_ms, creature) as f32
+    }
+
+    /// Computes the cooldown tick in seconds for `creature` during an update tick.
+    ///
+    /// Creatures on their own clock return `0.0` so real-time ticks never drain their cooldowns
+    /// (the mod advances them explicitly on turn clocks via `set_cooldown`). Bystanders not on an
+    /// own clock tick on the shared round clock.
+    pub(crate) fn take_cooldown_step_secs(&mut self, creature: u32, natural_secs: f32) -> f32 {
+        if !self.held {
+            return natural_secs;
+        }
+        if self.own_clocks.contains(&creature) {
+            return 0.0;
+        }
+        take_shared_delta_ms(&mut self.shared_seen_cooldowns, self.shared_total_ms, creature) as f32 / 1000.0
+    }
+
+    /// Keeps a bystander with no active cooldowns synced to `shared_total_ms` so a cooldown started
+    /// in a later round is not retroactively docked earlier rounds' elapsed time.
+    pub(crate) fn sync_shared_cooldown(&mut self, creature: u32) {
+        if self.held && !self.own_clocks.contains(&creature) {
+            self.shared_seen_cooldowns.insert(creature, self.shared_total_ms);
+        }
+    }
+
+    /// Parks a delayed script or AoE-destroy event while the clock is held.
+    pub(crate) fn hold_script_timer(&mut self, timer: HeldScriptTimer) {
+        self.held_script_timers.push(timer);
+    }
+
+    pub(crate) fn needs_timer_capture(&self) -> bool {
+        self.held && !self.timers_captured
+    }
+
+    pub(crate) fn mark_timers_captured(&mut self) {
+        self.timers_captured = true;
+    }
+
+    /// Removes and returns all held script timers whose countdown has reached `<= 0`.
+    pub(crate) fn take_due_script_timers(&mut self) -> Vec<HeldScriptTimer> {
+        let mut due = Vec::new();
+        let mut i = 0;
+        while i < self.held_script_timers.len() {
+            if self.held_script_timers[i].remaining_ms <= 0 {
+                due.push(self.held_script_timers.remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        due
+    }
+
+    /// Drains all held script timers (used when releasing the clock back to real time).
+    pub(crate) fn take_all_held_script_timers(&mut self) -> Vec<HeldScriptTimer> {
+        std::mem::take(&mut self.held_script_timers)
+    }
+
+    /// Read-only view of currently held script timers (for save serialization and tests).
+    pub fn held_script_timers(&self) -> &[HeldScriptTimer] {
+        &self.held_script_timers
     }
 
     /// Holds or releases a caster's spell conjure animation so it waits across turns until paid.
@@ -838,5 +958,118 @@ mod tests {
         }
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         assert_eq!(machine.stack(), &[Value::Int(99), Value::Int(42)]);
+    }
+
+    #[test]
+    fn effect_clock_freezes_own_clock_cooldowns_and_steps_bystanders_on_shared_clock() {
+        let mut clock = EffectClockControl::default();
+        assert_eq!(clock.take_cooldown_step_secs(10, 0.5), 0.5);
+
+        clock.set_held(true);
+        clock.set_own_clock(10, true);
+        assert_eq!(clock.take_cooldown_step_secs(10, 0.5), 0.0);
+        assert_eq!(clock.take_cooldown_step_secs(20, 0.5), 0.0);
+
+        // Even advancing object 10's own clock leaves cooldown stepping at 0.0 (mod drives
+        // combatant cooldowns explicitly via set_cooldown).
+        clock.advance_object_ms(10, 4000);
+        assert_eq!(clock.take_cooldown_step_secs(10, 0.5), 0.0);
+
+        // Bystander 20 ticks on the shared round clock; bystander 30 synced before round end
+        // does not get retroactively charged when it later acquires a cooldown.
+        clock.sync_shared_cooldown(30);
+        clock.advance_shared_ms(4000);
+        clock.sync_shared_cooldown(30);
+        assert_eq!(clock.take_cooldown_step_secs(20, 0.5), 4.0);
+        assert_eq!(clock.take_cooldown_step_secs(20, 0.5), 0.0);
+        assert_eq!(clock.take_cooldown_step_secs(30, 0.5), 0.0);
+
+        clock.set_held(false);
+        assert_eq!(clock.take_cooldown_step_secs(10, 0.25), 0.25);
+    }
+
+    #[test]
+    fn effect_clock_conjure_visual_step_follows_conjure_hold() {
+        let mut clock = EffectClockControl::default();
+        clock.set_held(true);
+        clock.set_own_clock(10, true);
+        clock.begin_holder_effect_step(10, 33);
+        // Active conjure (not held across turns) ages in real time.
+        assert_eq!(clock.conjure_visual_step_ms(10, 33), 33);
+        // Held conjure pauses its visual.
+        clock.set_conjure_held(10, true);
+        assert_eq!(clock.conjure_visual_step_ms(10, 33), 0);
+        // Releasing lets it age in real time again.
+        clock.set_conjure_held(10, false);
+        assert_eq!(clock.conjure_visual_step_ms(10, 33), 33);
+        clock.end_holder_effect_step(10);
+    }
+
+    #[test]
+    fn held_script_timers_respect_threshold_own_vs_shared_clock_and_restore_on_release() {
+        use crate::scripting::events::EventData;
+        use crate::world::state::object::ObjectType;
+
+        let mut world = World::default();
+        let fighter = world.hero();
+        let area = world.module();
+        let aoe = world.add(ObjectType::AreaOfEffect, "inferno", "", area, Vec3::ZERO);
+
+        // Pre-existing 3s timer queued before combat enters turn-based mode should be captured.
+        assert!(world.add_event_delta_time(fighter, 0, 3000, EventData::new(901), Some("dot".into())));
+
+        world.effect_clock_mut().set_held(true);
+        world.effect_clock_mut().set_own_clock(fighter, true);
+        world.sync_held_script_timers();
+
+        // Newly queued < 1000ms timer stays live in EventQueue; >= 1000ms timers are held.
+        assert!(world.add_event_delta_time(fighter, 0, 500, EventData::new(902), None));
+        assert!(world.add_event_delta_time(area, 0, 4000, EventData::new(903), Some("plot".into())));
+        assert!(world.add_event_delta_time(
+            aoe,
+            0,
+            8000,
+            crate::scripting::event_types::plain::event(crate::world::destroy::DESTROY_EVENT, fighter, aoe),
+            None,
+        ));
+        assert_eq!(world.queue_len(), 1, "only <1000ms event should remain on EventQueue");
+        assert_eq!(world.effect_clock().held_script_timers().len(), 3);
+
+        // Advancing world time alone must NOT fire any held timers.
+        world.advance_clock(60.0);
+        world.sync_held_script_timers();
+        assert_eq!(world.effect_clock().held_script_timers().len(), 3);
+
+        // Advancing shared clock 4000ms fires the area plot timer (4000ms) and reduces the AoE
+        // destroy timer (8000 -> 4000ms), while leaving the own-clock fighter timer untouched.
+        world.effect_clock_mut().advance_shared_ms(4000);
+        world.sync_held_script_timers();
+        assert_eq!(world.effect_clock().held_script_timers().len(), 2);
+        let due_events = world.pending_events();
+        assert!(
+            due_events
+                .iter()
+                .any(|&(to, q)| to == area && q.event.kind == 903 && q.script.as_deref() == Some("plot"))
+        );
+
+        // Advancing fighter's own clock 3000ms fires fighter's DoT timer.
+        world.effect_clock_mut().advance_object_ms(fighter, 3000);
+        world.sync_held_script_timers();
+        assert_eq!(world.effect_clock().held_script_timers().len(), 1);
+        assert!(
+            world
+                .pending_events()
+                .iter()
+                .any(|&(to, q)| to == fighter && q.event.kind == 901 && q.script.as_deref() == Some("dot"))
+        );
+
+        // Releasing the clock restores the remaining AoE destroy timer with 4000ms left.
+        let now = world.world_ms();
+        world.effect_clock_mut().set_held(false);
+        world.sync_held_script_timers();
+        assert!(world.effect_clock().held_script_timers().is_empty());
+        assert!(world.pending_events().iter().any(|&(to, q)| {
+            to == aoe && q.event.plain == Some(crate::world::destroy::DESTROY_EVENT) && q.at == now + 4000
+        }));
     }
 }

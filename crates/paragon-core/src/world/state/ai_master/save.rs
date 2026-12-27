@@ -65,7 +65,8 @@ impl World {
     /// ([`Self::insert_later`]) that pair's day and the milliseconds that make its count up, negative or a day's and
     /// more as the exe holds them.
     pub fn write_event_queue(&self) -> Vec<WrittenEvent<'_>> {
-        self.event_queue()
+        let mut out: Vec<WrittenEvent<'_>> = self
+            .event_queue()
             .0
             .iter()
             .map(|(to, q, caller, off)| {
@@ -84,7 +85,22 @@ impl World {
                     data: SAVED_DATA_EVENTS.contains(&id).then_some(q), // 0x0079BF10
                 }
             })
-            .collect()
+            .collect();
+        let now = self.world_ms();
+        for timer in self.effect_clock().held_script_timers() {
+            let id = timer.queued.event.plain.unwrap_or(SCRIPT_EVENT);
+            let at = now + timer.remaining_ms.max(0);
+            out.push(WrittenEvent {
+                script_template: id == SCRIPT_EVENT,
+                day: at.div_euclid(DAY_MS) as i32,
+                time: at.rem_euclid(DAY_MS) as i32,
+                caller: timer.caller,
+                target: timer.to,
+                id,
+                data: SAVED_DATA_EVENTS.contains(&id).then_some(&timer.queued),
+            });
+        }
+        out
     }
 
     /// `AIMaster::Load` (0x0064AAD0): a save's AI event list (field 0x40F6) read back element by element in file order,

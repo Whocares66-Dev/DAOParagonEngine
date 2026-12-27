@@ -322,6 +322,75 @@ impl World {
     /// event carries. A save writes it ([`Self::write_event_queue`]); the event's script is not told it
     /// (`CCObject::EventHandler` 0x00698A50 hands a script event's data alone to `RunEventScript` 0x00698960, and
     /// `GETEVENTCREATOR` 0x006582A0 reads the data's own +0x24).
+    /// Whether an event queued to `to` should be paused onto [`crate::modding::EffectClockControl`]
+    /// while combat time is held (script `DelayEvent`s and `AreaOfEffect` destroy timers).
+    fn is_holdable_script_timer(&self, to: u32, event: &EventData) -> bool {
+        match event.plain {
+            None | Some(NAMED_SCRIPT_EVENT) => true,
+            Some(destroy::DESTROY_EVENT) => self.get(to).is_some_and(|o| o.kind == ObjectType::AreaOfEffect),
+            Some(_) => false,
+        }
+    }
+
+    /// Synchronizes delayed script / AoE-destroy timers with [`crate::modding::EffectClockControl`]:
+    /// - When the clock first becomes held, captures existing queued timers `>= SCRIPT_TIMER_HOLD_MIN_MS`.
+    /// - While held, moves any timers whose countdown reached `<= 0` back onto `EventQueue` due now.
+    /// - When released (`!is_held()`), restores all remaining held timers to `EventQueue` with their
+    ///   remaining delay intact.
+    pub(crate) fn sync_held_script_timers(&mut self) {
+        if self.effect_clock().is_held() {
+            if self.effect_clock().needs_timer_capture() {
+                let now = self.world_ms();
+                let mut captured = Vec::new();
+                let queue = std::mem::take(&mut self.event_queue_mut().0);
+                let mut kept = std::collections::VecDeque::with_capacity(queue.len());
+                for entry in queue {
+                    let (to, queued, caller, off) = entry;
+                    let remaining = queued.at - now;
+                    if off.is_none()
+                        && remaining >= crate::modding::SCRIPT_TIMER_HOLD_MIN_MS
+                        && self.is_holdable_script_timer(to, &queued.event)
+                    {
+                        captured.push(crate::modding::HeldScriptTimer {
+                            to,
+                            caller,
+                            remaining_ms: remaining,
+                            queued,
+                        });
+                    } else {
+                        kept.push_back((to, queued, caller, off));
+                    }
+                }
+                self.event_queue_mut().0 = kept;
+                let clock = self.effect_clock_mut();
+                for timer in captured {
+                    clock.hold_script_timer(timer);
+                }
+                clock.mark_timers_captured();
+            }
+            let due = self.effect_clock_mut().take_due_script_timers();
+            let now = self.world_ms();
+            for timer in due {
+                let mut queued = timer.queued;
+                queued.at = now;
+                self.insert_now(timer.to, queued, timer.caller);
+            }
+        } else if !self.effect_clock().held_script_timers().is_empty() {
+            let held = self.effect_clock_mut().take_all_held_script_timers();
+            let now = self.world_ms();
+            for timer in held {
+                let delay = timer.remaining_ms.max(0);
+                let mut queued = timer.queued;
+                queued.at = now + delay;
+                if delay == 0 {
+                    self.insert_now(timer.to, queued, timer.caller);
+                } else {
+                    self.insert_later(timer.to, queued, timer.caller, None);
+                }
+            }
+        }
+    }
+
     pub fn add_event_delta_time_by(
         &mut self,
         caller: u32,
@@ -337,12 +406,27 @@ impl World {
         // WorldTimer::AddTime (0x00A35B90): the days and the milliseconds added to the world time now, a carry past a
         // day made into the day; as one count of milliseconds the sum is the same moment.
         let (day, time_of_day) = self.world_timer();
-        let at = i64::from(day) * DAY_MS + i64::from(time_of_day) + i64::from(days) * DAY_MS + i64::from(ms);
+        let delay_ms = i64::from(days) * DAY_MS + i64::from(ms);
+        let at = i64::from(day) * DAY_MS + i64::from(time_of_day) + delay_ms;
         // AddTime carries a day where the time of day and the delay's milliseconds, added as an unsigned count, are not
         // below a day (0x00A35BB1..0x00A35BB9), and takes a day's milliseconds off: a sum below 0 is such a count, so
         // the pair kept is the day after with milliseconds still below 0, a time CompareTimes (0x00A35BE0, its range
         // test first) orders against no other.
         let off = (i64::from(time_of_day) + i64::from(ms) < 0).then(|| day.wrapping_add(days).wrapping_add(1));
+        if off.is_none()
+            && self.effect_clock().is_held()
+            && delay_ms >= crate::modding::SCRIPT_TIMER_HOLD_MIN_MS
+            && self.is_holdable_script_timer(to, &event)
+        {
+            self.effect_clock_mut()
+                .hold_script_timer(crate::modding::HeldScriptTimer {
+                    to,
+                    caller,
+                    remaining_ms: delay_ms,
+                    queued: Queued { at, event, script },
+                });
+            return true;
+        }
         let queued = Queued { at, event, script };
         if ms == 0 {
             self.insert_now(to, queued, caller);

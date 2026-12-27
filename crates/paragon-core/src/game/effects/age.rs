@@ -73,14 +73,19 @@ pub(crate) fn age_area_effects(game: &mut Game<'_>, area: u32) {
     age_listed(game, area);
 }
 
+fn is_conjure_visual(e: &EffectData) -> bool {
+    e.kind == super::TYPE_VISUAL_EFFECT && e.engine.get(super::visuals::HELD_MARK) != 0
+}
+
 /// Every effect the holder lists, aged at its turn in list order ([`age_one`]); the walk takes each one off the list at
 /// once when its age says so (`EffectsManager::Update` 0x007A1500: `ForEachMatchingEffect` 0x0079F5D0 with no matcher).
 fn age_listed(game: &mut Game<'_>, holder: u32) {
-    let step = game
-        .world
-        .activity(holder)
-        .map(|o| o.timer.step_ms())
-        .map(|natural| game.world.effect_clock_mut().begin_holder_effect_step(holder, natural));
+    let steps = game.world.activity(holder).map(|o| o.timer.step_ms()).map(|natural| {
+        let clock = game.world.effect_clock_mut();
+        let step = clock.begin_holder_effect_step(holder, natural);
+        let conjure_step = clock.conjure_visual_step_ms(holder, natural);
+        (step, conjure_step)
+    });
     let data = game.tables;
     let Some(mut effects) = holder_effects_mut(game.world, holder) else {
         game.world.effect_clock_mut().end_holder_effect_step(holder);
@@ -99,10 +104,11 @@ fn age_listed(game: &mut Game<'_>, holder: u32) {
                 return false;
             }
         }
-        let Some(step) = step.filter(|_| e.duration_type == DURATION_TEMPORARY) else {
+        let Some((step, conjure_step)) = steps.filter(|_| e.duration_type == DURATION_TEMPORARY) else {
             return false;
         };
-        let elapsed = e.elapsed_after(step);
+        let effect_step = if is_conjure_visual(e) { conjure_step } else { step };
+        let elapsed = e.elapsed_after(effect_step);
         if elapsed >= e.duration_ms {
             return true;
         }
@@ -137,16 +143,23 @@ fn holder_effects_mut(world: &mut World, holder: u32) -> Option<Mut<'_, Effects>
 /// Not ported: the marker's step is not run for a marker this update has just ended (the exe tests no validity at
 /// 0x007A0BB1, so a temporary marker would have its visual made again as it ends); the markers the engine makes are
 /// innate (`AddInteractiveEffect` 0x0069B900) and never end here.
-fn holder_effect_step(world: &World, holder: u32) -> Option<u32> {
+fn holder_effect_step(world: &World, holder: u32, effect: &EffectData) -> Option<u32> {
     world.activity(holder).map(|o| {
-        world
-            .effect_clock()
-            .current_holder_effect_step(holder, o.timer.step_ms())
+        let natural = o.timer.step_ms();
+        if is_conjure_visual(effect) {
+            world.effect_clock().conjure_visual_step_ms(holder, natural)
+        } else {
+            world.effect_clock().current_holder_effect_step(holder, natural)
+        }
     })
 }
 
 pub(super) fn age_one(game: &mut Game<'_>, holder: u32, id: i32, at: usize) -> Walked {
-    let step = holder_effect_step(game.world, holder);
+    let step = game
+        .world
+        .effects(holder)
+        .and_then(|e| e.list.get(at))
+        .and_then(|e| holder_effect_step(game.world, holder, e));
     let Some(mut effects) = holder_effects_mut(game.world, holder) else {
         return Walked::Keep;
     };
@@ -192,7 +205,8 @@ pub(super) fn age_one(game: &mut Game<'_>, holder: u32, id: i32, at: usize) -> W
 /// Used for scripted and death effects, whose duration type is preserved when starting.
 pub(super) fn may_expire(world: &World, holder: u32, effect: &EffectData) -> bool {
     effect.duration_type == DURATION_TEMPORARY
-        && holder_effect_step(world, holder).is_some_and(|step| effect.elapsed_after(step) >= effect.duration_ms)
+        && holder_effect_step(world, holder, effect)
+            .is_some_and(|step| effect.elapsed_after(step) >= effect.duration_ms)
 }
 
 /// An effect's time.

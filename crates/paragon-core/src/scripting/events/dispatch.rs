@@ -60,6 +60,7 @@ pub(crate) fn dispatch_budgeted(world: &mut World, scripts: &mut dyn Scripts, da
     if !frame_drains(mode, stopped, world.world_held(), area_steps) {
         return world.take_delivered_now();
     }
+    world.sync_held_script_timers();
     // 0x0064AE33 `CMP byte [ESP+0x18], 0; JZ` (the mode-9 call and character creation's are unbudgeted); 0x0064AE4A
     // `CMP EAX, [0x00C0137C]; JBE` (more than 500 queued: unbudgeted); 0x0064AE65-0x0064AE76 the budget `n / 10 * 100 +
     // 1000`.

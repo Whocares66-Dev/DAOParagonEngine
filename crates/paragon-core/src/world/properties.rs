@@ -624,16 +624,25 @@ pub fn tick_cooldowns(world: &mut World, seconds: f32) {
     ecs.init_resource::<CooldownQuery>();
     ecs.resource_scope(|ecs, mut query: Mut<CooldownQuery>| {
         ecs.resource_scope(|ecs, slice: Mut<crate::ai::ai_slice::SliceState>| {
-            // Each tick only changes the owning creature's timers.
-            for (id, mut abilities, creature, model) in query.0.iter_mut(ecs) {
-                if creature.profile.combatant != 0 || abilities.cooldowns().entries().is_empty() {
-                    continue;
+            ecs.resource_scope(|ecs, mut clocks: Mut<crate::modding::EffectClockControl>| {
+                // Each tick only changes the owning creature's timers.
+                for (id, mut abilities, creature, model) in query.0.iter_mut(ecs) {
+                    if creature.profile.combatant != 0 {
+                        continue;
+                    }
+                    if abilities.cooldowns().entries().is_empty() {
+                        clocks.sync_shared_cooldown(id.0);
+                        continue;
+                    }
+                    let listed = model.is_some_and(|m| m.scene.listed());
+                    if let Some(dt) = slice.client_secs(id.0, listed, seconds) {
+                        let step = clocks.take_cooldown_step_secs(id.0, dt);
+                        if step > 0.0 {
+                            abilities.cooldowns_mut().tick(step);
+                        }
+                    }
                 }
-                let listed = model.is_some_and(|m| m.scene.listed());
-                if let Some(dt) = slice.client_secs(id.0, listed, seconds) {
-                    abilities.cooldowns_mut().tick(dt);
-                }
-            }
+            });
         });
     });
 }
