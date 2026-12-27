@@ -111,15 +111,17 @@ impl Tree {
             // The member's own bar lock (its party data's +0, LockQuickslotBar's flag; 0x0071AB10 registers it).
             ["Stats", "QuickbarLocked"] => Some(flag(m.quickbar_locked)),
             ["Stats", "QuickSlots", n] => {
-                let s = self.slots.get(index(n)?).filter(|_| selected);
+                let s = if selected { self.quick_slot(index(n)?) } else { None };
                 Some(s.map_or(0, |s| s.ability).to_string())
             }
-            ["Stats", "QuickSlots", n, tail @ ..] if selected => {
-                let s = self.slots.get(index(n)?)?;
-                Self::slot(s, tail)
-            }
+            ["Stats", "QuickSlots", n, tail @ ..] if selected => Self::slot(self.quick_slot(index(n)?)?, tail),
             _ => None,
         }
+    }
+
+    /// Slot `n` of the selected creature's `Stats.QuickSlots`: its bar's, or the open radial sub-wheel's.
+    pub fn quick_slot(&self, n: usize) -> Option<&Slot> {
+        self.controller.radial_slot(n).unwrap_or_else(|| self.slots.get(n))
     }
 
     /// A creature attribute mirror read (`Attributes.<id>`, `HeroicStats.<offset>`, `HeroicPartyStats.<offset>`).

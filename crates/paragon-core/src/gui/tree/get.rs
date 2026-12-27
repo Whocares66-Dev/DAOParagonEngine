@@ -38,13 +38,15 @@ impl Tree {
     fn text(&self, path: &str) -> Option<String> {
         // Console book movies (`gp_inventory`, `gp_characterrecord`, `gp_journal`, `gp_map`, `gp_abilities`)
         // do not write `GUI.SelectedBookPage` themselves; `gp_bookback.gfx`'s `NavBar` observes it to show,
-        // highlight, and animate LT/RT feedback for the active console Book tab.
+        // highlight, and animate LT/RT feedback for the active console Book tab. The loot window (`gp_container.gfx`),
+        // which has the inventory's screen here, is no page of the Book, and takes the pad only while none is open.
         if path == "GUI.SelectedBookPage" && self.controller.ui_mode() == crate::gui::controller::UiMode::Console {
             let page = self
                 .full_screens
                 .ids()
                 .iter()
                 .rev()
+                .filter(|&&s| s != crate::gui::full_screen::Screen::Inventory || !self.loot_window_up())
                 .find(|s| crate::gui::full_screen::CONSOLE_CYCLE.contains(s))
                 .map_or(super::NO_BOOK_PAGE, |s| s.id());
             return Some(page.to_string());
@@ -85,7 +87,7 @@ impl Tree {
             "Journal" => Self::journal_value,
             "GUIJournal" => |tree, rest| tree.journal_scene.get(rest),
             "WorldMap" => Self::world_map_path,
-            "GUIInventory" => Self::inventory_path,
+            "GUIInventory" | "GUIContainer" => Self::inventory_path,
             "Container" => Self::container_path,
             "Store" => |tree, rest| crate::gui::panels::store::store_path(tree.store.as_ref(), rest),
             "GUIStore" => {
@@ -94,7 +96,7 @@ impl Tree {
             "GUIAchievementUnlocked" => |tree, rest| tree.achievement_popup.as_ref()?.get(rest),
             "GUICommunityFeatures" => |tree, rest| tree.profile.as_ref()?.get(rest),
             "GUICrafting" => |tree, rest| crate::gui::panels::crafting::get(&tree.crafting, rest),
-            "PartyPicker" => |tree, rest| tree.picker.as_ref()?.get(rest),
+            "PartyPicker" => Self::party_picker_path,
             "SaveLoad" => Self::save_load_path,
             "ClientOptions" => Self::client_options_path,
             "InputMappings" => Self::input_mappings_path,
@@ -102,8 +104,6 @@ impl Tree {
             "Paperdoll" => Self::paperdoll_path,
             "Conversation" => Self::conversation_path,
             "Cutscene" => Self::cutscene_path,
-            "GPRadial" => crate::gui::controller::gp_radial_path,
-            "GPJunk" => crate::gui::controller::gp_junk_path,
             "Tutorials" => |tree, rest| crate::gui::panels::tutorials::get(&tree.tutorials, rest),
             _ => return self.system_path(root, tail),
         };

@@ -12,7 +12,7 @@ use paragon_core::gui::tree::Invoke;
 pub(super) fn flash_if_full(tree: &SharedTree, failed: bool) {
     if failed {
         let mut t = tree.lock();
-        let object = if t.controller.console_ui_active() && t.container.is_some() {
+        let object = if t.controller.console_ui_active() && t.loot_window_up() {
             "Container"
         } else {
             "Inventory"

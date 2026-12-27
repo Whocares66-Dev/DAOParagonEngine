@@ -39,6 +39,13 @@ impl RecipeView {
     pub fn have_all(&self) -> bool {
         self.ingredients.iter().all(|i| i.have >= i.need)
     }
+
+    /// `NumCraftable`, which the console's list shows beside the name and makes nothing where it is 0
+    /// (`RecipeEntry.as`): how many times over the party has the ingredients.
+    pub fn craftable(&self) -> i32 {
+        let times = |i: &IngredientView| if i.need > 0 { i.have / i.need } else { i32::MAX };
+        self.ingredients.iter().map(times).min().unwrap_or(1)
+    }
 }
 
 /// The scene's `GUICrafting`: its Skill, its Recipes, and the RecipeTypes group headings.
@@ -74,6 +81,7 @@ pub fn get(view: &CraftingView, rest: &[&str]) -> Option<String> {
                 ["ProductIcon"] => Some(r.product_icon.clone()),
                 ["ProductDescription"] => Some(r.product_description.clone()),
                 ["ProductAbilityID"] => Some(r.product_ability.to_string()),
+                ["NumCraftable"] => Some(r.craftable().to_string()),
                 ["HaveAllIngredients"] => Some(flag(r.have_all())),
                 ["Ingredients"] => Some(r.ingredients.len().to_string()),
                 ["Ingredients", k, field] => {

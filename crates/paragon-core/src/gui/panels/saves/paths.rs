@@ -19,6 +19,7 @@ impl crate::gui::tree::Tree {
             ["LoadingEnabled"] => Some(flag(self.game_mode != crate::gui::GameMode::Loading)),
             ["ImportItemIssues"] => Some(flag(s.import_item_issues)),
             ["CanImportCharacter"] => Some(flag(s.can_import_character)),
+            ["SaveFileWithLoadedMetaData"] => Some(s.highlighted.as_ref()?.index.to_string()),
             ["SaveFileList" | "HeroList"] => Some(String::new()),
             ["SaveFileList", n, tail @ ..] => s.files.get(index(n)?)?.field(tail),
             ["HeroList", n, tail @ ..] => s.heroes.get(index(n)?)?.field(tail),

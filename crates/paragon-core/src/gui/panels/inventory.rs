@@ -32,14 +32,50 @@ impl Tree {
         }
     }
 
+    /// `GUI.ShowInventoryGUI 1`, the console loot window's Inventory button (Container.as's `OpenInventory`): the
+    /// inventory stands over the window, which stays open under it and has the pad back once it is popped (its
+    /// `DoAction` listens only while no page of the Book is up, and it has a `RegisterForGamepadEvents`). A container
+    /// that takes items is what the inventory's A button then puts them in (`PlayerItemList`'s `DoubleClickAction`,
+    /// `Container.AcquireItem`), the way to fill the storage chest; over any other it is the plain inventory, whose
+    /// items are worn and used (inferred). Answers whether there was a loot window to stand over.
+    pub fn show_inventory_over_loot(&mut self) -> bool {
+        let over = self.controller.console_ui_active() && self.loot_window_up();
+        if over {
+            self.inventory_over = self.container.as_ref().map(|c| c.id);
+        }
+        over
+    }
+
+    /// Whether the inventory stands over the open container's loot window, on the console's interface.
+    pub fn inventory_over_loot(&self) -> bool {
+        self.controller.console_ui_active()
+            && self
+                .container
+                .as_ref()
+                .is_some_and(|c| self.inventory_over == Some(c.id))
+    }
+
+    /// Whether the open container's own page is the one up: the console's loot window (`gp_container.gfx`), or the
+    /// PC inventory's container mode.
+    pub fn loot_window_up(&self) -> bool {
+        self.container.is_some() && !self.inventory_over_loot()
+    }
+
     /// A path below `GUIInventory`.
     pub(crate) fn inventory_path(&self, rest: &[&str]) -> Option<String> {
         let container = self.container.as_ref();
         match rest {
-            ["ShowContainer"] => Some(flag(container.is_some())),
+            ["ShowContainer"] => Some(flag(
+                container.is_some_and(|c| c.can_add || !self.inventory_over_loot()),
+            )),
             ["Category"] => Some(self.category.to_string()),
-            ["ContainerHasPlotItems"] => Some(flag(container.is_some_and(|c| c.has_plot_items))),
+            // The inventory over a loot window is there for its own items: the byte, set for an empty container too,
+            // would open it on the plot items, which no container takes.
+            ["ContainerHasPlotItems"] => Some(flag(
+                container.is_some_and(|c| c.has_plot_items) && !self.inventory_over_loot(),
+            )),
             ["CanAddItemsToContainer"] => Some(flag(container.is_some_and(|c| c.can_add))),
+            // Under `GUIContainer` too, the console's own scene for it (container.gfx).
             ["ContainerView"] => container.map(|_| String::new()),
             ["PartyBackpackView" | "PartyPlotItemsView"] => Some(String::new()),
             // Only the backpack has a creature (GUIInventory +0x1FC, SetCreatureId 0x007FBBF0 from 0x007319E0).

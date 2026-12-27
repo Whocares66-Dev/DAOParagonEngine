@@ -210,7 +210,7 @@ pub(super) fn show_page(
         // `GUIInventory::OnShow` (0x00731280) skips creating the paperdoll when showing a container loot pane, and
         // both Inventory and CharacterRecord follow `GUI.SelectedChar` (`screens_creature`) including summons/outsiders.
         let page = tree.front_end == 2
-            && (base == Screen::CharacterRecord || (base == Screen::Inventory && tree.container.is_none()));
+            && (base == Screen::CharacterRecord || (base == Screen::Inventory && !tree.loot_window_up()));
         (page.then_some(base), tree.screens_creature().filter(|_| page))
     };
     if view.page != screen {

@@ -10,6 +10,10 @@
 //!   while on the `Paragon Mods` tab, hiding `StatusIcon_mc` when a mod provides no preview image, and resetting
 //!   the active tab to `Installed` on `FinishScene` so `journal.gfx` always sees vanilla add-ins.
 
+use crate::as2::{
+    self, add, call, get_value, if_then, if_then_else, int, member, param, path, run, send, set_member, talk, text,
+    this,
+};
 use crate::patch::{self, MemberSet, Op, Value};
 
 const TABS_SPRITE_EXPORT: &str = "CommunityFeaturesTabs";
@@ -22,6 +26,12 @@ const PARAGON_VERSION_LABEL: &str = "Version:";
 const PARAGON_LINK_LABEL: &str = "Link:";
 const LOC_INSTALLED_CONTENT_TLK: i32 = 378_296;
 const CONSOLE_PATCH_MARKER: &str = "_paragonConsolePatched";
+const LOC_STATUS_TLK: i32 = 378_294;
+const LOC_ENABLED_TLK: i32 = 381_983;
+const LOC_DISABLED_TLK: i32 = 381_984;
+const LOC_SELECT_TLK: i32 = 336_203;
+/// The width and height the console's details give an entry's picture (`DLCImageIsDone`, PRCContentManager.as).
+const CONSOLE_PICTURE_SIZE: i32 = 128;
 
 /// Localized labels injected into PC `prccontentmanager.gfx` and Console `gp_prccontentmanager.gfx`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,139 +106,57 @@ pub fn patch_content_manager_with_labels(movie: &[u8], labels: ContentLabels<'_>
     Some(out)
 }
 
-/// Emits `root.m1.m2...` leaving the final value on the stack.
-fn get_path(root: &str, members: &[&str]) -> Vec<u8> {
-    let mut pieces = Vec::with_capacity(2 + members.len() * 2);
-    pieces.push(patch::push(&[Value::text(root)]));
-    pieces.push(patch::do_op(Op::GetVariable));
-    for &member in members {
-        pieces.push(patch::push(&[Value::text(member)]));
-        pieces.push(patch::do_op(Op::GetMember));
-    }
-    patch::join(&pieces)
-}
-
-/// Emits `object_expr.member = value_expr;`.
-fn set_member(object_expr: Vec<u8>, member: &str, value_expr: Vec<u8>) -> Vec<u8> {
-    patch::join(&[
-        object_expr,
-        patch::push(&[Value::text(member)]),
-        value_expr,
-        patch::do_op(Op::SetMember),
-    ])
-}
-
-/// Emits `object_expr.method(arg0, ...)` and pops the return value when `pop_result` is true.
-fn call_method(object_expr: Vec<u8>, method: &str, args: Vec<Vec<u8>>, pop_result: bool) -> Vec<u8> {
-    let arg_count = args.len() as i32;
-    let mut pieces = Vec::with_capacity(args.len() + 5);
-    // AS2 pushes arguments in reverse order (last arg pushed first, arg0 on top before num_args).
-    for arg in args.into_iter().rev() {
-        pieces.push(arg);
-    }
-    pieces.push(patch::push(&[Value::Integer(arg_count)]));
-    pieces.push(object_expr);
-    pieces.push(patch::push(&[Value::text(method)]));
-    pieces.push(patch::do_op(Op::CallMethod));
-    if pop_result {
-        pieces.push(patch::do_op(Op::Pop));
-    }
-    patch::join(&pieces)
-}
-
-/// Emits `ExternalCommands.SendMessage(message);`.
-fn send_message(message: &str) -> Vec<u8> {
-    call_method(
-        get_path("ExternalCommands", &[]),
-        "SendMessage",
-        vec![patch::push(&[Value::text(message)])],
-        true,
-    )
-}
-
-/// Emits `if (cond) { then_body }`.
-fn if_then(cond: Vec<u8>, then_body: Vec<u8>) -> Vec<u8> {
-    let skip = i16::try_from(then_body.len()).expect("AS2 branch fits in i16");
-    patch::join(&[cond, patch::do_op(Op::Not), patch::branch_if(skip), then_body])
-}
-
-/// Emits `if (cond) { then_body } else { else_body }`.
-fn if_then_else(cond: Vec<u8>, then_body: Vec<u8>, else_body: Vec<u8>) -> Vec<u8> {
-    let jump_over_else = patch::jump(i16::try_from(else_body.len()).expect("AS2 jump fits in i16"));
-    let skip_then = i16::try_from(then_body.len() + jump_over_else.len()).expect("AS2 branch fits in i16");
-    patch::join(&[
-        cond,
-        patch::do_op(Op::Not),
-        patch::branch_if(skip_then),
-        then_body,
-        jump_over_else,
-        else_body,
-    ])
-}
-
 /// Wraps `PRCContentManager.FinishScene` (to reset the active tab to `Installed`) and
 /// `PRCContentManager.RefreshStatusDetailsWindow` (to hide `StatusIcon_mc` when a mod has no `image`).
 fn wrap_content_manager_hooks() -> Vec<u8> {
     let finish_wrapper = patch::function(&patch::join(&[
-        send_message("PRCContentManager.SelectTab Installed"),
-        call_method(get_path("PRCContentManager", &[]), "_origFinishScene", vec![], true),
+        send(text("PRCContentManager.SelectTab Installed")),
+        run(path("PRCContentManager", &[]), "_origFinishScene", vec![]),
     ]));
 
     // `id` arrives in register 2 (`function_with_params(&["id"], ...)`).
     let hide_empty_icon = if_then(
         patch::join(&[
-            get_path("PRCContentManager", &["CurrentDetailImg"]),
-            patch::push(&[Value::text("")]),
+            path("PRCContentManager", &["CurrentDetailImg"]),
+            text(""),
             patch::do_op(Op::Equals2),
         ]),
         set_member(
-            get_path("PRCContentManager", &["StatusDetailsList", "StatusIcon_mc"]),
+            path("PRCContentManager", &["StatusDetailsList", "StatusIcon_mc"]),
             "_alpha",
-            patch::push(&[Value::Integer(0)]),
+            int(0),
         ),
     );
     let refresh_wrapper = patch::function_with_params(
         &["id"],
         &patch::join(&[
-            call_method(
-                get_path("PRCContentManager", &[]),
-                "_origRefreshStatus",
-                vec![patch::push(&[Value::Register(2)])],
-                true,
-            ),
+            run(path("PRCContentManager", &[]), "_origRefreshStatus", vec![param(0)]),
             hide_empty_icon,
         ]),
     );
 
     let body = patch::join(&[
+        set_member(path("PRCContentManager", &[]), "_paragonWrapped", int(1)),
         set_member(
-            get_path("PRCContentManager", &[]),
-            "_paragonWrapped",
-            patch::push(&[Value::Integer(1)]),
-        ),
-        set_member(
-            get_path("PRCContentManager", &[]),
+            path("PRCContentManager", &[]),
             "_origFinishScene",
-            get_path("PRCContentManager", &["FinishScene"]),
+            path("PRCContentManager", &["FinishScene"]),
         ),
-        set_member(get_path("PRCContentManager", &[]), "FinishScene", finish_wrapper),
+        set_member(path("PRCContentManager", &[]), "FinishScene", finish_wrapper),
         set_member(
-            get_path("PRCContentManager", &[]),
+            path("PRCContentManager", &[]),
             "_origRefreshStatus",
-            get_path("PRCContentManager", &["RefreshStatusDetailsWindow"]),
+            path("PRCContentManager", &["RefreshStatusDetailsWindow"]),
         ),
         set_member(
-            get_path("PRCContentManager", &[]),
+            path("PRCContentManager", &[]),
             "RefreshStatusDetailsWindow",
             refresh_wrapper,
         ),
     ]);
 
     if_then(
-        patch::join(&[
-            get_path("PRCContentManager", &["_paragonWrapped"]),
-            patch::do_op(Op::Not),
-        ]),
+        patch::join(&[path("PRCContentManager", &["_paragonWrapped"]), patch::do_op(Op::Not)]),
         body,
     )
 }
@@ -241,14 +169,14 @@ fn build_tab_click_handler(paragon_mods: bool, labels: ContentLabels<'_>) -> Vec
         "PRCContentManager.SelectTab Installed"
     };
     let release_label_expr = if paragon_mods {
-        patch::push(&[Value::text(labels.version)])
+        text(labels.version)
     } else {
-        get_path("Localization", &["Strings", "LOC_PRC_RELEASE_DATE"])
+        path("Localization", &["Strings", "LOC_PRC_RELEASE_DATE"])
     };
     let game_ver_label_expr = if paragon_mods {
-        patch::push(&[Value::text(labels.link)])
+        text(labels.link)
     } else {
-        get_path("Localization", &["Strings", "LOC_PRC_REQUIRED_GAME_VERSION"])
+        path("Localization", &["Strings", "LOC_PRC_REQUIRED_GAME_VERSION"])
     };
     let (link_x, link_w) = if paragon_mods {
         (PARAGON_LINK_X, PARAGON_LINK_WIDTH)
@@ -257,86 +185,72 @@ fn build_tab_click_handler(paragon_mods: bool, labels: ContentLabels<'_>) -> Vec
     };
 
     let already_on_status = patch::join(&[
-        get_path("PRCContentManager", &["nCurrentTab"]),
-        get_path("PRCContentManager", &["PRC_GROUP_CONTENTSTATUS"]),
+        path("PRCContentManager", &["nCurrentTab"]),
+        path("PRCContentManager", &["PRC_GROUP_CONTENTSTATUS"]),
         patch::do_op(Op::Equals2),
     ]);
 
     let swap_in_place = patch::join(&[
-        set_member(
-            get_path("PRCContentManager", &[]),
-            "CurrentDetailImg",
-            patch::push(&[Value::text("")]),
-        ),
-        set_member(
-            get_path("PRCContentManager", &[]),
-            "nCurrentStatusUniqueId",
-            patch::push(&[Value::Integer(-1)]),
-        ),
-        call_method(
-            get_path("PRCContentManager", &["StatusDetailsList", "ReleaseDateLabel_mc"]),
+        set_member(path("PRCContentManager", &[]), "CurrentDetailImg", text("")),
+        set_member(path("PRCContentManager", &[]), "nCurrentStatusUniqueId", int(-1)),
+        run(
+            path("PRCContentManager", &["StatusDetailsList", "ReleaseDateLabel_mc"]),
             "SetText",
             vec![release_label_expr],
-            true,
         ),
-        call_method(
-            get_path("PRCContentManager", &["StatusDetailsList", "GameVersionLabel_mc"]),
+        run(
+            path("PRCContentManager", &["StatusDetailsList", "GameVersionLabel_mc"]),
             "SetText",
             vec![game_ver_label_expr],
-            true,
         ),
         set_member(
-            get_path(
+            path(
                 "PRCContentManager",
                 &["StatusDetailsList", "GameVersion_mc", "TextField"],
             ),
             "_x",
-            patch::push(&[Value::Integer(link_x)]),
+            int(link_x),
         ),
         set_member(
-            get_path(
+            path(
                 "PRCContentManager",
                 &["StatusDetailsList", "GameVersion_mc", "TextField"],
             ),
             "_width",
-            patch::push(&[Value::Integer(link_w)]),
+            int(link_w),
         ),
-        call_method(
-            get_path("PRCContentManager", &[]),
+        run(
+            path("PRCContentManager", &[]),
             "RefreshStatusDetailsWindow",
-            vec![patch::push(&[Value::Integer(-1)])],
-            true,
+            vec![int(-1)],
         ),
         // Pump `StatusList.BatchUpdate` immediately so switching tabs updates on the very same frame.
-        call_method(
-            get_path("PRCContentManager", &["ContentGroupList"]),
+        run(
+            path("PRCContentManager", &["ContentGroupList"]),
             "BatchUpdate",
-            vec![call_method(
-                get_path("ExternalCommands", &[]),
+            vec![call(
+                path("ExternalCommands", &[]),
                 "GetValue",
-                vec![patch::push(&[Value::text("ContentManager.DirtyStatusCount")])],
-                false,
+                vec![text("ContentManager.DirtyStatusCount")],
             )],
-            true,
         ),
     ]);
 
     let enter_status_scene = patch::join(&[
         set_member(
-            get_path("PRCContentManager", &[]),
+            path("PRCContentManager", &[]),
             "_tabFn",
-            call_method(
-                get_path("PRCContentManager", &[]),
+            call(
+                path("PRCContentManager", &[]),
                 "OptionTabAction",
-                vec![patch::push(&[Value::text("ContentStatus")])],
-                false,
+                vec![text("ContentStatus")],
             ),
         ),
-        call_method(get_path("PRCContentManager", &[]), "_tabFn", vec![], true),
+        run(path("PRCContentManager", &[]), "_tabFn", vec![]),
     ]);
 
     patch::function(&patch::join(&[
-        send_message(select_msg),
+        send(text(select_msg)),
         if_then_else(already_on_status, swap_in_place, enter_status_scene),
     ]))
 }
@@ -345,32 +259,18 @@ fn build_tab_click_handler(paragon_mods: bool, labels: ContentLabels<'_>) -> Vec
 /// `r2.DownloadingTab_mc_init` (Paragon Mods), plus the `FinishScene`/`RefreshStatusDetailsWindow` wrappers.
 fn build_start_scene_patch(labels: ContentLabels<'_>) -> Vec<u8> {
     let available_tab_init = patch::function(&patch::join(&[
-        set_member(
-            patch::push(&[Value::Register(1)]),
-            "OnButtonAction",
-            build_tab_click_handler(false, labels),
-        ),
-        call_method(patch::push(&[Value::Register(1)]), "SimulateButtonPush", vec![], true),
-        call_method(
-            patch::push(&[Value::Register(1)]),
+        set_member(this(), "OnButtonAction", build_tab_click_handler(false, labels)),
+        run(this(), "SimulateButtonPush", vec![]),
+        run(
+            this(),
             "SetText",
-            vec![get_path("Localization", &["Strings", "LOC_PRC_CONTENT_STATUS"])],
-            true,
+            vec![path("Localization", &["Strings", "LOC_PRC_CONTENT_STATUS"])],
         ),
     ]));
 
     let paragon_tab_init = patch::function(&patch::join(&[
-        set_member(
-            patch::push(&[Value::Register(1)]),
-            "OnButtonAction",
-            build_tab_click_handler(true, labels),
-        ),
-        call_method(
-            patch::push(&[Value::Register(1)]),
-            "SetText",
-            vec![patch::push(&[Value::text(labels.paragon_tab)])],
-            true,
-        ),
+        set_member(this(), "OnButtonAction", build_tab_click_handler(true, labels)),
+        run(this(), "SetText", vec![text(labels.paragon_tab)]),
     ]));
 
     patch::join(&[
@@ -388,340 +288,213 @@ fn build_start_scene_patch(labels: ContentLabels<'_>) -> Vec<u8> {
     ])
 }
 
-/// Patches an uncompressed `gp_prccontentmanager.gfx` (Console / Ferelden on the Couch) SWF stream so the Downloadable
-/// Content screen exposes `Paragon Mods` alongside `Installed Content`, backed by the exact same `ContentManager`
-/// `SelectTab` / `AddInEnable` / `AddInDisable` host messages as PC `prccontentmanager.gfx`.
+/// Patches the console's `gp_prccontentmanager.gfx`: the store it was becomes the list of what is installed.
 ///
-/// Repurposes the hidden `(Y)` button (`BtnTopAction_mc`) plus `LB`/`RB` to toggle between `Installed Content` and
-/// `Paragon Mods`, updates the list header (`offerSubListHeader_mc`), hides `StatusIcon_mc` when a mod provides no
-/// preview image, and resets the active tab back to `Installed` on `FinishScene`.
+/// The store's list reads `EmbeddedContentManager.ContentList`, which the data tree answers with the add-ins or the
+/// Paragon mods, whichever are shown, and `EmbeddedContentManager.PurchasePRC` turns the one chosen on or off
+/// (`paragon_core::gui::panels::content`). Here the movie is given:
+/// - `Y`, `LB` and `RB` for changing between `Installed Content` and `Paragon Mods`, where `Y` redeemed a code;
+/// - the installed state in each row and in the details, where the price and `Purchased` were;
+/// - the entry's own picture, where the store sent one;
+/// - names for the list, the details' state and `A`.
 ///
-/// Idempotent: returns `Some(copy)` unchanged if already patched, or `None` if `movie` is not `gp_prccontentmanager`.
-pub fn patch_console_content_manager(movie: &[u8]) -> Option<Vec<u8>> {
-    patch_console_content_manager_with_labels(movie, ContentLabels::default())
-}
-
-/// Patches an uncompressed `gp_prccontentmanager.gfx` SWF stream with localized [`ContentLabels`].
-pub fn patch_console_content_manager_with_labels(movie: &[u8], labels: ContentLabels<'_>) -> Option<Vec<u8>> {
+/// Returns `movie` unchanged where it is patched already, and `None` where it is not that movie.
+pub fn patch_console_content_manager(movie: &[u8], labels: ContentLabels<'_>) -> Option<Vec<u8>> {
     patch::exported_character(movie, "__Packages.PRCContentManager")?;
     patch::find_instance(movie, "BtnTopAction_mc")?;
     patch::find_instance(movie, "offerSubListHeader_mc")?;
-    if movie.windows(CONSOLE_PATCH_MARKER.len() + 1).any(|w| {
-        w[..CONSOLE_PATCH_MARKER.len()] == *CONSOLE_PATCH_MARKER.as_bytes() && w[CONSOLE_PATCH_MARKER.len()] == 0
-    }) {
+    if as2::holds_name(movie, CONSOLE_PATCH_MARKER) {
         return Some(movie.to_vec());
     }
-    let code = build_console_content_manager_patch(labels);
-    patch::append_do_action(movie, &code)
+    patch::append_do_action(movie, &console_content_manager_script(labels))
 }
 
-fn build_console_content_manager_patch(labels: ContentLabels<'_>) -> Vec<u8> {
-    let prc = || get_path("PRCContentManager", &[]);
-    let loc_installed = || {
-        call_method(
-            get_path("Localization", &[]),
-            "GetString",
-            vec![patch::push(&[Value::Integer(LOC_INSTALLED_CONTENT_TLK)])],
-            false,
+fn console_content_manager_script(labels: ContentLabels<'_>) -> Vec<u8> {
+    let screen = |members: &[&str]| path("PRCContentManager", members);
+    let mods_shown = || screen(&["_paragonModsShown"]);
+    // `EmbeddedContentManager.ContentList.<the entry's index>.<field>`, the entry given by its `UniqueId`.
+    let entry_value = |id: Vec<u8>, field: &str| {
+        let index = call(screen(&["OfferGroupList"]), "GetIndexOfUniqueId", vec![id]);
+        let entry = add(text("EmbeddedContentManager.ContentList."), index);
+        get_value(add(entry, text(format!(".{field}"))))
+    };
+    // The entry's state: `Enabled` or `Disabled`.
+    let state = |id: Vec<u8>| {
+        if_then_else(
+            as2::equals(entry_value(id, "Status"), text("1")),
+            talk(LOC_ENABLED_TLK),
+            talk(LOC_DISABLED_TLK),
         )
     };
 
-    // 1. Capture `offerSubListHeader_mc` (installed on `_root` by `StartScene`) so we can switch its title.
-    let header_init = patch::function(&patch::join(&[
-        set_member(prc(), "m_mcConsoleHeader", patch::push(&[Value::Register(1)])),
-        call_method(
-            get_path("_root", &["_origHeaderInit"]),
-            "call",
-            vec![patch::push(&[Value::Register(1)])],
-            true,
-        ),
-    ]));
-
-    // 2. Unhide `BtnTopAction_mc` (`(Y)`) (installed on `_root` by `StartScene`) and wire it to `ToggleParagonModsTab`.
-    let top_btn_init = patch::function(&patch::join(&[
-        call_method(
-            get_path("_root", &["_origTopBtnInit"]),
-            "call",
-            vec![patch::push(&[Value::Register(1)])],
-            true,
-        ),
-        set_member(
-            patch::push(&[Value::Register(1)]),
-            "_visible",
-            patch::push(&[Value::Bool(true)]),
-        ),
-        call_method(
-            patch::push(&[Value::Register(1)]),
+    // Names the list and `Y` by what is shown and what `Y` shows next.
+    let name_lists = patch::function(&patch::join(&[
+        run(
+            screen(&["_paragonHeader"]),
             "SetText",
-            vec![patch::push(&[Value::text(labels.paragon_tab)])],
-            true,
-        ),
-        call_method(
-            patch::push(&[Value::Register(1)]),
-            "SetButtonAction",
-            vec![get_path("PRCContentManager", &["ToggleParagonModsTab"])],
-            true,
-        ),
-    ]));
-
-    // 3. `PRCContentManager.ToggleParagonModsTab()`: flips tab, notifies host, updates labels, and rebuilds `OfferGroupList`.
-    let switch_to_paragon = patch::join(&[
-        send_message("PRCContentManager.SelectTab ParagonMods"),
-        call_method(
-            get_path("PRCContentManager", &["m_mcConsoleHeader"]),
-            "SetText",
-            vec![patch::push(&[Value::text(labels.paragon_tab)])],
-            true,
-        ),
-        call_method(
-            get_path("PRCContentManager", &["m_mcTopButton"]),
-            "SetText",
-            vec![loc_installed()],
-            true,
-        ),
-    ]);
-    let switch_to_installed = patch::join(&[
-        send_message("PRCContentManager.SelectTab Installed"),
-        call_method(
-            get_path("PRCContentManager", &["m_mcConsoleHeader"]),
-            "SetText",
-            vec![loc_installed()],
-            true,
-        ),
-        call_method(
-            get_path("PRCContentManager", &["m_mcTopButton"]),
-            "SetText",
-            vec![patch::push(&[Value::text(labels.paragon_tab)])],
-            true,
-        ),
-    ]);
-    let disable_when_empty = if_then(
-        patch::join(&[
-            call_method(
-                get_path("ExternalCommands", &[]),
-                "GetNumMembers",
-                vec![patch::push(&[Value::text("ContentManager.PRCInstalledContentList")])],
-                false,
-            ),
-            patch::push(&[Value::Integer(0)]),
-            patch::do_op(Op::Equals2),
-        ]),
-        call_method(
-            get_path("PRCContentManager", &["m_mcBottomButton"]),
-            "Disable",
-            vec![],
-            true,
-        ),
-    );
-    let toggle_fn = patch::function(&patch::join(&[
-        set_member(
-            prc(),
-            "m_bParagonModsTab",
-            patch::join(&[
-                get_path("PRCContentManager", &["m_bParagonModsTab"]),
-                patch::do_op(Op::Not),
-            ]),
-        ),
-        if_then_else(
-            get_path("PRCContentManager", &["m_bParagonModsTab"]),
-            switch_to_paragon,
-            switch_to_installed,
-        ),
-        set_member(prc(), "m_Selectables", patch::push(&[Value::Null])),
-        set_member(prc(), "m_nCurrentSelectable", patch::push(&[Value::Integer(0)])),
-        set_member(prc(), "nCurrentOfferUniqueId", patch::push(&[Value::Integer(-1)])),
-        set_member(prc(), "CurrentDetailImg", patch::push(&[Value::text("")])),
-        call_method(
-            get_path("PRCContentManager", &["s_ScrollingWindow"]),
-            "SetScrollPercentage",
-            vec![patch::push(&[Value::Integer(0)])],
-            true,
-        ),
-        call_method(get_path("OfferList", &[]), "ClearList", vec![], true),
-        set_member(
-            get_path("PRCContentManager", &["OfferGroupList"]),
-            "nDirtyCount",
-            patch::push(&[Value::Integer(-1)]),
-        ),
-        call_method(
-            get_path("PRCContentManager", &["OfferGroupList"]),
-            "BatchUpdate",
-            vec![call_method(
-                get_path("ExternalCommands", &[]),
-                "GetValue",
-                vec![patch::push(&[Value::text("ContentManager.DirtyOfferCount")])],
-                false,
+            vec![if_then_else(
+                mods_shown(),
+                text(labels.paragon_tab),
+                talk(LOC_INSTALLED_CONTENT_TLK),
             )],
-            true,
         ),
-        disable_when_empty,
+        run(
+            screen(&["m_mcTopButton"]),
+            "SetText",
+            vec![if_then_else(
+                mods_shown(),
+                talk(LOC_INSTALLED_CONTENT_TLK),
+                text(labels.paragon_tab),
+            )],
+        ),
+    ]));
+    let change_list = patch::function(&patch::join(&[
+        set_member(screen(&[]), "_paragonModsShown", as2::not(mods_shown())),
+        send(if_then_else(
+            mods_shown(),
+            text("PRCContentManager.SelectTab ParagonMods"),
+            text("PRCContentManager.SelectTab Installed"),
+        )),
+        run(screen(&[]), "_paragonNameLists", vec![]),
+        set_member(screen(&[]), "m_Selectables", as2::null()),
+        set_member(screen(&[]), "m_nCurrentSelectable", int(0)),
+        run(screen(&["s_ScrollingWindow"]), "SetScrollPercentage", vec![int(0)]),
+        run(screen(&[]), "ContentListChanged", vec![]),
+        run(screen(&[]), "UpdateButtons", vec![]),
     ]));
 
-    // 4. Hide `StatusIcon_mc` when a Paragon mod has no preview image (`CurrentDetailImg == ""`).
-    let refresh_offer_wrapper = patch::function_with_params(
+    // The clips' setup functions, which `StartScene` makes.
+    let header_init = patch::function(&patch::join(&[
+        set_member(screen(&[]), "_paragonHeader", this()),
+        run(this(), "SetText", vec![talk(LOC_INSTALLED_CONTENT_TLK)]),
+    ]));
+    let top_button_init = patch::function(&patch::join(&[
+        set_member(screen(&[]), "m_mcTopButton", this()),
+        run(this(), "SetText", vec![text(labels.paragon_tab)]),
+        run(this(), "SetButtonAction", vec![screen(&["_paragonChangeList"])]),
+    ]));
+    let bottom_button_init = patch::function(&patch::join(&[
+        run(path("_root", &["_paragonBottomInit"]), "call", vec![this()]),
+        run(this(), "SetText", vec![talk(LOC_SELECT_TLK)]),
+    ]));
+    let start_scene = patch::function(&patch::join(&[
+        run(screen(&["_paragonStartScene"]), "call", vec![this()]),
+        set_member(
+            path("_root", &[]),
+            "offerSubListHeader_mc_init",
+            screen(&["_paragonHeaderInit"]),
+        ),
+        set_member(path("_root", &[]), "BtnTopAction_mc_init", screen(&["_paragonTopInit"])),
+        set_member(
+            path("_root", &[]),
+            "_paragonBottomInit",
+            path("_root", &["BtnBottomAction_mc_init"]),
+        ),
+        set_member(
+            path("_root", &[]),
+            "BtnBottomAction_mc_init",
+            screen(&["_paragonBottomButtonInit"]),
+        ),
+    ]));
+    // The journal reads the same lists, and expects the add-ins.
+    let finish_scene = patch::function(&patch::join(&[
+        send(text("PRCContentManager.SelectTab Installed")),
+        run(screen(&[]), "_paragonFinishScene", vec![]),
+    ]));
+
+    // `RefreshOfferDetailsWindow(id)`: the state where the price was, and the entry's own picture or none.
+    let details = |clips: &[&str]| path("PRCContentManager", &[&["OfferDetailsList"], clips].concat());
+    let refresh_details = patch::function_with_params(
         &["id"],
         &patch::join(&[
-            call_method(
-                prc(),
-                "_origRefreshOffer",
-                vec![patch::push(&[Value::Register(2)])],
-                true,
-            ),
-            if_then(
-                patch::join(&[
-                    get_path("PRCContentManager", &["CurrentDetailImg"]),
-                    patch::push(&[Value::text("")]),
-                    patch::do_op(Op::Equals2),
-                ]),
-                set_member(
-                    get_path("PRCContentManager", &["OfferDetailsList", "StatusIcon_mc"]),
-                    "_alpha",
-                    patch::push(&[Value::Integer(0)]),
+            run(screen(&[]), "_paragonRefreshDetails", vec![param(0)]),
+            run(details(&["PriceLabel_mc"]), "SetText", vec![talk(LOC_STATUS_TLK)]),
+            run(details(&["Price_mc"]), "SetText", vec![state(param(0))]),
+            if_then_else(
+                entry_value(param(0), "Image"),
+                run(
+                    path("MovieUtils", &[]),
+                    "LoadImageFixedSize",
+                    vec![
+                        details(&["StatusIcon_mc", "IconContainer_mc"]),
+                        entry_value(param(0), "Image"),
+                        int(CONSOLE_PICTURE_SIZE),
+                        int(CONSOLE_PICTURE_SIZE),
+                        as2::null(),
+                    ],
                 ),
+                set_member(details(&["StatusIcon_mc"]), "_alpha", int(0)),
             ),
         ]),
     );
 
-    // 5. Intercept `(Y)` / `LB` / `RB` in `DoAction(btn=r2, pressed=r3, repeat=r4)` to switch tabs, and ignore `(A)`
-    //    when the active list is empty.
-    let return_undef = patch::join(&[patch::push(&[Value::Undefined]), patch::do_op(Op::Return)]);
-    let do_toggle_and_return = patch::join(&[
-        call_method(
-            get_path("PRCContentManager", &["m_mcTopButton"]),
-            "PlayFeedback",
-            vec![],
-            true,
+    // A row's text clip is set up by the function its row's `FinalizeInstance` makes; the state is written after it.
+    let row_init = patch::function(&patch::join(&[
+        run(
+            member(member(this(), "_parent"), "_paragonRowInit"),
+            "call",
+            vec![this()],
         ),
-        call_method(prc(), "ToggleParagonModsTab", vec![], true),
-        return_undef.clone(),
-    ]);
-    let check_button = |gamepad_member: &str| {
+        run(
+            member(this(), "OfferInstalled_mc"),
+            "SetText",
+            vec![state(member(member(this(), "_parent"), "nUniqueId"))],
+        ),
+    ]));
+    let finalize_row = patch::function(&patch::join(&[
+        run(this(), "_paragonFinalize", vec![]),
+        set_member(this(), "_paragonRowInit", member(this(), "OfferListContentUp_mc_init")),
+        set_member(this(), "OfferListContentUp_mc_init", screen(&["_paragonStateRowInit"])),
+    ]));
+    let row = || path("OfferListEntry", &["prototype"]);
+
+    // `DoAction(button, pressed, repeated)`: the shoulders change the list as `Y` does.
+    let shoulder = |name: &str| {
         if_then(
-            patch::join(&[
-                patch::push(&[Value::Register(2)]),
-                get_path("Gamepad", &[gamepad_member]),
-                patch::do_op(Op::Equals2),
-            ]),
-            do_toggle_and_return.clone(),
+            as2::equals(param(0), path("Gamepad", &[name])),
+            run(screen(&[]), "_paragonChangeList", vec![]),
         )
     };
-    let guard_empty_activate = if_then(
-        patch::join(&[
-            patch::push(&[Value::Register(2)]),
-            get_path("Gamepad", &["BottomAction"]),
-            patch::do_op(Op::Equals2),
-        ]),
-        patch::join(&[
-            if_then(
-                patch::join(&[get_path("PRCContentManager", &["m_Selectables"]), patch::do_op(Op::Not)]),
-                return_undef.clone(),
-            ),
-            if_then(
-                patch::join(&[
-                    get_path("PRCContentManager", &["m_Selectables", "length"]),
-                    patch::push(&[Value::Integer(0)]),
-                    patch::do_op(Op::Equals2),
-                ]),
-                return_undef,
-            ),
-        ]),
-    );
-    let on_fresh_press = if_then(
-        patch::push(&[Value::Register(3)]),
-        if_then(
-            patch::join(&[patch::push(&[Value::Register(4)]), patch::do_op(Op::Not)]),
-            patch::join(&[
-                check_button("TopAction"),
-                check_button("LeftShoulder"),
-                check_button("RightShoulder"),
-                guard_empty_activate,
-            ]),
-        ),
-    );
-    let do_action_wrapper = patch::function_with_params(
-        &["btn", "pressed", "repeat"],
+    let do_action = patch::function_with_params(
+        &["button", "pressed", "repeated"],
         &patch::join(&[
-            on_fresh_press,
-            call_method(
-                prc(),
-                "_origDoAction",
-                vec![
-                    patch::push(&[Value::Register(2)]),
-                    patch::push(&[Value::Register(3)]),
-                    patch::push(&[Value::Register(4)]),
-                ],
-                true,
+            if_then(
+                param(1),
+                if_then(
+                    as2::not(param(2)),
+                    patch::join(&[shoulder("LeftShoulder"), shoulder("RightShoulder")]),
+                ),
             ),
+            run(screen(&[]), "_paragonDoAction", vec![param(0), param(1), param(2)]),
         ]),
     );
 
-    // 6. Reset active tab back to `Installed` on `FinishScene` so `journal.gfx` always sees vanilla add-ins.
-    let finish_wrapper = patch::function(&patch::join(&[
-        send_message("PRCContentManager.SelectTab Installed"),
-        call_method(prc(), "_origFinishScene", vec![], true),
-    ]));
-
-    // 7. Wrap `PRCContentManager.StartScene` (which preloads `_root` into r1) so our `_root.*_mc_init` wrappers
-    //    override the functions `StartScene` assigns onto `_root`.
-    let start_scene_wrapper = patch::function(&patch::join(&[
-        call_method(
-            get_path("PRCContentManager", &["_origStartScene"]),
-            "call",
-            vec![patch::push(&[Value::Register(1)])],
-            true,
-        ),
-        set_member(
-            get_path("_root", &[]),
-            "_origHeaderInit",
-            get_path("_root", &["offerSubListHeader_mc_init"]),
-        ),
-        set_member(
-            get_path("_root", &[]),
-            "offerSubListHeader_mc_init",
-            get_path("PRCContentManager", &["_paragonHeaderInit"]),
-        ),
-        set_member(
-            get_path("_root", &[]),
-            "_origTopBtnInit",
-            get_path("_root", &["BtnTopAction_mc_init"]),
-        ),
-        set_member(
-            get_path("_root", &[]),
-            "BtnTopAction_mc_init",
-            get_path("PRCContentManager", &["_paragonTopBtnInit"]),
-        ),
-    ]));
-
-    let install = patch::join(&[
-        set_member(prc(), CONSOLE_PATCH_MARKER, patch::push(&[Value::Integer(1)])),
-        set_member(prc(), "m_bParagonModsTab", patch::push(&[Value::Bool(false)])),
-        set_member(prc(), "_paragonHeaderInit", header_init),
-        set_member(prc(), "_paragonTopBtnInit", top_btn_init),
-        set_member(prc(), "_origStartScene", get_path("PRCContentManager", &["StartScene"])),
-        set_member(prc(), "StartScene", start_scene_wrapper),
-        set_member(prc(), "ToggleParagonModsTab", toggle_fn),
-        set_member(
-            prc(),
-            "_origRefreshOffer",
-            get_path("PRCContentManager", &["RefreshOfferDetailsWindow"]),
-        ),
-        set_member(prc(), "RefreshOfferDetailsWindow", refresh_offer_wrapper),
-        set_member(prc(), "_origDoAction", get_path("PRCContentManager", &["DoAction"])),
-        set_member(prc(), "DoAction", do_action_wrapper),
-        set_member(
-            prc(),
-            "_origFinishScene",
-            get_path("PRCContentManager", &["FinishScene"]),
-        ),
-        set_member(prc(), "FinishScene", finish_wrapper),
-    ]);
-
-    if_then(
+    let kept = |name: &str, own: &str, wrapper: Vec<u8>| {
         patch::join(&[
-            get_path("PRCContentManager", &[CONSOLE_PATCH_MARKER]),
-            patch::do_op(Op::Not),
+            set_member(screen(&[]), name, screen(&[own])),
+            set_member(screen(&[]), own, wrapper),
+        ])
+    };
+    if_then(
+        as2::not(screen(&[CONSOLE_PATCH_MARKER])),
+        patch::join(&[
+            set_member(screen(&[]), CONSOLE_PATCH_MARKER, int(1)),
+            set_member(screen(&[]), "_paragonModsShown", as2::boolean(false)),
+            set_member(screen(&[]), "_paragonNameLists", name_lists),
+            set_member(screen(&[]), "_paragonChangeList", change_list),
+            set_member(screen(&[]), "_paragonHeaderInit", header_init),
+            set_member(screen(&[]), "_paragonTopInit", top_button_init),
+            set_member(screen(&[]), "_paragonBottomButtonInit", bottom_button_init),
+            set_member(screen(&[]), "_paragonStateRowInit", row_init),
+            // The store's own picture, by the offer's number: there is no store to send one.
+            set_member(screen(&[]), "RefreshImage", patch::function(&[])),
+            kept("_paragonStartScene", "StartScene", start_scene),
+            kept("_paragonFinishScene", "FinishScene", finish_scene),
+            kept("_paragonRefreshDetails", "RefreshOfferDetailsWindow", refresh_details),
+            kept("_paragonDoAction", "DoAction", do_action),
+            set_member(row(), "_paragonFinalize", member(row(), "FinalizeInstance")),
+            set_member(row(), "FinalizeInstance", finalize_row),
         ]),
-        install,
     )
 }
 
@@ -1142,7 +915,7 @@ mod tests {
 
     #[test]
     fn non_console_content_manager_returns_none() {
-        assert!(patch_console_content_manager(b"not a swf").is_none());
+        assert!(patch_console_content_manager(b"not a swf", ContentLabels::default()).is_none());
         assert!(strip_journal_bioware_points(b"not a swf").is_none());
     }
 
@@ -1212,24 +985,24 @@ mod tests {
                         "ParagonMods" => cm.select_tab(ContentTab::ParagonMods),
                         _ => cm.select_tab(ContentTab::Installed),
                     }
-                } else if let Some(rest) = msg.strip_prefix("PRCContentManager.AddInDisable ") {
-                    if let Ok(idx) = rest.trim().parse::<usize>() {
-                        let mut cm = self.cm.lock().unwrap();
-                        if cm.active_tab() == ContentTab::ParagonMods {
-                            cm.set_paragon_mod_enabled(idx, false);
-                        } else {
-                            cm.set_add_in_enabled(idx, false);
-                        }
-                    }
-                } else if let Some(rest) = msg.strip_prefix("PRCContentManager.AddInEnable ")
-                    && let Ok(idx) = rest.trim().parse::<usize>()
-                {
+                } else if let Some(offer) = msg.strip_prefix("EmbeddedContentManager.PurchasePRC ") {
                     let mut cm = self.cm.lock().unwrap();
+                    let (index, enabled) = cm.console_choice(offer).expect("an entry of the list shown");
                     if cm.active_tab() == ContentTab::ParagonMods {
-                        cm.set_paragon_mod_enabled(idx, true);
+                        cm.set_paragon_mod_enabled(index, enabled);
                     } else {
-                        cm.set_add_in_enabled(idx, true);
+                        cm.set_add_in_enabled(index, enabled);
                     }
+                }
+            }
+
+            fn read(&self, path: &str) -> Option<String> {
+                let parts: Vec<&str> = path.split('.').collect();
+                let cm = self.cm.lock().unwrap();
+                match parts.split_first()? {
+                    (&"ContentManager", rest) => cm.get(rest),
+                    (&"EmbeddedContentManager", rest) => cm.get_embedded(rest),
+                    _ => None,
                 }
             }
         }
@@ -1242,13 +1015,7 @@ mod tests {
                         None
                     }
                     "GetValue" => {
-                        let val = args
-                            .strip_prefix("ContentManager.")
-                            .and_then(|rest| {
-                                let parts: Vec<&str> = rest.split('.').collect();
-                                self.cm.lock().unwrap().get(&parts)
-                            })
-                            .unwrap_or_default();
+                        let val = self.read(args).unwrap_or_default();
                         Some(Reply(ExternalValue::String(val), None))
                     }
                     "GetNumMembers" => {
@@ -1276,15 +1043,12 @@ mod tests {
                 match name {
                     "GetValue" | "GetString" | "GetNumber" => {
                         let path = first_str().unwrap_or("");
-                        if let Some(rest) = path.strip_prefix("ContentManager.") {
-                            let parts: Vec<&str> = rest.split('.').collect();
-                            if let Some(val) = self.cm.lock().unwrap().get(&parts) {
-                                return if name == "GetNumber" {
-                                    ExternalValue::Number(val.parse().unwrap_or(0.0))
-                                } else {
-                                    ExternalValue::String(val)
-                                };
-                            }
+                        if let Some(val) = self.read(path) {
+                            return if name == "GetNumber" {
+                                ExternalValue::Number(val.parse().unwrap_or(0.0))
+                            } else {
+                                ExternalValue::String(val)
+                            };
                         }
                         if name == "GetNumber" {
                             ExternalValue::Number(0.0)
@@ -1294,12 +1058,8 @@ mod tests {
                     }
                     "GetBool" => {
                         let path = first_str().unwrap_or("");
-                        let val = path
-                            .strip_prefix("ContentManager.")
-                            .and_then(|rest| {
-                                let parts: Vec<&str> = rest.split('.').collect();
-                                self.cm.lock().unwrap().get(&parts)
-                            })
+                        let val = self
+                            .read(path)
                             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
                         ExternalValue::Bool(val)
                     }
@@ -1347,9 +1107,10 @@ mod tests {
             return;
         };
         let (swf, _) = gfx::to_swf(&raw, &mut |_| None).expect("convert gp_prccontentmanager.gfx");
-        let patched = patch_console_content_manager(&swf).expect("patch gp_prccontentmanager.gfx");
+        let patched =
+            patch_console_content_manager(&swf, ContentLabels::default()).expect("patch gp_prccontentmanager.gfx");
         assert_eq!(
-            patch_console_content_manager(&patched).as_deref(),
+            patch_console_content_manager(&patched, ContentLabels::default()).as_deref(),
             Some(patched.as_slice()),
             "console patch must be idempotent"
         );
@@ -1462,7 +1223,7 @@ mod tests {
 
         assert_eq!(cm.lock().unwrap().active_tab(), ContentTab::ParagonMods);
         assert_eq!(
-            gui.invoke("_global.PRCContentManager.m_mcConsoleHeader", "GetText", &[]),
+            gui.invoke("_global.PRCContentManager._paragonHeader", "GetText", &[]),
             ExternalValue::String("Paragon Mods".into())
         );
         assert_eq!(

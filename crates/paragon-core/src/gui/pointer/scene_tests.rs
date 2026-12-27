@@ -193,6 +193,19 @@ fn layer_less_0x00510900_puts_the_book_under_the_pages_and_the_navbar_over_them(
     );
 }
 
+/// The console's battle menu is under the book's pages with the rest of the HUD, and the radial menu over it.
+#[test]
+fn the_consoles_battle_menu_is_under_the_books_pages() {
+    let mut movies: Vec<String> = ["radialquickbar", "battlemenu", "inventory", "bookback", "portraits"]
+        .map(str::to_owned)
+        .to_vec();
+    in_layer_order(&mut movies);
+    assert_eq!(
+        movies,
+        ["battlemenu", "portraits", "bookback", "inventory", "radialquickbar"]
+    );
+}
+
 /// `GuiMovieSet::Insert` (0x005145C0) puts a movie after those of its layer already there: the sort keeps the
 /// list's order within a layer (the quickbar and navbar, opened with the HUD, under the book's front and the item
 /// examine, opened later).

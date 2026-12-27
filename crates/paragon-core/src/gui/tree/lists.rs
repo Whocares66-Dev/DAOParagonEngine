@@ -328,6 +328,11 @@ impl Tree {
                 }
                 ["Conversation", "ResponsesReady"] => trail = fold_notice(trail, l.responses_ready_notices()),
                 ["GUI", "ShowBookBack"] => trail = fold_notice(trail, l.show_book_back_notices()),
+                ["SaveLoad", "SaveFileWithLoadedMetaData"] => {
+                    if let Some(entry) = &self.saves.highlighted {
+                        trail = fold_notice(trail, entry.times);
+                    }
+                }
                 [root, list, ..] => {
                     let list = match (*root, *list) {
                         ("Journal", "PlotList") => Some(List::ActiveQuests),
@@ -342,7 +347,7 @@ impl Tree {
                         }
                         ("SaveLoad", "SaveFileList") => Some(List::SaveFiles),
                         ("SaveLoad", "HeroList") => Some(List::Heroes),
-                        ("GUIInventory", "ContainerView") => Some(List::ContainerItems),
+                        ("GUIInventory" | "GUIContainer", "ContainerView") => Some(List::ContainerItems),
                         ("GUIInventory", "PartyBackpackView") => Some(List::InventoryBackpack),
                         ("GUIInventory", "PartyPlotItemsView") => Some(List::InventoryPlotItems),
                         ("GUIStore", "StoreView") => Some(List::StoreItems),

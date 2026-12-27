@@ -24,6 +24,13 @@ pub struct PickerView {
 }
 
 impl PickerView {
+    /// Whether choosing `who` on the stage would add or remove them: not one locked in, and to add, a slot is free.
+    fn can_toggle(&self, who: u32) -> bool {
+        use crate::game_modes::screens::{PICKER_FREE, PICKER_MOST};
+        !self.locked.contains(&who)
+            && (self.chosen.contains(&who) || self.chosen.len() < PICKER_MOST || self.chosen.contains(&PICKER_FREE))
+    }
+
     /// A path below `PartyPicker`.
     pub fn get(&self, rest: &[&str]) -> Option<String> {
         use crate::gui::panels::openers::{index, join_comma};
@@ -63,6 +70,28 @@ impl PickerView {
             ["MouseOverName"] => Some(self.over.as_ref().map_or_else(String::new, |o| o.1.clone())),
             ["MouseOverDescription"] => Some(self.over.as_ref().map_or_else(String::new, |o| o.2.clone())),
             _ => None,
+        }
+    }
+}
+
+impl Tree {
+    /// A path below `PartyPicker`: the picker's own, and for the console's movie (partypicker.gfx) the highlighted
+    /// follower (`HighlightedPartyMember`, the creature the PC's names by `MouseOverName`) and whether A would add or
+    /// remove them (`AddRemoveEnabled`).
+    pub(crate) fn party_picker_path(&self, rest: &[&str]) -> Option<String> {
+        let picker = self.picker.as_ref()?;
+        let over = picker.over.as_ref();
+        match rest {
+            ["HighlightedPartyMember"] => Some(
+                over.map_or(crate::scripting::value::OBJECT_INVALID, |o| o.0)
+                    .to_string(),
+            ),
+            ["HighlightedPartyMember", "Name"] => Some(over?.1.clone()),
+            ["HighlightedPartyMember", tail @ ..] => self.member_fields(self.creature(over?.0)?, false, tail),
+            ["AddRemoveEnabled"] => Some(super::super::openers::flag(
+                over.is_some_and(|o| picker.can_toggle(o.0)),
+            )),
+            _ => picker.get(rest),
         }
     }
 }
@@ -112,7 +141,7 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
         "PanCameraRight" | "PanCameraRightMessage" => {
             picker.pans.push(StagePan::Right);
         }
-        "SelectPartyMemberUnderCursorMessage" => {
+        "SelectPartyMemberUnderCursor" | "SelectPartyMemberUnderCursorMessage" => {
             // The message comes as text with no pointer (the remote's or a script's), over no interface; the entry
             // under the cursor is the one the update last picked (+0x9C).
             if let Some(o) = picker.over.as_ref().map(|o| o.0)

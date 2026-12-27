@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""Install console UI assets from Ferelden on the Couch into Dragon Age: Origins override.
+"""Install the Xbox 360 game's own interface files for Paragon's native controller support.
 
-Extracts only the Scaleform UI assets (.gfx, .swf, .dds, _dat.xml, .tlk, .erf) needed by
-Paragon's native controller support into:
-    <Documents>/BioWare/Dragon Age/packages/core/override/ferelden_on_the_couch/
+Reads "DAO Xbox 360 - Original UI Resources" (Nexus Mods #7113), as its .zip or extracted, and copies the movies Paragon
+opens in controller mode and the atlases they draw from into:
+    <Documents>/BioWare/Dragon Age/packages/core/override/vanilla_console_ui/
 
-Windows-only ASI/DLL loader files (.dll, .asi, .exe, .ini, etc.) are intentionally skipped
-because Paragon implements the controller backend natively on Windows and macOS.
+The files' bytes are the console's, unchanged. Their names are not: most console files are named as a PC file with other
+contents (inventory.gfx, atl_shared_dxt5_dat.xml), and an override of that name would replace the PC interface. So
+<name>.gfx is installed as gp_<name>.gfx, and atl_<name> as gp_<name>.
 
 Usage:
-    python tools/install_controller_ui.py <path-to-archive-or-folder>
-    python tools/install_controller_ui.py <path-to-archive-or-folder> --dest <override-dir>
+    python tools/install_controller_ui.py <path-to-zip-or-folder>
+    python tools/install_controller_ui.py <path-to-zip-or-folder> --dest <override-dir>
     python tools/install_controller_ui.py --uninstall
 """
 
@@ -20,27 +21,76 @@ import argparse
 import os
 import platform
 import shutil
-import subprocess
 import sys
-import tempfile
 import zipfile
-from pathlib import Path
+from collections.abc import Callable
+from pathlib import Path, PurePosixPath
 
-SUBFOLDER_NAME = "ferelden_on_the_couch"
+SUBFOLDER_NAME = "vanilla_console_ui"
+# Where this script put a mod's movies of the same names before.
+OLD_SUBFOLDER_NAME = "ferelden_on_the_couch"
 
-# Asset extensions consumed by Paragon's Scaleform/controller UI pipeline.
-ASSET_EXTENSIONS = {".gfx", ".swf", ".dds", ".tlk", ".erf"}
+# Where the resources hold the main game's interface, and Awakening's.
+BASE = "base/guiexport/files/"
+AWAKENING = "dlc/dao_prc_ep_1/core/data/guiexport/files/"
 
-# Minimum markers Paragon checks to enable console UI mode.
-REQUIRED_MARKERS = ("battlemenu.gfx", "radialquickbar.gfx")
+# The console movies Paragon opens in place of the PC's (`console_movie_stem`, crates/paragon-core/src/gui/controller.rs).
+MOVIES = (
+    "abilities",
+    "bookback",
+    "chanters",
+    "characterrecord",
+    "container",
+    "conversation",
+    "deathscreen",
+    "fademap",
+    "floatylayer",
+    "guicommunityfeatures",
+    "inventory",
+    "itemupgrade",
+    "journal",
+    "levelup",
+    "mainmenu",
+    "map",
+    "optionsmenu",
+    "partypicker",
+    "popuplayer",
+    "prccontentmanager",
+    "saveload",
+    "store",
+    "tactics",
+    "worldmap",
+)
+# The PC has no file of these names, so they keep them.
+HUD_MOVIES = ("battlemenu", "radialquickbar")
+# Awakening's versions, which also serve the main game: they know both campaigns' classes and recipes.
+AWAKENING_MOVIES = ("chargen", "crafting")
+AWAKENING_ATLASES = ("atl_ep1_charge_", "atl_ep1_crafti_")
 
 
-def is_console_ui_asset(filename: str) -> bool:
-    """Return True if filename is a console UI asset Paragon should install."""
-    lower = filename.lower()
-    if lower.endswith("_dat.xml"):
-        return True
-    return Path(lower).suffix in ASSET_EXTENSIONS
+def installed_name(resource: str) -> str | None:
+    """The name a file of the resources is installed under, or None for one Paragon does not use."""
+    path = resource.replace("\\", "/").lower()
+    name = PurePosixPath(path).name
+    stem, _, extension = name.rpartition(".")
+    if extension == "gfx":
+        if path.endswith(BASE + name):
+            if stem in HUD_MOVIES:
+                return name
+            return f"gp_{name}" if stem in MOVIES else None
+        if path.endswith(AWAKENING + name) and stem.removeprefix("ep1_") in AWAKENING_MOVIES:
+            return f"gp_{name.removeprefix('ep1_')}"
+        return None
+    if name.startswith("atl_") and (extension == "xds" or name.endswith("_dat.xml")):
+        if path.endswith(BASE + name) or (path.endswith(AWAKENING + name) and name.startswith(AWAKENING_ATLASES)):
+            return f"gp_{name.removeprefix('atl_')}"
+    return None
+
+
+def required_names() -> set[str]:
+    """Every movie, and the atlas they all share."""
+    movies = {f"gp_{stem}.gfx" for stem in (*MOVIES, *AWAKENING_MOVIES)} | {f"{stem}.gfx" for stem in HUD_MOVIES}
+    return movies | {"gp_shared_dxt5_dat.xml", "gp_shared_dxt5_00.xds"}
 
 
 def windows_documents_dir() -> Path | None:
@@ -70,124 +120,66 @@ def default_override_dir() -> Path:
     return docs / "BioWare" / "Dragon Age" / "packages" / "core" / "override"
 
 
-def extract_archive(archive: Path, staging: Path) -> None:
-    """Extract .zip (pure Python) or .7z/.rar (via 7z/7zz/bsdtar/tar) into staging."""
-    suffix = archive.suffix.lower()
-    if suffix == ".zip":
-        with zipfile.ZipFile(archive, "r") as zf:
-            zf.extractall(staging)
-        return
+def collect(resources: dict[str, Callable[[], bytes]]) -> dict[str, Callable[[], bytes]]:
+    """The files to install, by the name each is installed under."""
+    wanted: dict[str, Callable[[], bytes]] = {}
+    for resource in sorted(resources):
+        name = installed_name(resource)
+        if name is not None:
+            wanted[name] = resources[resource]
+    return wanted
 
-    if suffix in {".7z", ".rar"}:
-        for tool, args in (
-            ("7z", ["x", "-y", f"-o{staging}", str(archive)]),
-            ("7zz", ["x", "-y", f"-o{staging}", str(archive)]),
-            ("bsdtar", ["-xf", str(archive), "-C", str(staging)]),
-            ("tar", ["-xf", str(archive), "-C", str(staging)]),
-        ):
-            exe = shutil.which(tool)
-            if exe:
-                result = subprocess.run([exe, *args], capture_output=True, text=True)
-                if result.returncode == 0:
-                    return
-        raise RuntimeError(
-            f"Cannot extract {archive.name} automatically (no 7z/bsdtar found on PATH).\n"
-            "Extract the archive manually with 7-Zip or your archive manager, then pass the "
-            "extracted folder to this script."
+
+def install(resources: dict[str, Callable[[], bytes]], override_dir: Path, *, dry_run: bool) -> int:
+    wanted = collect(resources)
+    missing = sorted(required_names() - wanted.keys())
+    if missing:
+        print(
+            f"error: these are not the console's interface files: no source for {', '.join(missing)}.\n"
+            'Pass "DAO Xbox 360 - Original UI Resources" from Nexus Mods #7113, whole.',
+            file=sys.stderr,
         )
-
-    raise RuntimeError(
-        f"Unsupported file format '{archive.suffix}'. Pass a .zip/.7z/.rar archive or an extracted folder."
-    )
-
-
-def collect_assets(source_root: Path) -> tuple[dict[str, Path], list[str]]:
-    """Walk source_root and return ({lowercase_name: path}, skipped_filenames)."""
-    assets: dict[str, Path] = {}
-    skipped: list[str] = []
-    for path in sorted(source_root.rglob("*")):
-        if not path.is_file():
-            continue
-        if "__macosx" in (part.lower() for part in path.parts):
-            continue
-        if is_console_ui_asset(path.name):
-            key = path.name.lower()
-            assets[key] = path
-        else:
-            skipped.append(path.name)
-    return assets, skipped
-
-
-def install_assets(source: Path, override_dir: Path, *, dry_run: bool = False) -> int:
-    if not source.exists():
-        print(f"error: source path not found: {source}", file=sys.stderr)
         return 1
 
     target_dir = override_dir / SUBFOLDER_NAME
-    staging: Path | None = None
-    try:
-        if source.is_file():
-            staging = Path(tempfile.mkdtemp(prefix="paragon-controller-ui-"))
-            print(f"Extracting {source.name}...")
-            extract_archive(source, staging)
-            scan_root = staging
-        elif source.is_dir():
-            scan_root = source
-        else:
-            print(f"error: unsupported source path: {source}", file=sys.stderr)
-            return 1
-
-        assets, skipped = collect_assets(scan_root)
-        if not assets:
-            print(
-                f"error: no console UI assets (.gfx, .dds, _dat.xml, .tlk) found in {source}",
-                file=sys.stderr,
-            )
-            return 1
-
-        missing = [marker for marker in REQUIRED_MARKERS if marker not in assets]
-        if missing:
-            print(
-                f"error: missing required Ferelden on the Couch files: {', '.join(missing)}\n"
-                "Make sure you downloaded the main Ferelden on the Couch package from Nexus Mods #7113.",
-                file=sys.stderr,
-            )
-            return 1
-
-        gp_movies = sum(1 for name in assets if name.startswith("gp_") and name.endswith(".gfx"))
-        atlases = sum(1 for name in assets if name.endswith(".dds"))
-        tlks = sum(1 for name in assets if name.endswith(".tlk"))
-
-        print(f"Destination : {target_dir}")
-        print(
-            f"Assets      : {len(assets)} file(s) "
-            f"({gp_movies} gp_*.gfx movies, {atlases} .dds textures, {tlks} .tlk string tables)"
-        )
-        if skipped:
-            print(f"Skipped     : {len(skipped)} non-asset file(s) (DLL/ASI loaders, docs, configs)")
-
-        if dry_run:
-            for name in sorted(assets):
-                print(f"  [dry-run] {name}")
-            return 0
-
-        target_dir.mkdir(parents=True, exist_ok=True)
-        for src_path in assets.values():
-            shutil.copy2(src_path, target_dir / src_path.name)
-
-        print()
-        print("Console UI assets installed successfully!")
-        print("Launch Paragon and press any button on your controller to switch to the console UI.")
+    movies = sum(1 for name in wanted if name.endswith(".gfx"))
+    print(f"Destination : {target_dir}")
+    print(f"Files       : {len(wanted)} ({movies} movies, {len(wanted) - movies} atlas files)")
+    if dry_run:
+        for name in sorted(wanted):
+            print(f"  [dry-run] {name}")
         return 0
-    except RuntimeError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
-    finally:
-        if staging is not None:
-            shutil.rmtree(staging, ignore_errors=True)
+
+    # Every file is read before the first is written, so a broken archive changes nothing.
+    contents = {name: read() for name, read in wanted.items()}
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for name, data in contents.items():
+        (target_dir / name).write_bytes(data)
+
+    print()
+    print("Console interface installed.")
+    if (override_dir / OLD_SUBFOLDER_NAME).exists():
+        print(f"Delete {override_dir / OLD_SUBFOLDER_NAME}: its movies have the same names.")
+    print("Launch Paragon and press any button on your controller to switch to it.")
+    return 0
 
 
-def uninstall_assets(override_dir: Path, *, dry_run: bool = False) -> int:
+def install_from(source: Path, override_dir: Path, *, dry_run: bool = False) -> int:
+    if source.is_dir():
+        files = {p.relative_to(source.parent).as_posix(): p.read_bytes for p in source.rglob("*") if p.is_file()}
+        # The folder passed may be one inside the resources: its parents' names still say which files these are.
+        return install({f"{source.resolve().parent.as_posix()}/{k}": v for k, v in files.items()}, override_dir, dry_run=dry_run)
+    if zipfile.is_zipfile(source):
+        with zipfile.ZipFile(source) as archive:
+            files = {
+                info.filename: (lambda info=info: archive.read(info)) for info in archive.infolist() if not info.is_dir()
+            }
+            return install(files, override_dir, dry_run=dry_run)
+    print(f"error: not a .zip or a folder: {source}", file=sys.stderr)
+    return 1
+
+
+def uninstall(override_dir: Path, *, dry_run: bool = False) -> int:
     target_dir = override_dir / SUBFOLDER_NAME
     if not target_dir.exists():
         print(f"Nothing to remove: {target_dir} does not exist.")
@@ -202,13 +194,13 @@ def uninstall_assets(override_dir: Path, *, dry_run: bool = False) -> int:
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Install Ferelden on the Couch console UI assets for Paragon's native controller support."
+        description="Install the Xbox 360 game's interface files for Paragon's native controller support."
     )
     parser.add_argument(
         "source",
         nargs="?",
         type=Path,
-        help="Path to the downloaded Ferelden on the Couch archive (.zip/.7z/.rar) or extracted folder.",
+        help='"DAO Xbox 360 - Original UI Resources" from Nexus Mods #7113: the .zip, or the folder extracted from it.',
     )
     parser.add_argument(
         "--dest",
@@ -234,17 +226,13 @@ def main(argv: list[str] | None = None) -> int:
     override_dir = args.dest.expanduser() if args.dest else default_override_dir()
 
     if args.uninstall:
-        return uninstall_assets(override_dir, dry_run=args.dry_run)
+        return uninstall(override_dir, dry_run=args.dry_run)
 
     if args.source is None:
-        print(
-            "error: provide the path to the Ferelden on the Couch archive or extracted folder "
-            "(or pass --uninstall).",
-            file=sys.stderr,
-        )
+        print("error: provide the path to the console interface files (or pass --uninstall).", file=sys.stderr)
         return 2
 
-    return install_assets(args.source.expanduser(), override_dir, dry_run=args.dry_run)
+    return install_from(args.source.expanduser(), override_dir, dry_run=args.dry_run)
 
 
 if __name__ == "__main__":

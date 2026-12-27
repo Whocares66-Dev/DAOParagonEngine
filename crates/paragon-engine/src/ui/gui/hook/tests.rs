@@ -1718,15 +1718,9 @@ fn native_gamepad_external_callbacks_and_console_messages_work_through_hook() {
         let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
         hook.fscommand("SendMessage", "GUI.NextRadialPageMessage");
         hook.fscommand("SendMessage", "GUI.SelectedChar.JunkItem 555");
-        assert_eq!(
-            hook.handle_external("DAOGP_Get", &[ExternalValue::String("GPJunk.Ids".into())]),
-            ExternalValue::String(",555,".into())
-        );
+        assert!(hook.tree.lock().controller.junk_items.contains(&555));
         hook.fscommand("SendMessage", "GUI.SelectedChar.UnJunkItem 555");
-        assert_eq!(
-            hook.handle_external("DAOGP_Get", &[ExternalValue::String("GPJunk.Ids".into())]),
-            ExternalValue::String(",".into())
-        );
+        assert!(hook.tree.lock().controller.junk_items.is_empty());
         hook.fscommand("SendMessage", "Party.ToggleHoldPartyMessage");
     }
     let tree = hook.tree.lock();

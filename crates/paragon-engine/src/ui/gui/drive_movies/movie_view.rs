@@ -42,6 +42,8 @@ struct LiveMovieAssets {
     registered: Arc<Mutex<std::collections::HashMap<String, paragon_assets::atlas::Image>>>,
     index: Arc<paragon_assets::Index>,
     atlases: paragon_assets::atlas::Atlases,
+    /// The movie's file, without its extension: a console movie's pictures are the console's first.
+    stem: String,
 }
 
 impl LiveMovieAssets {
@@ -50,14 +52,16 @@ impl LiveMovieAssets {
         cache: MovieCache,
         registered: Arc<Mutex<std::collections::HashMap<String, paragon_assets::atlas::Image>>>,
         index: Arc<paragon_assets::Index>,
+        stem: &str,
     ) -> Self {
-        let atlases = cache.fresh_atlases(&index).with_registered(registered.clone());
+        let atlases = cache.movie_atlases(&index, stem).with_registered(registered.clone());
         Self {
             talks,
             cache,
             registered,
             index,
             atlases,
+            stem: stem.to_owned(),
         }
     }
 
@@ -68,7 +72,10 @@ impl LiveMovieAssets {
         if let Some(live) = self.talks.index()
             && !Arc::ptr_eq(&live, &self.index)
         {
-            self.atlases = self.cache.fresh_atlases(&live).with_registered(self.registered.clone());
+            self.atlases = self
+                .cache
+                .movie_atlases(&live, &self.stem)
+                .with_registered(self.registered.clone());
             self.index = live;
         }
     }
@@ -82,7 +89,7 @@ pub(super) struct CreateView<'a> {
     pub(super) scaleform: Option<&'a ModScaleform>,
     pub(super) gamepad: Option<&'a crate::input::controller::GamepadGuiBridge>,
     pub(super) view: (u32, u32),
-    pub(super) scale_factor: f64,
+    pub(super) ui_scale: paragon_plugin::gui::UiScale,
     pub(super) smooth_bitmaps: bool,
     pub(super) font_scale: u16,
 }
@@ -97,7 +104,7 @@ impl CreateView<'_> {
             scaleform,
             gamepad,
             view,
-            scale_factor,
+            ui_scale,
             smooth_bitmaps,
             font_scale,
         } = *self;
@@ -124,7 +131,7 @@ impl CreateView<'_> {
             let t = tree.lock();
             (
                 t.controller.console_ui_active(),
-                t.container.is_some(),
+                t.loot_window_up(),
                 t.controller.platform_name(),
             )
         };
@@ -133,6 +140,7 @@ impl CreateView<'_> {
                 index.has(&format!("{candidate}.swf")) || index.has(&format!("{candidate}.gfx"))
             });
         let file = format!("{resolved_stem}.swf");
+        let scale_factor = crate::ui::gui::movies::movie_scale(resolved_stem, ui_scale, view);
         let effective_font_scale = if crate::ui::gui::movies::is_console_movie_stem(resolved_stem) {
             paragon_plugin::gui::UiFontScale::DEFAULT
         } else {
@@ -162,10 +170,13 @@ impl CreateView<'_> {
                 cache.clone(),
                 registered,
                 index.clone(),
+                resolved_stem,
             )));
+            let console_pictures = crate::ui::gui::movies::is_console_movie_stem(resolved_stem);
             let files_cache = cache.clone();
             let files_scaleform = scaleform.cloned();
             let movie_name_lower = movie.name.to_ascii_lowercase();
+            let files_tree = tree.clone();
             let html_assets = live_assets.clone();
             let html_scaleform = scaleform.cloned();
             let html_movie_name = movie_name_lower.clone();
@@ -183,6 +194,14 @@ impl CreateView<'_> {
                         return crate::ui::profile_gallery::picture_for_stage(&trimmed[5..]).map(smoothed_swf);
                     }
                     debug!("gui: {url}");
+                    // The console's save screens load the picture of the entry highlighted by the name of its memory.
+                    let trimmed = match trimmed.strip_prefix("imgmem/savegame_screenshot.dds") {
+                        Some(size) => {
+                            let picture = files_tree.lock().saves.highlighted.as_ref()?.picture.clone();
+                            Cow::Owned(format!("FILE:{picture}{size}"))
+                        }
+                        None => trimmed,
+                    };
                     // Wrap every `img://` load in a bilinear-smoothed SWF (`is_smoothed: true`) so Ruffle uses
                     // linear filtering like Scaleform GFx rather than its raw-PNG `Bitmap(smoothing = false)` path.
                     if let Some(sf) = &files_scaleform
@@ -203,7 +222,13 @@ impl CreateView<'_> {
                             .map(smoothed_swf);
                     }
                     let install = assets.index.clone();
-                    return files_cache.cached_img_swf(&install, &trimmed, || {
+                    // The console's pictures share names with the PC's.
+                    let key = if console_pictures {
+                        Cow::Owned(format!("console:{trimmed}"))
+                    } else {
+                        Cow::Borrowed(&*trimmed)
+                    };
+                    return files_cache.cached_img_swf(&install, &key, || {
                         assets
                             .atlases
                             .picture_for_stage(&trimmed, Some(portrait_stage))
@@ -366,7 +391,7 @@ mod tests {
         let talks = Talks::new(base_index.clone());
         let cache = MovieCache::default();
         let registered = Arc::new(Mutex::new(std::collections::HashMap::new()));
-        let mut live = LiveMovieAssets::new(talks.clone(), cache.clone(), registered, base_index);
+        let mut live = LiveMovieAssets::new(talks.clone(), cache.clone(), registered, base_index, "popuplayer");
 
         // Before campaign switch, the expansion icon is absent.
         live.sync();

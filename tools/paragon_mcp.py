@@ -744,7 +744,8 @@ TOOLS = {
         "The player's hands, through the window's own input (what the camera, walk, quickbar and interface read): "
         "cursor [x, y] (window pixels from the top left); key or keys (KeyCode names: KeyW, Space, Digit1, F5, "
         "ArrowUp, ShiftLeft) held for seconds (0 or absent: a tap), or action press|release to hold or let go; "
-        "button Left|Right|Middle the same way; motion [dx, dy] of the mouse spread over frames; wheel notches "
+        "button Left|Right|Middle the same way; pad or pads (a controller's buttons by GamepadButton name: South, East, "
+        "DPadUp, LeftTrigger2, Start) the same way; motion [dx, dy] of the mouse spread over frames; wheel notches "
         "(positive in toward the close view).",
         {
             "cursor": "array",
@@ -753,6 +754,8 @@ TOOLS = {
             "seconds": "number",
             "action": "string",
             "button": "string",
+            "pad": "string",
+            "pads": "array",
             "motion": "array",
             "frames": "number",
             "wheel": "number",

@@ -67,6 +67,15 @@ pub fn message(
             let list = save_listing(&t, world, install, talks);
             return t.handle_message_select_hero_message(message, |t| list(&mut t.saves));
         }
+        // Of the console's movies, as an entry is chosen (`SaveFile.as`, `HeroEntry.as`).
+        "SaveLoad.SaveHighlighted" | "SaveLoad.HeroHighlighted" => {
+            let mut t = tree.lock();
+            if let Some(entry) = n[0].and_then(|n| usize::try_from(n).ok()) {
+                t.saves.highlight(entry, name == "SaveLoad.HeroHighlighted");
+            }
+            // Character creation shows the hero of the entry besides (`hero_import::import_message`).
+            return t.front_end != 1;
+        }
         // `<slot> <kind>`: the save the entry stands for, as `HandleMessage_LoadGameMessage` (0x006D1E60) takes it:
         // nothing while the controller's gate is shut or outside the kind's slots, the click otherwise, the hero chosen
         // again unless the mode is the load screen's, and kind 2 with slot -1 the proxy's Resume. The quickload key

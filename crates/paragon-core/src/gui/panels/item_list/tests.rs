@@ -177,7 +177,10 @@ fn a_tabs_key_picks_its_filter_and_rebuilds_the_list() {
         (6, ItemFilter::Plot),
         (7, ItemFilter::BuybackSellback),
         (-1, ItemFilter::All),
-        (8, ItemFilter::All),
+        // The console's two tabs: the PC's movies send neither key.
+        (8, ItemFilter::QuickItems),
+        (9, ItemFilter::Junk),
+        (10, ItemFilter::All),
         (100, ItemFilter::All),
     ] {
         assert_eq!(ItemFilter::from_key(key), filter, "{key}");

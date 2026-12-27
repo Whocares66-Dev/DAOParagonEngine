@@ -212,7 +212,8 @@ pub(crate) fn start(
 }
 
 /// Messages sent by `prccontentmanager.gfx` for installed add-ins and Paragon mods
-/// (`SelectTab`, `AddInEnable`, `AddInDisable`, `SetAddInSeen`).
+/// (`SelectTab`, `AddInEnable`, `AddInDisable`, `SetAddInSeen`), and the console's own for the entry chosen
+/// (`EmbeddedContentManager.PurchasePRC`).
 pub(crate) fn message(message: &str, tree: &SharedTree, game: Option<&Path>) -> bool {
     let profile = paragon_assets::profile_folder();
     message_with_profile(message, tree, game, profile.as_deref())
@@ -263,6 +264,19 @@ pub(crate) fn message_with_profile(
                         refresh_module_info_list(&mut t, game, profile, &locale);
                     }
                 }
+            }
+            true
+        }
+        "EmbeddedContentManager.PurchasePRC" => {
+            let choice = tree.lock().content.console_choice(args);
+            if let Some((index, enabled)) = choice {
+                let turn = if enabled { "AddInEnable" } else { "AddInDisable" };
+                message_with_profile(&format!("PRCContentManager.{turn} {index}"), tree, game, profile);
+                tree.lock().invokes.push(paragon_core::gui::tree::Invoke::new(
+                    "prccontentmanager",
+                    "PRCContentManager",
+                    "ContentListChanged",
+                ));
             }
             true
         }
@@ -406,6 +420,19 @@ mod tests {
         let parsed = paragon_formats::addins::read(&std::fs::read(&xml_path).unwrap(), "en-us").unwrap();
         assert!(!parsed.iter().find(|i| i.uid == "DAO_PRC_EP_1").unwrap().enabled);
         assert!(parsed.iter().find(|i| i.uid == "DAO_PRC_LEL").unwrap().enabled);
+
+        // The console's screen has one button, which names the entry: it turns it off, then on, and its list is redrawn.
+        for enabled in [false, true] {
+            assert!(message_with_profile(
+                "EmbeddedContentManager.PurchasePRC DAO_PRC_LEL",
+                &tree,
+                Some(&game),
+                Some(&profile)
+            ));
+            let parsed = paragon_formats::addins::read(&std::fs::read(&xml_path).unwrap(), "en-us").unwrap();
+            assert_eq!(parsed.iter().find(|i| i.uid == "DAO_PRC_LEL").unwrap().enabled, enabled);
+        }
+        assert_eq!(tree.lock().invokes.len(), 2);
 
         let _ = std::fs::remove_dir_all(&root);
     }

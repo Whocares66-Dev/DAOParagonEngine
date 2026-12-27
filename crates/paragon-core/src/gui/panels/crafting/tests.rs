@@ -39,6 +39,11 @@ fn the_movie_reads_the_recipes() {
     assert_eq!(get(&v, &["RecipeTypes", "3"]).as_deref(), Some("Restorative"));
     assert_eq!(get(&v, &["RecipeTypes", "99"]), None);
     assert_eq!(get(&v, &["Recipes", "0", "Name"]).as_deref(), Some("?Mabari Crunch"));
+    let craftable = |n: &str| get(&v, &["Recipes", n, "NumCraftable"]);
+    assert_eq!(
+        (craftable("0").as_deref(), craftable("1").as_deref()),
+        (Some("2"), Some("0"))
+    );
     assert_eq!(get(&v, &["Recipes", "0", "HaveAllIngredients"]).as_deref(), Some("1"));
     assert_eq!(get(&v, &["Recipes", "1", "HaveAllIngredients"]).as_deref(), Some("0"));
     assert_eq!(

@@ -16,8 +16,8 @@ impl Hook {
             "GetTlkString" => {
                 let mut id = 0;
                 let text = paragon_core::gui::system::gui_fs_command_get_tlk_string(args, |i| {
-                    id = i;
-                    self.talks.string(i)
+                    id = paragon_core::gui::controller::pc_string(i);
+                    self.talks.string(id)
                 });
                 // The options movie's labels of what Paragon does not act on say so.
                 let text = if self.movie == "optionsmenu" {
@@ -310,7 +310,7 @@ impl Hook {
                     paragon_core::gui::detailed_stats::normalize_console_examine_header(&value)
                 } else if path == "GUIPopupLayer.ExamineText"
                     && (value.contains("<paragon-total ")
-                        || value.contains("daogp_abilities_IB2")
+                        || value.contains("abilities_IB2")
                         || value.contains("tooltip_linebreak"))
                 {
                     let existing_hdr = self.tree.lock().written.get("GUIPopupLayer.ExamineHeader").cloned();

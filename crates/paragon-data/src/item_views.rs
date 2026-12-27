@@ -193,6 +193,8 @@ pub fn item_view(
         plot: data.plot,
         store_flag: data.store_mark.flag(),
         newly_acquired: data.newly_acquired,
+        // The player's, not the item's: the console's lists set it.
+        junk: false,
         stacking_group: data.props.stacking_group as i32,
         recipe: data.props.crafting_recipe,
         group_size: 0,

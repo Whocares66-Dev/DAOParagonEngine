@@ -3,10 +3,8 @@
 //! Covers:
 //! - Active input device mode ([`InputDeviceMode`]) and button glyph family ([`ControllerGlyphs`]);
 //! - Scaleform `_global.Gamepad` button IDs, event types, and stick/D-pad directional repeat;
-//! - Mapping between logical scene movie names and console `gp_*.gfx` / `pc_*.gfx` overrides;
-//! - Console HUD visibility (`battlemenu`, `radialquickbar`) and `DAOGP_*` token resolution.
-
-use crate::gui::tree::Tree;
+//! - Mapping between logical scene movie names and their console versions (`gp_*.gfx`);
+//! - Console HUD visibility (`battlemenu`, `radialquickbar`) and the radial wheel's slots.
 
 /// Active input modality driving the interface and prompts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -125,23 +123,6 @@ impl GamepadMovieEvent {
             event_type: event_type::REPEAT,
         }
     }
-
-    /// Maps a press/repeat event to the single-character code consumed by `pc_startmenu2.gfx` and `pc_newgame.gfx`
-    /// via `DAOGP_PcPad`.
-    pub const fn to_pc_pad_char(self) -> Option<char> {
-        if self.event_type == event_type::RELEASED {
-            return None;
-        }
-        match self.button {
-            button_id::DPAD_UP | button_id::LEFT_THUMB_UP => Some('u'),
-            button_id::DPAD_DOWN | button_id::LEFT_THUMB_DOWN => Some('d'),
-            button_id::DPAD_LEFT | button_id::LEFT_THUMB_LEFT => Some('l'),
-            button_id::DPAD_RIGHT | button_id::LEFT_THUMB_RIGHT => Some('r'),
-            button_id::BOTTOM_ACTION if self.event_type == event_type::PRESSED => Some('a'),
-            button_id::RIGHT_ACTION if self.event_type == event_type::PRESSED => Some('b'),
-            _ => None,
-        }
-    }
 }
 
 /// Live analog stick and trigger values exposed through `Scaleform.Gamepad_*`.
@@ -209,23 +190,19 @@ pub enum UiMode {
 pub struct ControllerTreeState {
     /// Whether gamepad UI mode is currently active. Defaults to `false` (PC mode).
     pub active: bool,
-    /// Whether the Ferelden on the Couch console `.gfx` movies (`battlemenu.gfx`, `radialquickbar.gfx`, `gp_*.gfx`)
-    /// are present in the install or override folder.
+    /// Whether the console's movies (`battlemenu.gfx`, `radialquickbar.gfx`, `gp_*.gfx`) are installed
+    /// (`tools/install_controller_ui.py`).
     pub console_movies_available: bool,
     /// Active glyph family (`XBOX` vs `PS3`) when [`Self::active`] is true.
     pub glyphs: ControllerGlyphs,
     /// Whether the radial quickbar wheel is logically open (LT held or toggled).
     pub radial_open: bool,
-    /// Whether `radialquickbar.gfx` reported `RadialQuickbar.s_bIdle == true` via `DAOGP_RadialIdle`.
-    pub radial_idle: bool,
     /// `ClientOptions.GameOptions.RadialToggle`: `false` = hold LT, `true` = press LT to toggle.
     pub radial_toggle: bool,
     /// `ClientOptions.GameOptions.PotionOption`: `0` = weakest poultice, `1` = best fit for wound.
     pub potion_option: i32,
     /// `GUI.RadialPage`: active console Battle Menu quickslot page (`0` or `1`).
     pub radial_page: i32,
-    /// `GUI.SetBattleMenuOnTopMessage`: whether the Battle Menu is elevated above the radial backdrop.
-    pub battle_menu_on_top: bool,
     /// Live analog axes/triggers for `Scaleform.Gamepad_*`.
     pub analog: ControllerAnalog,
     /// `GUI.AbilityScene`: active console ability scene tab (`0` = spells/talents, `1` = skills).
@@ -240,14 +217,16 @@ pub struct ControllerTreeState {
     pub has_litany: bool,
     /// `GUIPopupLayer.Examine*` state.
     pub examine: ExaminePopupState,
-    /// Item object IDs marked as Junk in console `gp_inventory.gfx` / `gp_store.gfx` (`GPJunk.Ids`).
+    /// The items the player put with the junk (`GUI.SelectedChar.JunkItem`).
     pub junk_items: std::collections::BTreeSet<u32>,
     /// Active radial sub-wheel page category (`DAConstants.RADIAL_MENU_PAGE_*`, `-1` for inner ring).
     pub radial_category: i32,
     /// Current 10-slot pagination offset inside [`Self::radial_slots`].
     pub radial_subpage: usize,
-    /// Dynamic ability/item slots served under `GPRadial.Stats.QuickSlots.12..21` for the active radial sub-wheel.
+    /// The active radial sub-wheel's abilities and items ([`Self::radial_slot`]).
     pub radial_slots: Vec<crate::gui::views::Slot>,
+    /// The keyboard a movie asked for (`GUI.ConsoleEnterStringMessage`), while it is up.
+    pub text_entry: Option<crate::gui::text_entry::TextEntry>,
 }
 
 /// Number of outer sub-wheel slots shown per page in `radialquickbar.gfx` (`Quickslot_1..10` = indices `12..21`).
@@ -273,11 +252,9 @@ impl Default for ControllerTreeState {
             console_movies_available: false,
             glyphs: ControllerGlyphs::Xbox,
             radial_open: false,
-            radial_idle: true,
             radial_toggle: false,
             potion_option: 1,
             radial_page: 0,
-            battle_menu_on_top: false,
             analog: ControllerAnalog::default(),
             ability_scene: 0,
             healing_potion_count: 0,
@@ -291,6 +268,7 @@ impl Default for ControllerTreeState {
             radial_category: radial_page::INNER,
             radial_subpage: 0,
             radial_slots: Vec::new(),
+            text_entry: None,
         }
     }
 }
@@ -341,19 +319,16 @@ impl ControllerTreeState {
         self.junk_items.retain(|&id| is_live(id));
     }
 
-    /// Formats [`Self::junk_items`] as the comma-wrapped `GPJunk.Ids` string read by `gp_inventory.gfx` and
-    /// `gp_store.gfx` (`","` when empty, `",id1,id2,"` otherwise).
-    pub fn junk_ids_token(&self) -> String {
-        use std::fmt::Write;
-        if self.junk_items.is_empty() {
-            return ",".into();
-        }
-        let mut out = String::with_capacity(self.junk_items.len() * 11 + 1);
-        out.push(',');
-        for id in &self.junk_items {
-            let _ = write!(out, "{id},");
-        }
-        out
+    /// The radial sub-wheel's slot that the console's movies read as the creature's quickbar slot `index`
+    /// (`QuickSlots.12` to `.21`, radialquickbar.gfx's `Quickslot_1` to `_10`), or none for a slot of the bar itself.
+    pub fn radial_slot(&self, index: usize) -> Option<Option<&crate::gui::views::Slot>> {
+        let place = index
+            .checked_sub(RADIAL_SUBWHEEL_START)
+            .filter(|&n| n < RADIAL_SUBWHEEL_PAGE_SIZE && self.console_ui_active())?;
+        Some(
+            self.radial_slots
+                .get(self.radial_subpage * RADIAL_SUBWHEEL_PAGE_SIZE + place),
+        )
     }
 
     /// Whether `GUI.NextRadialPage` should be enabled (more sub-wheel pages while radial wheel is open,
@@ -595,8 +570,9 @@ pub fn apply_radial_deadzone(x: f32, y: f32, deadzone: f32) -> (f32, f32) {
 
 /// Console `.gfx` stem corresponding to a logical scene movie name.
 ///
-/// Most console screens live under `gp_<name>.gfx`, with `inventory` switching to `gp_container.gfx` when a loot
-/// container is open, and `battlemenu` / `radialquickbar` using their own console HUD stems.
+/// Most console screens live under `gp_<name>.gfx`, with `inventory` switching to `gp_container.gfx` while a loot
+/// window is up ([`super::tree::Tree::loot_window_up`]), and `battlemenu` / `radialquickbar` using their own console
+/// HUD stems.
 pub fn console_movie_stem(logical: &str, container_open: bool) -> Option<&'static str> {
     Some(match logical {
         "abilities" => "gp_abilities",
@@ -688,63 +664,6 @@ pub fn movie_uses_console_platform(name: &str) -> bool {
     !matches!(name, "startmenu2" | "newgame" | "credits") && !name.starts_with("load_")
 }
 
-/// Resolves a `GPJunk.*` token path against [`Tree`].
-pub fn gp_junk_path(tree: &Tree, rest: &[&str]) -> Option<String> {
-    match rest {
-        ["Ids"] => Some(tree.controller.junk_ids_token()),
-        _ => None,
-    }
-}
-
-/// Resolves a `GPRadial.*` token path against [`Tree`].
-pub fn gp_radial_path(tree: &Tree, rest: &[&str]) -> Option<String> {
-    match rest {
-        ["DeathHadSaves"] => Some(u8::from(!tree.saves.files.is_empty() || !tree.saves.heroes.is_empty()).to_string()),
-        ["PickerAddRemove"] => {
-            let can_toggle = tree.picker.as_ref().is_some_and(|p| {
-                let Some((who, _, _)) = p.over.as_ref() else {
-                    return false;
-                };
-                !p.locked.contains(who)
-                    && (p.chosen.contains(who)
-                        || p.chosen.len() < crate::game_modes::screens::PICKER_MOST
-                        || p.chosen.contains(&crate::game_modes::screens::PICKER_FREE))
-            });
-            Some(u8::from(can_toggle).to_string())
-        }
-        ["StorageContainer"] => Some(u8::from(tree.container.as_ref().is_some_and(|c| c.can_add)).to_string()),
-        ["Stats", "QuickSlots", slot_idx, tail @ ..] => {
-            if let Ok(idx) = slot_idx.parse::<usize>()
-                && (RADIAL_SUBWHEEL_START..RADIAL_SUBWHEEL_START + RADIAL_SUBWHEEL_PAGE_SIZE).contains(&idx)
-            {
-                let offset = tree.controller.radial_subpage * RADIAL_SUBWHEEL_PAGE_SIZE + (idx - RADIAL_SUBWHEEL_START);
-                let slot = tree.controller.radial_slots.get(offset);
-                return if tail.is_empty() {
-                    Some(slot.map_or(0, |s| s.ability).to_string())
-                } else {
-                    slot.and_then(|s| Tree::slot(s, tail))
-                };
-            }
-            let mut path = String::from("GUI.SelectedChar.Stats.QuickSlots.");
-            path.push_str(slot_idx);
-            for seg in tail {
-                path.push('.');
-                path.push_str(seg);
-            }
-            tree.get(&path)
-        }
-        ["Stats", tail @ ..] => {
-            let mut path = String::from("GUI.SelectedChar.Stats");
-            for seg in tail {
-                path.push('.');
-                path.push_str(seg);
-            }
-            tree.get(&path)
-        }
-        _ => None,
-    }
-}
-
 /// Resolves a `GUIPopupLayer.Examine*` token path, treating a non-empty `GUIPopupLayer.ExamineText`
 /// written by `DAUtils.ShowGenericExamine` as an open examine window until `GUIPopupLayer.ClearExamine`.
 pub fn examine_popup_path(tree: &crate::gui::tree::Tree, field: &str) -> Option<String> {
@@ -763,7 +682,7 @@ pub fn examine_popup_path(tree: &crate::gui::tree::Tree, field: &str) -> Option<
         "ExamineValue" => state.value.clone(),
         "ExamineItem" => state.item_id.clone(),
         "ExamineToken" => state.token.clone(),
-        "ExamineCompare" => state.compare.clone(),
+        "ExamineCompare" | "EnableCompare" => state.compare.clone(),
         "ExamineActionLabel" => state.action_label.clone(),
         "ExamineActionState" => state.action_state.to_string(),
         _ => return None,
@@ -791,9 +710,43 @@ impl crate::gui::tree::Tree {
     }
 }
 
+/// The PC's string for one the console's movies ask for and its talk table lacks: core_*.tlk has the console's numbers,
+/// but where the text named the platform only a mark in its place (`<MadridSplit1/>`). Each is given the
+/// table's own words for the same thing.
+pub fn pc_string(id: u32) -> u32 {
+    match id {
+        // `Downloadable Content`: the download screen's title and the journal's tab.
+        5_000_893 | 384_625 => 325_636,
+        // The achievements screen's title.
+        5_000_894 => 378_183,
+        // The game menu's question before it quits to the start menu.
+        5_000_579 => 325_620,
+        // The battle menu's line while an action waits for its slot, and the abilities screen's: the PC's movies have no
+        // battle menu, but its table has the line that says where the other slots are.
+        5_000_734 | 5_000_358 => 5_000_500,
+        // The options screen's header over the stick's settings: `Controller`.
+        5_000_639 => 5_000_077,
+        _ => id,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_consoles_marked_strings_are_the_tables_own_words() {
+        assert_eq!(pc_string(5_000_893), 325_636);
+        assert_eq!(pc_string(5_000_639), 5_000_077);
+        // A string the table has is itself, and so is what one is replaced by.
+        assert_eq!(pc_string(325_567), 325_567);
+        for id in [
+            5_000_893, 384_625, 5_000_894, 5_000_579, 5_000_734, 5_000_639, 5_000_358,
+        ] {
+            assert_ne!(pc_string(id), id);
+            assert_eq!(pc_string(pc_string(id)), pc_string(id));
+        }
+    }
 
     #[test]
     fn default_controller_state_stays_in_pc_mode() {
@@ -871,14 +824,13 @@ mod tests {
         state.prev_page();
         assert_eq!(state.radial_page, 0);
 
-        assert_eq!(state.junk_ids_token(), ",");
         state.junk_item(42);
         state.junk_item(100);
-        assert_eq!(state.junk_ids_token(), ",42,100,");
+        assert!(state.junk_items.iter().eq(&[42, 100]));
         state.unjunk_item(42);
-        assert_eq!(state.junk_ids_token(), ",100,");
+        assert!(state.junk_items.iter().eq(&[100]));
         state.prune_junk(|_| false);
-        assert_eq!(state.junk_ids_token(), ",");
+        assert!(state.junk_items.is_empty());
     }
 
     #[test]
@@ -906,7 +858,7 @@ mod tests {
 
     #[test]
     fn tree_exposes_console_tokens_and_swaps_hud_screens_in_gamepad_mode() {
-        use crate::gui::tree::{Hud, IN_GAME, Member, Slot};
+        use crate::gui::tree::{Hud, IN_GAME, Member, Slot, Tree};
 
         let mut tree = Tree {
             front_end: IN_GAME,
@@ -940,12 +892,10 @@ mod tests {
         tree.controller.has_abilities = true;
         tree.controller.healing_potion_count = 4;
         tree.controller.radial_page = 1;
-        tree.controller.junk_item(999);
 
         assert_eq!(tree.get("Scaleform.Platform").as_deref(), Some("XBOX"));
         assert_eq!(tree.get("Scaleform.Gamepad_ThumbLX").as_deref(), Some("0.75"));
         assert_eq!(tree.get("GUI.RadialPage").as_deref(), Some("1"));
-        assert_eq!(tree.get("GPJunk.Ids").as_deref(), Some(",999,"));
         assert_eq!(tree.get("GUI.HasAbilities").as_deref(), Some("1"));
         assert_eq!(tree.get("Party.HealingPotionCount").as_deref(), Some("4"));
         assert_eq!(tree.get("ClientOptions.GameOptions.RadialToggle").as_deref(), Some("0"));
@@ -956,8 +906,14 @@ mod tests {
         assert_eq!(tree.get("ClientOptions.GameOptions.PotionOption").as_deref(), Some("0"));
         assert_eq!(tree.get("ClientOptions.GameOptions.RadialToggle").as_deref(), Some("1"));
         assert_eq!(tree.get("Tutorials.DisableStart").as_deref(), Some("0"));
-        assert_eq!(tree.get("GPRadial.Stats.QuickSlots.0").as_deref(), Some("10001"));
-        assert_eq!(tree.get("GPRadial.Stats.QuickSlots.1").as_deref(), Some("10002"));
+        assert_eq!(
+            tree.get("GUI.SelectedChar.Stats.QuickSlots.0").as_deref(),
+            Some("10001")
+        );
+        assert_eq!(
+            tree.get("GUI.SelectedChar.Stats.QuickSlots.1").as_deref(),
+            Some("10002")
+        );
 
         // Generic examine popup opens when `ExamineText` is written and closes cleanly on `clear_examine_popup`.
         assert_eq!(tree.get("GUIPopupLayer.ExamineItem").as_deref(), Some("4294967295"));
@@ -1022,18 +978,31 @@ mod tests {
                 ..Default::default()
             })
             .collect();
-        assert_eq!(tree.get("GPRadial.Stats.QuickSlots.12").as_deref(), Some("20000"));
         assert_eq!(
-            tree.get("GPRadial.Stats.QuickSlots.12.AbilityTemplate.Name").as_deref(),
+            tree.get("GUI.SelectedChar.Stats.QuickSlots.12").as_deref(),
+            Some("20000")
+        );
+        assert_eq!(
+            tree.get("GUI.SelectedChar.Stats.QuickSlots.12.AbilityTemplate.Name")
+                .as_deref(),
             Some("Spell 0")
         );
-        assert_eq!(tree.get("GPRadial.Stats.QuickSlots.21").as_deref(), Some("20009"));
+        assert_eq!(
+            tree.get("GUI.SelectedChar.Stats.QuickSlots.21").as_deref(),
+            Some("20009")
+        );
         assert_eq!(tree.get("GUI.NextRadialPage").as_deref(), Some("1"));
         assert_eq!(tree.get("GUI.PrevRadialPage").as_deref(), Some("0"));
         tree.controller.next_page();
-        assert_eq!(tree.get("GPRadial.Stats.QuickSlots.12").as_deref(), Some("20010"));
-        assert_eq!(tree.get("GPRadial.Stats.QuickSlots.13").as_deref(), Some("20011"));
-        assert_eq!(tree.get("GPRadial.Stats.QuickSlots.14").as_deref(), Some("0"));
+        assert_eq!(
+            tree.get("GUI.SelectedChar.Stats.QuickSlots.12").as_deref(),
+            Some("20010")
+        );
+        assert_eq!(
+            tree.get("GUI.SelectedChar.Stats.QuickSlots.13").as_deref(),
+            Some("20011")
+        );
+        assert_eq!(tree.get("GUI.SelectedChar.Stats.QuickSlots.14").as_deref(), Some("0"));
         assert_eq!(tree.get("GUI.NextRadialPage").as_deref(), Some("0"));
         assert_eq!(tree.get("GUI.PrevRadialPage").as_deref(), Some("1"));
     }

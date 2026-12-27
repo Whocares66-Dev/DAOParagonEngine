@@ -52,6 +52,17 @@ pub struct HeroEntry {
     pub newest_load: String,
 }
 
+/// The entry of the save or character list the console's movie highlighted ([`SaveView::highlight`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Highlighted {
+    /// `SaveLoad.SaveFileWithLoadedMetaData`: its place in the list.
+    pub index: usize,
+    /// The file of its picture, or none, which the movie loads as `img://imgmem/savegame_screenshot.dds`.
+    pub picture: String,
+    /// How often one was highlighted: the same entry again is news to the movie, which waits for it.
+    pub times: crate::gui::tree::attribute::Notices,
+}
+
 /// What `SaveLoadProxy` holds for the screens.
 #[derive(Clone, Debug, Default)]
 pub struct SaveView {
@@ -72,6 +83,8 @@ pub struct SaveView {
     /// `SaveLoad.CanImportCharacter`: console `gp_chargen.gfx` (`HeroImportScene`) gates both the hero/save summary
     /// fields (`HeroDescription_mc`) and confirming an import (**A**) on this boolean attribute.
     pub can_import_character: bool,
+    /// The save or character the console's movie highlighted last, once it did.
+    pub highlighted: Option<Highlighted>,
     /// `SaveLoad.CurrentHero` (+0xBC) where `ChooseHero` (0x006CBF10) gave it the party's hero's own name (`Set`
     /// through slot 0x54 at 0x006CC016); none where it holds a listed hero's Name, which [`SaveView::current_hero`]
     /// finds by the folder chosen.
@@ -90,6 +103,25 @@ pub struct PartyHero {
 }
 
 impl SaveView {
+    /// `SaveLoad.SaveHighlighted <n>` and `SaveLoad.HeroHighlighted <n>` (`heroes`): the console read the entry's
+    /// details and its picture from the disc then, and said when it had them. The list here has them already.
+    pub fn highlight(&mut self, n: usize, heroes: bool) {
+        let picture = if heroes {
+            self.heroes.get(n).map(|h| &h.screenshot)
+        } else {
+            self.files.get(n).map(|f| &f.screenshot)
+        };
+        self.highlighted = Some(Highlighted {
+            index: n,
+            picture: picture.cloned().unwrap_or_default(),
+            times: self
+                .highlighted
+                .as_ref()
+                .map_or_else(Default::default, |h| h.times)
+                .next(),
+        });
+    }
+
     /// The open slot of a cleared list (`PUSH -0x1` at 0x006CF4EC).
     pub const CLEARED_SLOT: i32 = -1;
 

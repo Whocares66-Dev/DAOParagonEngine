@@ -138,6 +138,10 @@ pub(super) fn screen_message_parts(
             tree.lock().handle_message_hide_full_screen_gui_message(world, true);
         }
         "ShowInventoryGUI" => {
+            if tree.lock().show_inventory_over_loot() {
+                full_screen_shown(tree, world, install, cache, talks, Screen::Inventory);
+                return true;
+            }
             return screen_message_parts("SetFullScreenGUI", "Inventory", tree, world, install, cache, talks);
         }
         "EmbeddedContentManager.ShowConsoleAchievements" => {

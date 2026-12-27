@@ -1,823 +1,512 @@
-//! Native `gp_optionsmenu.gfx` (Console / Ferelden on the Couch) patching for the `Paragon` options tab.
+//! The console's options screen, `gp_optionsmenu.gfx`: its `Online` tab becomes `Paragon`, and its `Audio/Video` tab,
+//! whose only picture setting is the gamma, gets the PC's.
 //!
-//! Adds a 5th `Paragon` tab directly beneath `Video` in `OptionTabsGroup` (`OptionTab` sprite), strips the dead
-//! console `OnlineControls_grp` telemetry/EULA placeholders, and populates `OnlineControls_grp_mc` from the exact
-//! same [`Section`] list that drives PC `optionsmenu.gfx`. Every toggle, picker, and action button reads/writes the
-//! same `ClientOptions.*` tokens and `ClientOptions.SetClientOptionMessage` / `RestoreDefaults 1` messages as PC so
-//! both UIs share one source of truth and never drift out of sync.
+//! The Paragon tab is made from the [`Section`]s the PC's `optionsmenu.gfx` is. Every control reads and writes the same
+//! `ClientOptions` values as the PC's, by the movie's own `OptionsUtils`.
 
 use super::{Choice, Section, Tab, control_instance};
-use crate::patch::{self, Op, Placement, Value};
+use crate::as2::{
+    self, add, call, call_global, dyn_member, float, get_value, give, if_then, if_then_else, int, member, null, param,
+    path, run, send, set_dyn_member, set_member, talk, text, this,
+};
+use crate::patch::{self, Op};
 
-const TABS_GROUP_EXPORT: &str = "OptionTabsGroup";
-const TAB_SYMBOL_EXPORT: &str = "OptionTab";
 const ONLINE_GROUP_EXPORT: &str = "OnlineControls_grp";
-const ONLINE_TAB_INSTANCE: &str = "OnlineTab_mc";
-const PARAGON_TAB_INSTANCE: &str = "ParagonTab_mc";
 const PARAGON_TAB_LABEL: &str = "Paragon";
 const PARAGON_HEADER_EXPORT: &str = "ParagonSectionHeader";
-const PARAGON_HEADER_LABEL_CHILD: &str = "LabelConnection_mc";
-const PARAGON_TAB_INDEX: i32 = 4;
-const TAB_SPACING_Y: i32 = 34;
+/// The text clip of the header bar taken from the `Online` tab (`Connection`).
+const HEADER_LABEL: &str = "LabelConnection_mc";
+const PATCH_MARKER: &str = "_paragonPatched";
 
+// Where the screen's own groups place a control of each kind (`GameControls_grp`), and the heights they give them.
 const CHECKBOX_X: i32 = 53;
 const HEADER_X: i32 = 32;
 const PICKER_LABEL_X: i32 = 81;
 const PICKER_X: f32 = 55.9;
 const PICKER_Y_OFFSET: f32 = 19.45;
 const BUTTON_X: i32 = 52;
+const SECTION_GAP: i32 = 8;
+const HEADER_PITCH: i32 = 55;
+const TOGGLE_PITCH: i32 = 35;
+const PICKER_PITCH: i32 = 70;
+const BUTTON_PITCH: i32 = 46;
 
-const START_Y: i32 = 0;
-const SECTION_GAP_Y: i32 = 8;
-const HEADER_PITCH_Y: i32 = 55;
-const TOGGLE_PITCH_Y: i32 = 35;
-const PICKER_PITCH_Y: i32 = 70;
-const BUTTON_PITCH_Y: i32 = 46;
+/// Where the PC's picture settings start in `AudioControls_grp`: below the gamma's grey bars, which end at 442, with room
+/// for the first picker's label, which stands above its place.
+const VIDEO_START_Y: i32 = 485;
 
-/// Vertical origin for a choice inserted right beneath `GPOptVSync_mc` (`_y = 113`, checkbox pitch `35`) on
-/// `gp_optionsmenu.gfx`'s Video tab.
-const VIDEO_UNDER_VSYNC_Y: i32 = 113 + TOGGLE_PITCH_Y;
-/// Index in `OptionsMenu.m_aVideoOptions` right after `GPOptVSync_mc` (0: Resolution, 1: Fullscreen, 2: V-Sync).
-const VIDEO_UNDER_VSYNC_INDEX: i32 = 3;
-/// Child clips inside `VideoControls_grp_mc` below `GPOptVSync_mc` shifted down by `PICKER_PITCH_Y`.
-const VIDEO_CLIPS_BELOW_VSYNC: &[&str] = &[
-    "GPOptGamma_mc",
-    "GPOptTexture_mcLabel",
-    "GPOptTexture_mc",
-    "GPOptDetail_mcLabel",
-    "GPOptDetail_mc",
-    "GPOptAntialias_mcLabel",
-    "GPOptAntialias_mc",
-    "GPOptFBFX_mc",
-];
+const TAB_CLICK_SOUND: i32 = 126;
+/// The seconds the new screen mode is shown before it is put back, as in the PC's `CommitOptions`.
+const KEEP_MODE_SECONDS: i32 = 15;
 
-/// Patches an uncompressed `gp_optionsmenu.gfx` SWF stream to add a native `Paragon` tab backed by `sections`,
-/// and optionally inserts `video_choice` directly beneath V-Sync on the Console `Video` tab.
+// The PC options screen's strings (Localization.as).
+const LOC_LOW: i32 = 325_487;
+const LOC_MEDIUM: i32 = 325_490;
+const LOC_HIGH: i32 = 325_486;
+const LOC_VERY_HIGH: i32 = 325_485;
+const LOC_OFF: i32 = 325_617;
+const LOC_ANTIALIASING_ENTRY: i32 = 398_797;
+const LOC_SCREEN_SETTINGS_CHANGED: i32 = 371_234;
+const LOC_KEEP_SETTINGS: i32 = 371_236;
+const LOC_REVERT: i32 = 371_237;
+
+/// Patches the console's options screen with the Paragon tab's `sections` and the frame rate limit, which stands beneath
+/// the vertical sync as on the PC.
 ///
-/// Idempotent: returns `Some(copy)` unchanged if `ParagonTab_mc` is already placed, or `None` if `movie` is not
-/// `gp_optionsmenu.gfx`.
-pub fn patch_console_options(movie: &[u8], sections: &[Section], video_choice: Option<&Choice>) -> Option<Vec<u8>> {
-    let tabs_sprite = patch::exported_character(movie, TABS_GROUP_EXPORT)?;
-    let tab_instances = patch::instances_of(movie, tabs_sprite);
-    if tab_instances.iter().any(|i| i.name == PARAGON_TAB_INSTANCE) {
+/// Returns `movie` unchanged where it is patched already, and `None` where it is not that movie.
+pub fn patch_console_options(movie: &[u8], sections: &[Section], fps_limit: &Choice) -> Option<Vec<u8>> {
+    let online_group = patch::exported_character(movie, ONLINE_GROUP_EXPORT)?;
+    if as2::holds_name(movie, PATCH_MARKER) {
         return Some(movie.to_vec());
     }
-    let online_tab = tab_instances.iter().find(|i| i.name == ONLINE_TAB_INSTANCE)?;
-    let tab_char = patch::exported_character(movie, TAB_SYMBOL_EXPORT)?;
-    let online_group = patch::exported_character(movie, ONLINE_GROUP_EXPORT)?;
 
-    // Place `ParagonTab_mc` right below the 4th tab (`OnlineTab_mc`, relabeled "Video" by Ferelden on the Couch).
-    let max_depth = tab_instances.iter().map(|i| i.depth).max().unwrap_or(online_tab.depth);
-    let mut out = patch::place_in_sprite(
-        movie,
-        tabs_sprite,
-        &[Placement {
-            name: PARAGON_TAB_INSTANCE.to_owned(),
-            character: tab_char,
-            depth: max_depth.saturating_add(2),
-            x: online_tab.x,
-            y: online_tab.y + TAB_SPACING_Y,
-        }],
-    )?;
-
-    // Find `OnlineControls_grp`'s native 437x48 gold-gradient section header sprite (matching `Game` and `Audio`
-    // section bars at `x = 32, y = 0`) and export it before stripping the dead Online children.
-    let online_children = patch::instances_of(&out, online_group);
-    let native_header_char = online_children
-        .iter()
-        .find(|c| c.name.is_empty() && c.y == 0)
-        .or_else(|| online_children.iter().find(|c| c.name.is_empty()))
-        .map(|c| c.character)?;
-    out = patch::export_character(&out, native_header_char, PARAGON_HEADER_EXPORT)?;
-
-    // Strip the dead Xbox/PS3 Online telemetry, profile, EULA, and storage widgets from `OnlineControls_grp`.
+    // The group's first header bar heads the Paragon sections; everything placed in the group goes.
+    let online_children = patch::instances_of(movie, online_group);
+    let header = online_children.iter().find(|c| c.name.is_empty() && c.y == 0)?;
+    let mut out = patch::export_character(movie, header.character, PARAGON_HEADER_EXPORT)?;
     for child in online_children {
-        if let Some(stripped) = patch::remove_placed(&out, online_group, child.depth) {
-            out = stripped;
-        }
+        out = patch::remove_placed(&out, online_group, child.depth)?;
     }
 
-    // Order `Tab::Paragon` sections first, followed by any mod sections targeting other tabs so no registered option
-    // is ever unreachable on controller.
+    // The Paragon tab's own sections first, then those the PC's other tabs have room for: the console's do not.
     let ordered: Vec<&Section> = sections
         .iter()
         .filter(|s| s.tab == Tab::Paragon)
         .chain(sections.iter().filter(|s| s.tab != Tab::Paragon))
         .filter(|s| !s.toggles.is_empty() || !s.choices.is_empty() || !s.buttons.is_empty())
         .collect();
-
-    let code = build_options_patch(&ordered, video_choice);
-    patch::append_do_action(&out, &code)
+    patch::append_do_action(&out, &options_script(&ordered, fps_limit))
 }
 
-fn get_path(root: &str, members: &[&str]) -> Vec<u8> {
-    let mut pieces = Vec::with_capacity(2 + members.len() * 2);
-    pieces.push(patch::push(&[Value::text(root)]));
-    pieces.push(patch::do_op(Op::GetVariable));
-    for &member in members {
-        pieces.push(patch::push(&[Value::text(member)]));
-        pieces.push(patch::do_op(Op::GetMember));
+/// `OptionsMenu.member.member...`.
+fn menu(members: &[&str]) -> Vec<u8> {
+    path("OptionsMenu", members)
+}
+
+/// Controls being placed one below the other in a group's setup function, where `this` is the group.
+struct Column {
+    /// The `OptionsMenu` list the pad steps through.
+    list: &'static str,
+    y: i32,
+    statements: Vec<Vec<u8>>,
+}
+
+impl Column {
+    fn new(list: &'static str, y: i32) -> Self {
+        Self {
+            list,
+            y,
+            statements: Vec::new(),
+        }
     }
-    patch::join(&pieces)
+
+    fn header(&mut self, title: &str) {
+        if !self.statements.is_empty() {
+            self.y += SECTION_GAP;
+        }
+        let name = format!("ParagonSec{}_mc", self.statements.len());
+        let args = vec![this(), text(name), text(title), int(self.y)];
+        self.statements.push(run(menu(&[]), "_paragonHeader", args));
+        self.y += HEADER_PITCH;
+    }
+
+    fn control(&mut self, helper: &str, option: &str, texts: Vec<Vec<u8>>, pitch: i32) {
+        let mut args = vec![
+            this(),
+            menu(&[self.list]),
+            text(control_instance(option)),
+            int(self.y),
+            text(option),
+        ];
+        args.extend(texts);
+        self.statements.push(run(menu(&[]), helper, args));
+        self.y += pitch;
+    }
+
+    fn toggle(&mut self, option: &str, label: Vec<u8>, tooltip: Vec<u8>) {
+        self.control("_paragonToggle", option, vec![label, tooltip], TOGGLE_PITCH);
+    }
+
+    fn picker(&mut self, option: &str, label: Vec<u8>, tooltip: Vec<u8>, values: Vec<u8>) {
+        self.control("_paragonPicker", option, vec![label, tooltip, values], PICKER_PITCH);
+    }
+
+    fn choice(&mut self, choice: &Choice) {
+        let values = as2::array(choice.values.iter().map(text).collect());
+        self.picker(&choice.option, text(&choice.label), text(&choice.tooltip), values);
+    }
+
+    fn button(&mut self, option: &str, label: &str) {
+        self.control("_paragonButton", option, vec![text(label)], BUTTON_PITCH);
+    }
+
+    /// The controls placed, then the scrolling window told of their height.
+    fn finish(mut self) -> Vec<u8> {
+        let window = menu(&["m_mcScrollingWindow", "Scrollable_mc"]);
+        self.statements.push(run(window, "UpdateScrollValues", vec![]));
+        patch::join(&self.statements)
+    }
 }
 
-fn get_dyn_member(object_expr: Vec<u8>, key_expr: Vec<u8>) -> Vec<u8> {
-    patch::join(&[object_expr, key_expr, patch::do_op(Op::GetMember)])
-}
-
-fn set_member(object_expr: Vec<u8>, member: &str, value_expr: Vec<u8>) -> Vec<u8> {
+/// `group.attachMovie(symbol, name, group.getNextHighestDepth());`, then its place.
+fn attach(group: Vec<u8>, symbol: &str, name: Vec<u8>, x: Vec<u8>, y: Vec<u8>) -> Vec<u8> {
+    let depth = call(group.clone(), "getNextHighestDepth", vec![]);
+    let clip = dyn_member(group.clone(), name.clone());
     patch::join(&[
-        object_expr,
-        patch::push(&[Value::text(member)]),
-        value_expr,
-        patch::do_op(Op::SetMember),
+        run(group, "attachMovie", vec![text(symbol), name, depth]),
+        set_member(clip.clone(), "_x", x),
+        set_member(clip, "_y", y),
     ])
 }
 
-fn set_dyn_member(object_expr: Vec<u8>, key_expr: Vec<u8>, value_expr: Vec<u8>) -> Vec<u8> {
-    patch::join(&[object_expr, key_expr, value_expr, patch::do_op(Op::SetMember)])
+/// `_root[name + "_init"] = setup;`: the function `GUI.Element` sets the clip of that name up with.
+fn set_up(name: Vec<u8>, setup: Vec<u8>) -> Vec<u8> {
+    set_dyn_member(path("_root", &[]), add(name, text("_init")), setup)
 }
 
-fn add2(lhs: Vec<u8>, rhs: Vec<u8>) -> Vec<u8> {
-    patch::join(&[lhs, rhs, patch::do_op(Op::Add2)])
-}
-
-fn call_method(object_expr: Vec<u8>, method: &str, args: Vec<Vec<u8>>, pop_result: bool) -> Vec<u8> {
-    let arg_count = args.len() as i32;
-    let mut pieces = Vec::with_capacity(args.len() + 5);
-    for arg in args.into_iter().rev() {
-        pieces.push(arg);
-    }
-    pieces.push(patch::push(&[Value::Integer(arg_count)]));
-    pieces.push(object_expr);
-    pieces.push(patch::push(&[Value::text(method)]));
-    pieces.push(patch::do_op(Op::CallMethod));
-    if pop_result {
-        pieces.push(patch::do_op(Op::Pop));
-    }
-    patch::join(&pieces)
-}
-
-fn if_then(cond: Vec<u8>, then_body: Vec<u8>) -> Vec<u8> {
-    let skip = i16::try_from(then_body.len()).expect("AS2 branch fits in i16");
-    patch::join(&[cond, patch::do_op(Op::Not), patch::branch_if(skip), then_body])
-}
-
-fn if_then_else(cond: Vec<u8>, then_body: Vec<u8>, else_body: Vec<u8>) -> Vec<u8> {
-    let jump_over_else = patch::jump(i16::try_from(else_body.len()).expect("AS2 jump fits in i16"));
-    let skip_then = i16::try_from(then_body.len() + jump_over_else.len()).expect("AS2 branch fits in i16");
-    patch::join(&[
-        cond,
-        patch::do_op(Op::Not),
-        patch::branch_if(skip_then),
-        then_body,
-        jump_over_else,
-        else_body,
-    ])
-}
-
-fn make_array(items: Vec<Vec<u8>>) -> Vec<u8> {
-    let len = items.len() as i32;
-    let mut pieces = Vec::with_capacity(items.len() + 2);
-    for item in items.into_iter().rev() {
-        pieces.push(item);
-    }
-    pieces.push(patch::push(&[Value::Integer(len)]));
-    pieces.push(patch::do_op(Op::InitArray));
-    patch::join(&pieces)
-}
-
-fn empty_array() -> Vec<u8> {
-    make_array(Vec::new())
-}
-
-/// `OptionsMenu._paragonHeader(grp=r2, name=r3, title=r4, y=r5)`:
-/// Attaches the native `437x48` gold-gradient section header bar (identical to `Game` and `Audio` tabs) at `x = 32`
-/// and overrides its `LabelConnection_mc_init` to display `title`.
-fn build_header_helper() -> Vec<u8> {
-    let grp = || patch::push(&[Value::Register(2)]);
-    let name = || patch::push(&[Value::Register(3)]);
-    let title = || patch::push(&[Value::Register(4)]);
-    let y = || patch::push(&[Value::Register(5)]);
-    let child = || get_dyn_member(grp(), name());
-
-    // Inner init reads `this._parent._paragonTitle` so no outer register capture is needed and overrides
-    // `_root.LabelConnection_mc_init` via `MovieClip.prototype.GetInitFunction`.
-    let label_init = patch::function(&call_method(
-        patch::push(&[Value::Register(1)]),
+/// `_paragonHeader(group, name, title, y)`: a section's header bar.
+fn header_helper() -> Vec<u8> {
+    let (group, name, title, y) = (param(0), param(1), param(2), param(3));
+    let clip = dyn_member(group.clone(), name.clone());
+    let label_setup = patch::function(&run(
+        this(),
         "SetText",
-        vec![get_dyn_member(
-            get_dyn_member(
-                patch::push(&[Value::Register(1)]),
-                patch::push(&[Value::text("_parent")]),
-            ),
-            patch::push(&[Value::text("_paragonTitle")]),
-        )],
-        true,
+        vec![member(member(this(), "_parent"), "_paragonTitle")],
     ));
-
     patch::function_with_params(
-        &["grp", "name", "title", "y"],
+        &["group", "name", "title", "y"],
         &patch::join(&[
-            call_method(
-                grp(),
-                "attachMovie",
-                vec![
-                    patch::push(&[Value::text(PARAGON_HEADER_EXPORT)]),
-                    name(),
-                    call_method(grp(), "getNextHighestDepth", vec![], false),
-                ],
-                true,
-            ),
-            set_member(child(), "_x", patch::push(&[Value::Integer(HEADER_X)])),
-            set_member(child(), "_y", y()),
-            set_member(child(), "_paragonTitle", title()),
-            set_member(child(), &format!("{PARAGON_HEADER_LABEL_CHILD}_init"), label_init),
-            call_method(
-                get_dyn_member(child(), patch::push(&[Value::text(PARAGON_HEADER_LABEL_CHILD)])),
-                "SetText",
-                vec![title()],
-                true,
-            ),
+            attach(group, PARAGON_HEADER_EXPORT, name, int(HEADER_X), y),
+            set_member(clip.clone(), "_paragonTitle", title.clone()),
+            set_member(clip.clone(), &format!("{HEADER_LABEL}_init"), label_setup),
+            run(member(clip, HEADER_LABEL), "SetText", vec![title]),
         ]),
     )
 }
 
-/// `OptionsMenu._paragonToggle(grp=r2, name=r3, opt=r4, label=r5, tip=r6, y=r7)`:
-/// Registers `OptionsUtils.MakeOptionToggleInit` and attaches a native `checkbox_mc`.
-fn build_toggle_helper() -> Vec<u8> {
-    let grp = || patch::push(&[Value::Register(2)]);
-    let name = || patch::push(&[Value::Register(3)]);
-    let opt = || patch::push(&[Value::Register(4)]);
-    let label = || patch::push(&[Value::Register(5)]);
-    let tip = || patch::push(&[Value::Register(6)]);
-    let y = || patch::push(&[Value::Register(7)]);
-    let child = || get_dyn_member(grp(), name());
-
-    let init_fn = call_method(
-        get_path("OptionsUtils", &[]),
+/// `_paragonToggle(group, list, name, y, option, label, tooltip)`: a checkbox.
+fn toggle_helper() -> Vec<u8> {
+    let (group, list, name, y) = (param(0), param(1), param(2), param(3));
+    let setup = call(
+        path("OptionsUtils", &[]),
         "MakeOptionToggleInit",
-        vec![opt(), label(), tip()],
-        false,
+        vec![param(4), param(5), param(6)],
     );
-
     patch::function_with_params(
-        &["grp", "name", "opt", "label", "tip", "y"],
+        &["group", "list", "name", "y", "option", "label", "tooltip"],
         &patch::join(&[
-            set_dyn_member(
-                get_path("_root", &[]),
-                add2(name(), patch::push(&[Value::text("_init")])),
-                init_fn,
-            ),
-            call_method(
-                grp(),
-                "attachMovie",
-                vec![
-                    patch::push(&[Value::text("checkbox_mc")]),
-                    name(),
-                    call_method(grp(), "getNextHighestDepth", vec![], false),
-                ],
-                true,
-            ),
-            set_member(child(), "_x", patch::push(&[Value::Integer(CHECKBOX_X)])),
-            set_member(child(), "_y", y()),
-            call_method(
-                get_path("OptionsMenu", &["m_aOnlineOptions"]),
-                "push",
-                vec![child()],
-                true,
-            ),
+            set_up(name.clone(), setup),
+            attach(group.clone(), "checkbox_mc", name.clone(), int(CHECKBOX_X), y),
+            run(list, "push", vec![dyn_member(group, name)]),
         ]),
     )
 }
 
-/// `OptionsMenu._paragonPicker(grp=r2, name=r3, opt=r4, label=r5, tip=r6, values=r7, y=r8)`:
-/// Registers `OptionsUtils.MakePickerInit` and attaches a native `txt_PotionOption` label + `Picker`
-/// at the exact same coordinates as `OptionsMenu.GPPicker`.
-fn build_picker_helper() -> Vec<u8> {
-    let grp = || patch::push(&[Value::Register(2)]);
-    let name = || patch::push(&[Value::Register(3)]);
-    let opt = || patch::push(&[Value::Register(4)]);
-    let label = || patch::push(&[Value::Register(5)]);
-    let tip = || patch::push(&[Value::Register(6)]);
-    let values = || patch::push(&[Value::Register(7)]);
-    let y = || patch::push(&[Value::Register(8)]);
-    let label_name = || add2(name(), patch::push(&[Value::text("Label")]));
-    let label_mc = || get_dyn_member(grp(), label_name());
-    let picker_mc = || get_dyn_member(grp(), name());
-
-    let init_fn = call_method(
-        get_path("OptionsUtils", &[]),
+/// `_paragonPicker(group, list, name, y, option, label, tooltip, values)`: a list of values with its label above.
+fn picker_helper() -> Vec<u8> {
+    let (group, list, name, y, label) = (param(0), param(1), param(2), param(3), param(5));
+    let label_name = add(name.clone(), text("Label"));
+    let setup = call(
+        path("OptionsUtils", &[]),
         "MakePickerInit",
         vec![
-            opt(),
-            label(),
-            tip(),
-            values(),
-            patch::push(&[Value::Null]),
-            get_path("OptionsMenu", &["PickEntryCallBack"]),
+            param(4),
+            param(5),
+            param(6),
+            param(7),
+            null(),
+            menu(&["PickEntryCallBack"]),
         ],
-        false,
     );
-
     patch::function_with_params(
-        &["grp", "name", "opt", "label", "tip", "values", "y"],
+        &["group", "list", "name", "y", "option", "label", "tooltip", "values"],
         &patch::join(&[
-            set_dyn_member(
-                get_path("_root", &[]),
-                add2(name(), patch::push(&[Value::text("_init")])),
-                init_fn,
+            set_up(name.clone(), setup),
+            attach(
+                group.clone(),
+                "txt_PotionOption",
+                label_name.clone(),
+                int(PICKER_LABEL_X),
+                y.clone(),
             ),
-            call_method(
-                grp(),
-                "attachMovie",
-                vec![
-                    patch::push(&[Value::text("txt_PotionOption")]),
-                    label_name(),
-                    call_method(grp(), "getNextHighestDepth", vec![], false),
-                ],
-                true,
+            run(dyn_member(group.clone(), label_name), "SetText", vec![label]),
+            attach(
+                group.clone(),
+                "Picker",
+                name.clone(),
+                float(PICKER_X),
+                add(y, float(PICKER_Y_OFFSET)),
             ),
-            set_member(label_mc(), "_x", patch::push(&[Value::Integer(PICKER_LABEL_X)])),
-            set_member(label_mc(), "_y", y()),
-            call_method(label_mc(), "SetText", vec![label()], true),
-            call_method(
-                grp(),
-                "attachMovie",
-                vec![
-                    patch::push(&[Value::text("Picker")]),
-                    name(),
-                    call_method(grp(), "getNextHighestDepth", vec![], false),
-                ],
-                true,
-            ),
-            set_member(picker_mc(), "_x", patch::push(&[Value::Float(PICKER_X)])),
-            set_member(
-                picker_mc(),
-                "_y",
-                add2(y(), patch::push(&[Value::Float(PICKER_Y_OFFSET)])),
-            ),
-            call_method(
-                get_path("OptionsMenu", &["m_aOnlineOptions"]),
-                "push",
-                vec![picker_mc()],
-                true,
-            ),
+            run(list, "push", vec![dyn_member(group, name)]),
         ]),
     )
 }
 
-/// `OptionsMenu._paragonButton(grp=r2, name=r3, opt=r4, label=r5, y=r6)`:
-/// Attaches a native console `Btn_StorageDev` push button wired to `ClientOptions.SetClientOptionMessage <opt> 1`.
-fn build_button_helper() -> Vec<u8> {
-    let grp = || patch::push(&[Value::Register(2)]);
-    let name = || patch::push(&[Value::Register(3)]);
-    let opt = || patch::push(&[Value::Register(4)]);
-    let label = || patch::push(&[Value::Register(5)]);
-    let y = || patch::push(&[Value::Register(6)]);
-    let child = || get_dyn_member(grp(), name());
-
-    let on_press = patch::function(&call_method(
-        get_path("ExternalCommands", &[]),
-        "SendMessage",
-        vec![get_dyn_member(
-            patch::push(&[Value::Register(1)]),
-            patch::push(&[Value::text("_paragonCmd")]),
-        )],
-        true,
-    ));
-    let label_prop = || {
-        get_dyn_member(
-            patch::push(&[Value::Register(1)]),
-            patch::push(&[Value::text("_paragonLabel")]),
+/// `_paragonButton(group, list, name, y, option, label)`: a button that sets its option to 1.
+fn button_helper() -> Vec<u8> {
+    let (group, list, name, y, option, label) = (param(0), param(1), param(2), param(3), param(4), param(5));
+    let clip = dyn_member(group.clone(), name.clone());
+    let own_label = member(this(), "_paragonLabel");
+    let state_label = |state: &str| {
+        run(
+            member(member(this(), state), "ButtonText_MC"),
+            "SetText",
+            vec![own_label.clone()],
         )
     };
-    let btn_init = patch::function(&patch::join(&[
-        call_method(patch::push(&[Value::Register(1)]), "SetText", vec![label_prop()], true),
-        call_method(
-            get_dyn_member(
-                get_dyn_member(
-                    patch::push(&[Value::Register(1)]),
-                    patch::push(&[Value::text("RollOver_mc")]),
-                ),
-                patch::push(&[Value::text("ButtonText_MC")]),
-            ),
-            "SetText",
-            vec![label_prop()],
-            true,
+    let setup = patch::function(&patch::join(&[
+        run(this(), "SetText", vec![own_label.clone()]),
+        state_label("RollOver_mc"),
+        state_label("Disable_mc"),
+        set_member(
+            this(),
+            "OnButtonAction",
+            patch::function(&send(member(this(), "_paragonMessage"))),
         ),
-        call_method(
-            get_dyn_member(
-                get_dyn_member(
-                    patch::push(&[Value::Register(1)]),
-                    patch::push(&[Value::text("Disable_mc")]),
-                ),
-                patch::push(&[Value::text("ButtonText_MC")]),
-            ),
-            "SetText",
-            vec![label_prop()],
-            true,
-        ),
-        set_member(patch::push(&[Value::Register(1)]), "OnButtonAction", on_press),
     ]));
-
-    let cmd_str = add2(
-        add2(
-            patch::push(&[Value::text("ClientOptions.SetClientOptionMessage ")]),
-            opt(),
-        ),
-        patch::push(&[Value::text(" 1")]),
-    );
-
+    let message = add(add(text(super::SET_MESSAGE), option), text(" 1"));
     patch::function_with_params(
-        &["grp", "name", "opt", "label", "y"],
+        &["group", "list", "name", "y", "option", "label"],
         &patch::join(&[
-            set_dyn_member(
-                get_path("_root", &[]),
-                add2(name(), patch::push(&[Value::text("_init")])),
-                btn_init,
-            ),
-            call_method(
-                grp(),
-                "attachMovie",
-                vec![
-                    patch::push(&[Value::text("Btn_StorageDev")]),
-                    name(),
-                    call_method(grp(), "getNextHighestDepth", vec![], false),
-                ],
-                true,
-            ),
-            set_member(child(), "_x", patch::push(&[Value::Integer(BUTTON_X)])),
-            set_member(child(), "_y", y()),
-            set_member(child(), "_paragonLabel", label()),
-            set_member(child(), "_paragonCmd", cmd_str),
-            call_method(
-                get_path("OptionsMenu", &["m_aOnlineOptions"]),
-                "push",
-                vec![child()],
-                true,
-            ),
+            set_up(name.clone(), setup),
+            attach(group, "Btn_StorageDev", name, int(BUTTON_X), y),
+            set_member(clip.clone(), "_paragonLabel", label),
+            set_member(clip.clone(), "_paragonMessage", message),
+            run(list, "push", vec![clip]),
         ]),
     )
 }
 
-/// Builds the `OptionsMenu.GPBuildVideo` wrapper that shifts controls below `GPOptVSync_mc` down by
-/// `PICKER_PITCH_Y` and inserts `choice` right beneath V-Sync (index 3 in `m_aVideoOptions`).
-fn build_video_wrapper(choice: &Choice) -> Vec<u8> {
-    let scroll = || patch::push(&[Value::Register(2)]);
-    let grp = || get_path("OptionsMenu", &["m_mcVideoOptions"]);
-    let instance_name = control_instance(&choice.option);
-    let label_name = format!("{instance_name}Label");
-
-    let mut body = vec![call_method(
-        get_path("OptionsMenu", &["_paragonOrigBuildVideo"]),
-        "call",
-        vec![get_path("OptionsMenu", &[]), scroll()],
-        true,
-    )];
-
-    // Shift every Video control & label below V-Sync down by PICKER_PITCH_Y so nothing overlaps.
-    for &clip_name in VIDEO_CLIPS_BELOW_VSYNC {
-        let clip = || get_dyn_member(grp(), patch::push(&[Value::text(clip_name)]));
-        let shift = set_member(
-            clip(),
-            "_y",
-            add2(
-                get_dyn_member(clip(), patch::push(&[Value::text("_y")])),
-                patch::push(&[Value::Integer(PICKER_PITCH_Y)]),
+/// `_paragonValues(attribute, entry, list, n)`: `list` with the texts of the values `ClientOptions.<attribute>` lists,
+/// from the `n`th on. Given an `entry`, each is written into it, and 0 is `Off`
+/// (`OptionsUtils.SliderPickerLabelsChanged`).
+fn values_helper() -> Vec<u8> {
+    let (attribute, entry, list, n) = (param(0), param(1), param(2), param(3));
+    let listed = add(text("ClientOptions."), attribute.clone());
+    let value = get_value(add(add(listed.clone(), text(".")), n.clone()));
+    let written = if_then_else(
+        as2::equals(value.clone(), int(0)),
+        talk(LOC_OFF),
+        call(
+            path("StringUtils", &[]),
+            "ReplaceArgs",
+            vec![entry.clone(), value.clone()],
+        ),
+    );
+    let count = call(path("ExternalCommands", &[]), "GetNumMembers", vec![listed]);
+    let more = patch::join(&[count, n.clone(), patch::do_op(Op::Greater)]);
+    let next = call(
+        menu(&[]),
+        "_paragonValues",
+        vec![attribute, entry.clone(), list.clone(), add(n, int(1))],
+    );
+    patch::function_with_params(
+        &["attribute", "entry", "list", "n"],
+        &patch::join(&[
+            if_then(
+                more,
+                patch::join(&[
+                    run(list.clone(), "push", vec![if_then_else(entry, written, value)]),
+                    give(next),
+                ]),
             ),
-        );
-        body.push(if_then(clip(), shift));
-    }
-
-    let values_arr = make_array(
-        choice
-            .values
-            .iter()
-            .map(|v| patch::push(&[Value::text(v.clone())]))
-            .collect(),
-    );
-    let init_fn = call_method(
-        get_path("OptionsUtils", &[]),
-        "MakePickerInit",
-        vec![
-            patch::push(&[Value::text(choice.option.clone())]),
-            patch::push(&[Value::text(choice.label.clone())]),
-            patch::push(&[Value::text(choice.tooltip.clone())]),
-            values_arr,
-            patch::push(&[Value::Null]),
-            get_path("OptionsMenu", &["PickEntryCallBack"]),
-        ],
-        false,
-    );
-    let label_mc = || get_dyn_member(grp(), patch::push(&[Value::text(label_name.clone())]));
-    let picker_mc = || get_dyn_member(grp(), patch::push(&[Value::text(instance_name.clone())]));
-
-    body.push(set_dyn_member(
-        get_path("_root", &[]),
-        patch::push(&[Value::text(format!("{instance_name}_init"))]),
-        init_fn,
-    ));
-    body.push(call_method(
-        grp(),
-        "attachMovie",
-        vec![
-            patch::push(&[Value::text("txt_PotionOption")]),
-            patch::push(&[Value::text(label_name.clone())]),
-            call_method(grp(), "getNextHighestDepth", vec![], false),
-        ],
-        true,
-    ));
-    body.push(set_member(
-        label_mc(),
-        "_x",
-        patch::push(&[Value::Integer(PICKER_LABEL_X)]),
-    ));
-    body.push(set_member(
-        label_mc(),
-        "_y",
-        patch::push(&[Value::Integer(VIDEO_UNDER_VSYNC_Y)]),
-    ));
-    body.push(call_method(
-        label_mc(),
-        "SetText",
-        vec![patch::push(&[Value::text(choice.label.clone())])],
-        true,
-    ));
-    body.push(call_method(
-        grp(),
-        "attachMovie",
-        vec![
-            patch::push(&[Value::text("Picker")]),
-            patch::push(&[Value::text(instance_name.clone())]),
-            call_method(grp(), "getNextHighestDepth", vec![], false),
-        ],
-        true,
-    ));
-    body.push(set_member(picker_mc(), "_x", patch::push(&[Value::Float(PICKER_X)])));
-    body.push(set_member(
-        picker_mc(),
-        "_y",
-        patch::push(&[Value::Float(VIDEO_UNDER_VSYNC_Y as f32 + PICKER_Y_OFFSET)]),
-    ));
-    body.push(call_method(
-        get_path("OptionsMenu", &["m_aVideoOptions"]),
-        "splice",
-        vec![
-            patch::push(&[Value::Integer(VIDEO_UNDER_VSYNC_INDEX)]),
-            patch::push(&[Value::Integer(0)]),
-            picker_mc(),
-        ],
-        true,
-    ));
-    body.push(call_method(
-        get_path("OptionsMenu", &["m_mcScrollingWindow", "Scrollable_mc"]),
-        "UpdateScrollValues",
-        vec![],
-        true,
-    ));
-
-    patch::function_with_params(&["scroll"], &patch::join(&body))
+            give(list),
+        ]),
+    )
 }
 
-/// Builds the standalone Frame 1 `DoAction` patch that wraps `OptionsMenu` after its `DoInitAction` defines it.
-fn build_options_patch(sections: &[&Section], video_choice: Option<&Choice>) -> Vec<u8> {
-    let om = || get_path("OptionsMenu", &[]);
+/// The PC's picture settings, in the order of its `Video` tab (`SetupOptionsMenuInitFunctions`, optionsmenu.gfx).
+fn video_controls(fps_limit: &Choice) -> Vec<u8> {
+    let listed = |attribute: &str, entry: Vec<u8>| {
+        let args = vec![text(attribute), entry, as2::array(vec![]), int(0)];
+        call(menu(&[]), "_paragonValues", args)
+    };
+    let levels = |ids: &[i32]| as2::array(ids.iter().map(|&id| talk(id)).collect());
+    let mut column = Column::new("m_aAudioOptions", VIDEO_START_Y);
+    column.picker(
+        "ScreenResIndex",
+        talk(325_600),
+        talk(394_687),
+        listed("ScreenResList", null()),
+    );
+    column.toggle("VideoOptions.FullScreen", talk(325_599), talk(394_688));
+    column.toggle("VideoOptions.UseVSync", talk(325_602), talk(394_690));
+    column.choice(fps_limit);
+    column.picker(
+        "VideoOptions.TexturePack",
+        talk(376_831),
+        talk(394_692),
+        levels(&[LOC_LOW, LOC_MEDIUM, LOC_HIGH]),
+    );
+    column.picker(
+        "VideoOptions.GraphicsDetailLevel",
+        talk(376_830),
+        talk(394_691),
+        levels(&[LOC_LOW, LOC_MEDIUM, LOC_HIGH, LOC_VERY_HIGH]),
+    );
+    column.picker(
+        "AntialiasIndex",
+        talk(325_616),
+        talk(395_034),
+        listed("AntialiasList", talk(LOC_ANTIALIASING_ENTRY)),
+    );
+    column.toggle("VideoOptions.EnableFrameBufferEffects", talk(325_611), talk(395_035));
+    column.finish()
+}
 
-    // 1. Wrap `OptionTabsGroup_mc_init` (installed on `_root` by `OptionsMenu.StartScene`) to push `this.ParagonTab_mc`
-    //    into `OptionsMenu.OptionGroups` (index 4).
-    let tabs_wrapper = patch::function(&patch::join(&[
-        call_method(
-            get_path("_root", &["_paragonOrigTabsInit"]),
-            "call",
-            vec![patch::push(&[Value::Register(1)])],
-            true,
-        ),
-        call_method(
-            get_path("OptionsMenu", &["OptionGroups"]),
-            "push",
-            vec![get_dyn_member(
-                patch::push(&[Value::Register(1)]),
-                patch::push(&[Value::text(PARAGON_TAB_INSTANCE)]),
-            )],
-            true,
-        ),
-    ]));
-
-    // 2. Define `ParagonTab_mc_init` matching `ControlsTab_mc_init` / `OnlineTab_mc_init`, wired to `OptionTabAction("Online")`.
-    let tab_text_init = patch::function(&call_method(
-        patch::push(&[Value::Register(1)]),
-        "SetText",
-        vec![patch::push(&[Value::text(PARAGON_TAB_LABEL)])],
-        true,
-    ));
-    let paragon_tab_init = patch::function(&patch::join(&[
-        set_member(
-            patch::push(&[Value::Register(1)]),
-            "m_nSoundType",
-            patch::push(&[Value::Integer(126)]),
-        ),
-        set_member(
-            patch::push(&[Value::Register(1)]),
-            "OnButtonAction",
-            call_method(
-                get_path("OptionsMenu", &[]),
-                "OptionTabAction",
-                vec![patch::push(&[Value::text("Online")])],
-                false,
-            ),
-        ),
-        set_member(patch::push(&[Value::Register(1)]), "ButtonText_MC_init", tab_text_init),
-    ]));
-
-    // 3. Replace `OnlineControls_grp_mc_init` to populate all Paragon sections dynamically inside `OnlineControls_grp_mc`.
-    let mut grp_stmts = vec![
-        set_member(
-            get_path("OptionsMenu", &[]),
-            "m_mcOnlineOptions",
-            patch::push(&[Value::Register(1)]),
-        ),
-        set_member(
-            get_path("OptionsMenu", &[]),
-            "m_mcCurrentGroupContainer",
-            patch::push(&[Value::Register(1)]),
-        ),
-        set_member(get_path("OptionsMenu", &[]), "m_aOnlineOptions", empty_array()),
-    ];
-
-    let mut y = START_Y;
-    for (idx, section) in sections.iter().enumerate() {
+/// The Paragon tab's controls.
+fn paragon_controls(sections: &[&Section]) -> Vec<u8> {
+    let mut column = Column::new("m_aOnlineOptions", 0);
+    for section in sections {
         if !section.title.is_empty() {
-            if y > START_Y {
-                y += SECTION_GAP_Y;
-            }
-            grp_stmts.push(call_method(
-                get_path("OptionsMenu", &[]),
-                "_paragonHeader",
-                vec![
-                    patch::push(&[Value::Register(1)]),
-                    patch::push(&[Value::text(format!("ParagonSec{idx}_mc"))]),
-                    patch::push(&[Value::text(section.title.clone())]),
-                    patch::push(&[Value::Integer(y)]),
-                ],
-                true,
-            ));
-            y += HEADER_PITCH_Y;
+            column.header(&section.title);
         }
         for toggle in &section.toggles {
-            grp_stmts.push(call_method(
-                get_path("OptionsMenu", &[]),
-                "_paragonToggle",
-                vec![
-                    patch::push(&[Value::Register(1)]),
-                    patch::push(&[Value::text(control_instance(&toggle.option))]),
-                    patch::push(&[Value::text(toggle.option.clone())]),
-                    patch::push(&[Value::text(toggle.label.clone())]),
-                    patch::push(&[Value::text(toggle.tooltip.clone())]),
-                    patch::push(&[Value::Integer(y)]),
-                ],
-                true,
-            ));
-            y += TOGGLE_PITCH_Y;
+            column.toggle(&toggle.option, text(&toggle.label), text(&toggle.tooltip));
         }
         for choice in &section.choices {
-            let values_arr = make_array(
-                choice
-                    .values
-                    .iter()
-                    .map(|v| patch::push(&[Value::text(v.clone())]))
-                    .collect(),
-            );
-            grp_stmts.push(call_method(
-                get_path("OptionsMenu", &[]),
-                "_paragonPicker",
-                vec![
-                    patch::push(&[Value::Register(1)]),
-                    patch::push(&[Value::text(control_instance(&choice.option))]),
-                    patch::push(&[Value::text(choice.option.clone())]),
-                    patch::push(&[Value::text(choice.label.clone())]),
-                    patch::push(&[Value::text(choice.tooltip.clone())]),
-                    values_arr,
-                    patch::push(&[Value::Integer(y)]),
-                ],
-                true,
-            ));
-            y += PICKER_PITCH_Y;
+            column.choice(choice);
         }
         for button in &section.buttons {
-            grp_stmts.push(call_method(
-                get_path("OptionsMenu", &[]),
-                "_paragonButton",
-                vec![
-                    patch::push(&[Value::Register(1)]),
-                    patch::push(&[Value::text(control_instance(&button.option))]),
-                    patch::push(&[Value::text(button.option.clone())]),
-                    patch::push(&[Value::text(button.label.clone())]),
-                    patch::push(&[Value::Integer(y)]),
-                ],
-                true,
-            ));
-            y += BUTTON_PITCH_Y;
+            column.button(&button.option, &button.label);
         }
     }
+    column.finish()
+}
 
-    grp_stmts.push(call_method(
-        get_path("OptionsMenu", &["m_mcScrollingWindow", "Scrollable_mc"]),
-        "UpdateScrollValues",
-        vec![],
-        true,
-    ));
-    grp_stmts.push(call_method(
-        get_path("OptionsMenu", &["m_mcScrollingWindow"]),
-        "SetScrollPercentage",
-        vec![patch::push(&[Value::Integer(0)])],
-        true,
-    ));
-    let online_grp_init = patch::function(&patch::join(&grp_stmts));
+fn screen_resolution() -> Vec<u8> {
+    get_value(text("ClientOptions.ScreenResIndex"))
+}
 
-    // 4. Wrap `SetCurrentSubOptions` so `SelectedGroup == 4` selects `m_aOnlineOptions` / `m_mcOnlineOptions`.
-    let set_sub_wrapper = patch::function(&if_then_else(
+fn full_screen() -> Vec<u8> {
+    get_value(text("ClientOptions.VideoOptions.FullScreen"))
+}
+
+/// The PC's `CommitOptions` (optionsmenu.gfx): a changed resolution or screen mode is applied, then kept only if the
+/// player says so in time. The console's has the countdown and the way back (`UpdateCountDown`, `SettingsFallback`)
+/// without the question.
+fn commit_script() -> Vec<u8> {
+    let stop_countdown = || {
         patch::join(&[
-            get_path("OptionsMenu", &["SelectedGroup"]),
-            patch::push(&[Value::Integer(PARAGON_TAB_INDEX)]),
-            patch::do_op(Op::Equals2),
-        ]),
-        patch::join(&[
-            set_member(
-                get_path("OptionsMenu", &[]),
-                "m_aCurrentSubOptions",
-                get_path("OptionsMenu", &["m_aOnlineOptions"]),
-            ),
-            set_member(
-                get_path("OptionsMenu", &[]),
-                "m_mcCurrentGroupContainer",
-                get_path("OptionsMenu", &["m_mcOnlineOptions"]),
-            ),
-        ]),
-        call_method(get_path("OptionsMenu", &[]), "_paragonOrigSetSub", vec![], true),
+            call_global("clearInterval", vec![menu(&["ms_nTimerID"])]),
+            patch::do_op(Op::Pop),
+        ])
+    };
+    let external = |args: &[&str]| {
+        run(
+            path("ExternalCommands", &[]),
+            "SendMessageArgs",
+            args.iter().map(|&arg| text(arg)).collect(),
+        )
+    };
+    let keep = patch::function(&patch::join(&[
+        external(&["GUI.DialogBoxClosed"]),
+        stop_countdown(),
+        external(&["GameModeController.HideGUIScreen", "Options"]),
+    ]));
+    let revert = patch::function(&patch::join(&[
+        external(&["GUI.DialogBoxClosed"]),
+        run(menu(&[]), "SettingsFallback", vec![]),
+    ]));
+    let unchanged = |old: &str, now: Vec<u8>| as2::equals(menu(&[old]), now);
+    let ask = patch::join(&[
+        send(text("ClientOptions.CommitOptions")),
+        run(
+            path("Popups", &[]),
+            "ShowDialogBox",
+            vec![
+                add(talk(LOC_SCREEN_SETTINGS_CHANGED), text("\n\n ")),
+                talk(LOC_KEEP_SETTINGS),
+                keep,
+                talk(LOC_REVERT),
+                revert,
+            ],
+        ),
+        stop_countdown(),
+        set_member(menu(&[]), "ms_nCount", int(KEEP_MODE_SECONDS)),
+        set_member(
+            menu(&[]),
+            "ms_nTimerID",
+            call_global("setInterval", vec![menu(&["UpdateCountDown"]), int(1000)]),
+        ),
+    ]);
+    let commit = patch::function(&if_then_else(
+        unchanged("ms_nOldResIndex", screen_resolution()),
+        if_then_else(
+            unchanged("ms_nOldScreenState", full_screen()),
+            run(menu(&[]), "_paragonCommit", vec![]),
+            ask.clone(),
+        ),
+        ask,
     ));
+    // The screen stays open after it, and takes the pad again.
+    let fallback = patch::function(&patch::join(&[
+        run(menu(&[]), "_paragonFallback", vec![]),
+        set_member(menu(&[]), "bWaitingToExit", as2::boolean(false)),
+    ]));
+    patch::join(&[
+        set_member(menu(&[]), "_paragonCommit", menu(&["CommitOptions"])),
+        set_member(menu(&[]), "CommitOptions", commit),
+        set_member(menu(&[]), "_paragonFallback", menu(&["SettingsFallback"])),
+        set_member(menu(&[]), "SettingsFallback", fallback),
+    ])
+}
 
-    // 5. Wrap `OptionsMenu.StartScene` (which preloads `_root` into r1) so our `_root.*_mc_init` hooks override the
-    //    ones `StartScene` assigns onto `_root` before Frame 1 elements finish initializing.
-    let start_scene_wrapper = patch::function(&patch::join(&[
-        call_method(
-            get_path("OptionsMenu", &["_paragonOrigStartScene"]),
-            "call",
-            vec![patch::push(&[Value::Register(1)])],
-            true,
+/// The script added to the first frame, after `OptionsMenu` is defined: it wraps `StartScene`, which makes the clips'
+/// setup functions, to put Paragon's in their place.
+fn options_script(sections: &[&Section], fps_limit: &Choice) -> Vec<u8> {
+    let tab_setup = patch::function(&patch::join(&[
+        set_member(this(), "m_nSoundType", int(TAB_CLICK_SOUND)),
+        set_member(
+            this(),
+            "OnButtonAction",
+            call(menu(&[]), "OptionTabAction", vec![text("Online")]),
         ),
         set_member(
-            get_path("_root", &[]),
-            "_paragonOrigTabsInit",
-            get_path("_root", &["OptionTabsGroup_mc_init"]),
-        ),
-        set_member(
-            get_path("_root", &[]),
-            "OptionTabsGroup_mc_init",
-            get_path("OptionsMenu", &["_paragonTabsInit"]),
-        ),
-        set_member(
-            get_path("_root", &[]),
-            "ParagonTab_mc_init",
-            get_path("OptionsMenu", &["_paragonTabInit"]),
-        ),
-        set_member(
-            get_path("_root", &[]),
-            "OnlineControls_grp_mc_init",
-            get_path("OptionsMenu", &["_paragonOnlineGrpInit"]),
+            this(),
+            "ButtonText_MC_init",
+            patch::function(&run(this(), "SetText", vec![text(PARAGON_TAB_LABEL)])),
         ),
     ]));
-
-    let mut install_stmts = vec![
-        set_member(om(), "_paragonPatched", patch::push(&[Value::Integer(1)])),
-        set_member(om(), "_paragonHeader", build_header_helper()),
-        set_member(om(), "_paragonToggle", build_toggle_helper()),
-        set_member(om(), "_paragonPicker", build_picker_helper()),
-        set_member(om(), "_paragonButton", build_button_helper()),
-        set_member(om(), "_paragonTabsInit", tabs_wrapper),
-        set_member(om(), "_paragonTabInit", paragon_tab_init),
-        set_member(om(), "_paragonOnlineGrpInit", online_grp_init),
-        set_member(om(), "_paragonOrigStartScene", get_path("OptionsMenu", &["StartScene"])),
-        set_member(om(), "StartScene", start_scene_wrapper),
+    let paragon_setup = patch::function(&patch::join(&[
+        set_member(menu(&[]), "m_mcOnlineOptions", this()),
+        set_member(menu(&[]), "m_aOnlineOptions", as2::array(vec![])),
+        paragon_controls(sections),
+    ]));
+    let audio_setup = patch::function(&patch::join(&[
+        run(path("_root", &["_paragonAudioSetup"]), "call", vec![this()]),
+        video_controls(fps_limit),
+    ]));
+    let root = || path("_root", &[]);
+    let start_scene = patch::function(&patch::join(&[
+        run(menu(&["_paragonStartScene"]), "call", vec![this()]),
+        set_member(root(), "OnlineTab_mc_init", menu(&["_paragonTabSetup"])),
+        set_member(root(), "OnlineControls_grp_mc_init", menu(&["_paragonGroupSetup"])),
         set_member(
-            om(),
-            "_paragonOrigSetSub",
-            get_path("OptionsMenu", &["SetCurrentSubOptions"]),
+            root(),
+            "_paragonAudioSetup",
+            path("_root", &["AudioControls_grp_mc_init"]),
         ),
-        set_member(om(), "SetCurrentSubOptions", set_sub_wrapper),
-    ];
-    if let Some(choice) = video_choice {
-        install_stmts.push(set_member(
-            om(),
-            "_paragonOrigBuildVideo",
-            get_path("OptionsMenu", &["GPBuildVideo"]),
-        ));
-        install_stmts.push(set_member(om(), "GPBuildVideo", build_video_wrapper(choice)));
-    }
-    let install = patch::join(&install_stmts);
+        set_member(root(), "AudioControls_grp_mc_init", menu(&["_paragonAudioVideoSetup"])),
+        set_member(menu(&[]), "ms_nOldResIndex", screen_resolution()),
+        set_member(menu(&[]), "ms_nOldScreenState", full_screen()),
+    ]));
     if_then(
-        patch::join(&[get_path("OptionsMenu", &["_paragonPatched"]), patch::do_op(Op::Not)]),
-        install,
+        as2::not(menu(&[PATCH_MARKER])),
+        patch::join(&[
+            set_member(menu(&[]), PATCH_MARKER, int(1)),
+            set_member(menu(&[]), "_paragonHeader", header_helper()),
+            set_member(menu(&[]), "_paragonToggle", toggle_helper()),
+            set_member(menu(&[]), "_paragonPicker", picker_helper()),
+            set_member(menu(&[]), "_paragonButton", button_helper()),
+            set_member(menu(&[]), "_paragonValues", values_helper()),
+            set_member(menu(&[]), "_paragonTabSetup", tab_setup),
+            set_member(menu(&[]), "_paragonGroupSetup", paragon_setup),
+            set_member(menu(&[]), "_paragonAudioVideoSetup", audio_setup),
+            set_member(menu(&[]), "_paragonStartScene", menu(&["StartScene"])),
+            set_member(menu(&[]), "StartScene", start_scene),
+            commit_script(),
+        ]),
     )
 }
 
@@ -825,11 +514,25 @@ fn build_options_patch(sections: &[&Section], video_choice: Option<&Choice>) -> 
 mod tests {
     use super::*;
     #[cfg(feature = "ruffle")]
-    use crate::options_movie::{Choice, Toggle};
+    use crate::options_movie::Toggle;
+
+    fn fps_limit() -> Choice {
+        Choice {
+            option: "FpsLimit".into(),
+            label: "FPS Limit".into(),
+            tooltip: "Cap frame rate without relying on V-Sync (30–120 FPS).".into(),
+            values: [
+                "Off", "30 FPS", "40 FPS", "45 FPS", "60 FPS", "72 FPS", "75 FPS", "90 FPS", "120 FPS",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            dropdown: false,
+        }
+    }
 
     #[test]
     fn non_console_options_returns_none() {
-        assert!(patch_console_options(b"not a swf", &[], None).is_none());
+        assert!(patch_console_options(b"not a swf", &[], &fps_limit()).is_none());
     }
 
     #[cfg(feature = "ruffle")]
@@ -869,6 +572,12 @@ mod tests {
                         let key = args.strip_prefix("ClientOptions.").unwrap_or(args);
                         let v = self.values.lock().unwrap().get(key).cloned().unwrap_or_default();
                         Some(Reply(ExternalValue::String(v), None))
+                    }
+                    "GetNumMembers" => {
+                        let listed = format!("{}.", args.strip_prefix("ClientOptions.").unwrap_or(args));
+                        let values = self.values.lock().unwrap();
+                        let count = values.keys().filter(|k| k.starts_with(&listed)).count();
+                        Some(Reply(ExternalValue::Number(count as f64), None))
                     }
                     _ => None,
                 }
@@ -981,34 +690,11 @@ mod tests {
             },
         ];
 
-        let fps_choice = Choice {
-            option: "FpsLimit".into(),
-            label: "FPS Limit".into(),
-            tooltip: "Cap frame rate without relying on V-Sync (30–120 FPS).".into(),
-            values: [
-                "Off", "30 FPS", "40 FPS", "45 FPS", "60 FPS", "72 FPS", "75 FPS", "90 FPS", "120 FPS",
-            ]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-            dropdown: false,
-        };
-
-        let patched = patch_console_options(&swf, &sections, Some(&fps_choice)).expect("patch gp_optionsmenu.gfx");
+        let patched = patch_console_options(&swf, &sections, &fps_limit()).expect("patch gp_optionsmenu.gfx");
         // Idempotent second call returns identical bytes.
         assert_eq!(
-            patch_console_options(&patched, &sections, Some(&fps_choice)).as_deref(),
+            patch_console_options(&patched, &sections, &fps_limit()).as_deref(),
             Some(patched.as_slice())
-        );
-
-        let tabs_sprite = patch::exported_character(&patched, TABS_GROUP_EXPORT).unwrap();
-        let tab_names: Vec<String> = patch::instances_of(&patched, tabs_sprite)
-            .into_iter()
-            .map(|i| i.name)
-            .collect();
-        assert!(
-            tab_names.contains(&PARAGON_TAB_INSTANCE.to_owned()),
-            "tabs: {tab_names:?}"
         );
 
         let online_group = patch::exported_character(&patched, ONLINE_GROUP_EXPORT).unwrap();
@@ -1018,11 +704,19 @@ mod tests {
         );
 
         let values = Arc::new(Mutex::new(HashMap::from([
+            ("GUI.SignedIn".to_owned(), "1".to_owned()),
             ("Movies.DisableIntroMovies".to_owned(), "1".to_owned()),
             ("ui_scale".to_owned(), "1".to_owned()),
             ("font_size".to_owned(), "2".to_owned()),
             ("show_stats".to_owned(), "0".to_owned()),
             ("FpsLimit".to_owned(), "4".to_owned()),
+            ("ScreenResIndex".to_owned(), "1".to_owned()),
+            ("ScreenResList.0".to_owned(), "1280 x 720".to_owned()),
+            ("ScreenResList.1".to_owned(), "1920 x 1080".to_owned()),
+            ("AntialiasIndex".to_owned(), "1".to_owned()),
+            ("AntialiasList.0".to_owned(), "0".to_owned()),
+            ("AntialiasList.1".to_owned(), "4".to_owned()),
+            ("VideoOptions.FullScreen".to_owned(), "0".to_owned()),
         ])));
         let messages = Arc::new(Mutex::new(Vec::new()));
 
@@ -1085,12 +779,12 @@ mod tests {
 
         assert_eq!(
             gui.get_variable("_global.OptionsMenu.OptionGroups.length"),
-            ExternalValue::Number(5.0),
-            "OptionGroups must include the 5th Paragon tab"
+            ExternalValue::Number(4.0),
+            "Game, Controls, Audio/Video, Paragon"
         );
 
-        // Navigate down 3 steps from Game (0) -> Controls (1) -> Audio (2) -> Video (3).
-        for _ in 0..3 {
+        // Down from Game (0) to Controls (1) and Audio/Video (2).
+        for _ in 0..2 {
             gui.invoke("_global.OptionsMenu", "SelectNextNode", &[ExternalValue::Number(2.0)]);
             for _ in 0..4 {
                 gui.tick(33.0);
@@ -1098,78 +792,94 @@ mod tests {
             }
         }
         assert_eq!(
-            gui.get_variable("_global.OptionsMenu.SelectedGroup"),
+            gui.get_variable("_global.OptionsMenu.ms_nCurrentTab"),
             ExternalValue::Number(3.0)
         );
+        // The console's own five, then the PC's picture settings.
+        let names: Vec<ExternalValue> = (0..13)
+            .map(|n| gui.get_variable(&format!("_global.OptionsMenu.m_aAudioOptions.{n}._name")))
+            .collect();
         assert_eq!(
-            gui.get_variable("_global.OptionsMenu.ms_nCurrentTab"),
-            ExternalValue::Number(4.0),
-            "Video tab must map to tab 4"
+            names,
+            [
+                "OptSoundFXVolume_mc",
+                "OptMusicVolume_mc",
+                "OptDialogVolume_mc",
+                "OptSubtitles_mc",
+                "OptGamma_mc",
+                "OptScreenResIndex_mc",
+                "OptVideoOptions_FullScreen_mc",
+                "OptVideoOptions_UseVSync_mc",
+                "OptFpsLimit_mc",
+                "OptVideoOptions_TexturePack_mc",
+                "OptVideoOptions_GraphicsDetailLevel_mc",
+                "OptAntialiasIndex_mc",
+                "OptVideoOptions_EnableFrameBufferEffects_mc",
+            ]
+            .map(|name| ExternalValue::String(name.to_owned()))
         );
-        assert_eq!(
-            gui.get_variable("_global.OptionsMenu.m_aVideoOptions.length"),
-            ExternalValue::Number(9.0),
-            "Video tab must contain all 8 vanilla controls + FPS Limit beneath V-Sync"
-        );
-        assert_eq!(
-            gui.get_variable("_global.OptionsMenu.m_aVideoOptions.2._name"),
-            ExternalValue::String("GPOptVSync_mc".to_owned())
-        );
-        assert_eq!(
-            gui.get_variable("_global.OptionsMenu.m_aVideoOptions.3._name"),
-            ExternalValue::String("OptFpsLimit_mc".to_owned())
-        );
-        assert_eq!(
-            gui.get_variable("_global.OptionsMenu.m_aVideoOptions.4._name"),
-            ExternalValue::String("GPOptGamma_mc".to_owned())
-        );
-        assert_eq!(
-            gui.get_variable("_global.OptionsMenu.m_mcVideoOptions.OptFpsLimit_mcLabel._y"),
-            ExternalValue::Number(VIDEO_UNDER_VSYNC_Y as f64)
-        );
-        assert_eq!(
-            gui.get_variable("_global.OptionsMenu.m_mcVideoOptions.GPOptGamma_mc._y"),
-            ExternalValue::Number((160 + PICKER_PITCH_Y) as f64)
-        );
-        assert_eq!(
-            gui.get_variable("_global.OptionsMenu.m_mcVideoOptions.GPOptFBFX_mc._y"),
-            ExternalValue::Number((430 + PICKER_PITCH_Y) as f64)
-        );
-        assert_eq!(
-            gui.get_variable("_global.OptionsMenu.m_mcVideoOptions.OptFpsLimit_mc.PickedEntry"),
-            ExternalValue::Number(4.0)
-        );
-        assert_eq!(
+        let shown = |gui: &mut Gui, clip: &str| {
             gui.invoke(
-                "_global.OptionsMenu.m_mcVideoOptions.OptFpsLimit_mc.PickerButton_mc",
+                &format!("_global.OptionsMenu.m_mcAudioOptions.{clip}.PickerButton_mc"),
                 "GetButtonText",
                 &[],
-            ),
+            )
+        };
+        assert_eq!(
+            shown(&mut gui, "OptFpsLimit_mc"),
             ExternalValue::String("60 FPS".to_owned())
         );
+        assert_eq!(
+            shown(&mut gui, "OptScreenResIndex_mc"),
+            ExternalValue::String("1920 x 1080".to_owned())
+        );
 
-        // Enter Video sub-options, step down 3 times to FPS Limit (index 3), press Right -> 72 FPS (index 5).
+        // Into the tab, down to the FPS limit, then right: 60 to 72 FPS.
         gui.invoke("_global.OptionsMenu", "ConfirmAction", &[]);
         for _ in 0..4 {
             gui.tick(33.0);
         }
-        for _ in 0..3 {
+        for _ in 0..8 {
             gui.invoke("_global.OptionsMenu", "SelectNextNode", &[ExternalValue::Number(2.0)]);
             gui.tick(33.0);
         }
         assert_eq!(
             gui.get_variable("_global.OptionsMenu.SelectedOption"),
-            ExternalValue::Number(3.0)
+            ExternalValue::Number(8.0)
         );
         gui.invoke("_global.OptionsMenu", "SelectNextNode", &[ExternalValue::Number(4.0)]);
         gui.tick(33.0);
         assert_eq!(
             values.lock().unwrap().get("FpsLimit").map(String::as_str),
             Some("5"),
-            "Pressing Right on Video FPS Limit picker must send ClientOptions.SetClientOptionMessage FpsLimit 5 (msgs: {:?})",
+            "right on the FPS limit sets it (msgs: {:?})",
             messages.lock().unwrap()
         );
-        // Leave Video sub-options back to the tab column (`CancelAction`), then step down to Paragon (4).
+
+        // Up to the resolution and left: the change asks before the screen closes, and going back restores it.
+        for _ in 0..3 {
+            gui.invoke("_global.OptionsMenu", "SelectNextNode", &[ExternalValue::Number(1.0)]);
+            gui.tick(33.0);
+        }
+        gui.invoke("_global.OptionsMenu", "SelectNextNode", &[ExternalValue::Number(3.0)]);
+        gui.tick(33.0);
+        let resolution = || values.lock().unwrap().get("ScreenResIndex").cloned();
+        assert_eq!(resolution().as_deref(), Some("0"));
+        gui.invoke("_global.OptionsMenu", "CommitOptions", &[]);
+        gui.tick(33.0);
+        assert!(
+            !messages
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|m| m == "GameModeController.HideGUIScreen Options"),
+            "a new resolution is asked about before the screen closes"
+        );
+        gui.invoke("_global.OptionsMenu", "SettingsFallback", &[]);
+        gui.tick(33.0);
+        assert_eq!(resolution().as_deref(), Some("1"));
+
+        // Back to the tabs, then down to Paragon.
         gui.invoke("_global.OptionsMenu", "CancelAction", &[]);
         for _ in 0..4 {
             gui.tick(33.0);
@@ -1180,13 +890,9 @@ mod tests {
             pump(&mut gui, &values);
         }
         assert_eq!(
-            gui.get_variable("_global.OptionsMenu.SelectedGroup"),
-            ExternalValue::Number(4.0)
-        );
-        assert_eq!(
             gui.get_variable("_global.OptionsMenu.ms_nCurrentTab"),
             ExternalValue::Number(1.0),
-            "Paragon tab must map to OPTION_GROUP_ONLINE (1) so Restore Defaults resets Tab::Paragon"
+            "the Paragon tab is the Online group, whose defaults are Tab::Paragon's"
         );
         assert_eq!(
             gui.get_variable("_global.OptionsMenu.m_aOnlineOptions.length"),

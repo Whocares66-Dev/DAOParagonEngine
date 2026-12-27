@@ -118,11 +118,25 @@ pub(super) fn refresh(
     let talks_gen = cache.talks_generation;
     refresh_container(tree, w, text, &mut view, &mut cache.container, hero, talks_gen, fake);
 
+    // The items with the junk, where the console's movies are up: only they have a tab for it.
+    let junk = tree
+        .controller
+        .console_ui_active()
+        .then(|| tree.controller.junk_items.clone());
     let mut refresh_cached = |items: &mut Vec<ItemView>, ids: &[u32], category, sort, previous| {
-        let sig = list_fingerprint(w, ids.iter().copied(), hero, category, sort, recipes, talks_gen);
+        let mut hasher = DefaultHasher::new();
+        junk.hash(&mut hasher);
+        list_fingerprint(w, ids.iter().copied(), hero, category, sort, recipes, talks_gen).hash(&mut hasher);
+        let sig = hasher.finish();
         if previous != Some(sig) {
             items.clear();
             items.extend(ids.iter().copied().filter_map(&mut view));
+            if let Some(junk) = &junk {
+                items.retain_mut(|item| {
+                    item.junk = junk.contains(&item.id);
+                    ItemFilter::from_key(category).accepts_on_console(item)
+                });
+            }
             *items = item_list::refresh(
                 std::mem::take(items),
                 ItemFilter::from_key(category),

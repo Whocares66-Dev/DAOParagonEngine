@@ -110,6 +110,9 @@ pub struct ControllerState {
     pub analog: ControllerAnalog,
     /// Scaleform `_global.Gamepad` button events generated this frame.
     pub movie_events: Vec<GamepadMovieEvent>,
+    /// True while text is entered with the pad ([`crate::ui::text_entry`]): the keyboard types into it then, and
+    /// neither it nor the mouse takes the screens back from the pad.
+    pub entering_text: bool,
     /// True while console `.gfx` movies are active (`Gamepad` mode + console movies installed).
     pub console_ui_active: bool,
     /// True while the console radial quickbar wheel is open in Explore/Combat.
@@ -163,6 +166,7 @@ impl Default for ControllerState {
             active_gamepad: None,
             analog: ControllerAnalog::default(),
             movie_events: Vec::new(),
+            entering_text: false,
             console_ui_active: false,
             radial_open: false,
             radial_paused_world: false,
@@ -441,6 +445,7 @@ pub fn poll_controller(
     let pad_active_now = active_entry
         .is_some_and(|(entity, pad, _)| gamepad_has_activity(pad, &config, state.trigger_axis_bipolar(entity)));
     let kbm_active_now = focused
+        && !state.entering_text
         && (keys.get_just_pressed().next().is_some()
             || mouse_buttons.get_just_pressed().next().is_some()
             || mouse_motion.delta.length() >= MOUSE_SWITCH_THRESHOLD);

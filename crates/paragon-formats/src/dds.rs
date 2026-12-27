@@ -741,6 +741,21 @@ pub fn decode(file: &[u8], side_most: u32) -> Option<Image> {
     decode_slice(&file[at..], &header, top_level, &mut image).then_some(image)
 }
 
+/// The picture of a level's packed blocks with no header before them (an Xbox 360 texture's, [`crate::xds`]): `four_cc`
+/// as a DDS names the format. None for a format not packed in blocks, or fewer blocks than the size needs.
+pub(crate) fn decode_packed(width: u32, height: u32, four_cc: [u8; 4], blocks: &[u8]) -> Option<Image> {
+    let format = u32::from_le_bytes(four_cc);
+    if !matches!(format, DXT1 | DXT3 | DXT5) || width.max(height) > SIDE_MOST {
+        return None;
+    }
+    let mut image = Image {
+        width,
+        height,
+        rgba: vec![0; width as usize * height as usize * 4],
+    };
+    decode_blocks(blocks, format, &mut image).then_some(image)
+}
+
 /// The lowest and the highest red, from 0 to 255, in each of the `columns` by `rows` cells a picture is divided into,
 /// row by row.
 ///

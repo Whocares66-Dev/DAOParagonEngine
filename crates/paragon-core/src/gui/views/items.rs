@@ -34,6 +34,8 @@ pub struct ItemView {
     /// Its template's InvSubgroup (item +0x5BC), which the lists' sort by type orders by (item_order.rs).
     pub sub_group: i32,
     pub irremovable: bool,
+    /// The player put it with the junk (the console's inventory).
+    pub junk: bool,
     /// Its trade state (item +0x5C0: 1 just bought from a store, 2 just sold to one), the store screen's prices read
     /// it.
     pub store_flag: i32,

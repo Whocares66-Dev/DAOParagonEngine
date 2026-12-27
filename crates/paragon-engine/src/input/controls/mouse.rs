@@ -114,6 +114,11 @@ pub struct Pointer<'w, 's> {
 impl Pointer<'_, '_> {
     /// Unlike keyboard and mouse input, gamepad events also arrive while another app has focus.
     pub(crate) fn focused(&self) -> bool {
+        // The remote's hands are at the window whatever application is in front.
+        #[cfg(feature = "gui")]
+        if self.remote.as_ref().is_some_and(|remote| remote.at_window()) {
+            return true;
+        }
         self.window.single().is_ok_and(|window| window.focused)
     }
 

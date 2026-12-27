@@ -25,10 +25,12 @@ pub fn scene_b(movie: &str) -> u8 {
 }
 
 /// A scene's layer (the scene's +0x9C, the movie record's +0x2C), by the scene's movie; 0 (the floaty layer's) for a
-/// movie that is no scene's. Console HUD overlays (`battlemenu`, `radialquickbar`) sit at layers 4 and 5 respectively.
+/// movie that is no scene's. The console's battle menu is on the portraits' layer, under the book's pages: it asks to be
+/// on top (`GUI.SetBattleMenuOnTopMessage`) only with the radial menu open, when no page is up; the radial menu is over
+/// them all.
 pub fn scene_layer(movie: &str) -> u8 {
     match movie {
-        "battlemenu" => 4,
+        "battlemenu" => 1,
         "radialquickbar" => 5,
         _ => crate::gui::scenes::by_movie(movie).map_or(0, |s| s.layer),
     }

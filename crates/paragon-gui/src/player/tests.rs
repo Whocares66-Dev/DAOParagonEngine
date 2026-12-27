@@ -479,12 +479,10 @@ fn conversation_letterbox_keeps_response_list_on_screen_after_start_scene() {
     assert_eq!(gui.get_variable("_root.ButtonContainer_mc._visible"), Value::Bool(true));
 }
 
-/// Real `gp_inventory.gfx` places `ItemCategories_mc` on Frame 2 (where `ItemCategoryButton.OnButtonAction` fires
-/// while `_root.InventoryContents_mc.Scrollable_mc` does not yet exist) and `InventoryContents_mc` on Frame 11.
-/// Without suppressing `_root.GPCatDone`, `GPCatRetry_mc` applies the selected tab's `SetItemListFilter` once
-/// `InventoryContents_mc.Scrollable_mc` is on stage.
+/// The console's inventory asks for the list of the category it opens on, first the weapons, and shows the junk apart
+/// from the other items (`Inventory.as`, `ItemCategoryButton.as`).
 #[test]
-fn gp_inventory_sends_initial_category_filter_after_list_loads() {
+fn console_inventory_filters_the_list_by_the_category_it_opens_on() {
     use paragon_core::gui::tree::Tree;
     use ruffle_render::backend::null::NullRenderer;
 
@@ -530,9 +528,7 @@ fn gp_inventory_sends_initial_category_filter_after_list_loads() {
                 _ => "",
             };
             match name {
-                "GetValue" | "GetString" | "DAOGP_Get" => {
-                    self.tree.lock().unwrap().get(path).map_or(Value::Null, Value::String)
-                }
+                "GetValue" | "GetString" => self.tree.lock().unwrap().get(path).map_or(Value::Null, Value::String),
                 "GetNumber" => self
                     .tree
                     .lock()
@@ -555,15 +551,14 @@ fn gp_inventory_sends_initial_category_filter_after_list_loads() {
     let Ok(raw) = index.read("gp_inventory.gfx") else {
         return;
     };
-    let mut atlases = paragon_assets::atlas::Atlases::new(index.clone());
-    let (mut swf, _) = crate::gfx::to_swf(&raw, &mut |n| atlases.image(n)).expect("convert gp_inventory");
+    let (mut swf, _) = crate::gfx::to_swf(&raw, &mut |_| None).expect("convert gp_inventory");
     if let Some(patched) = crate::patch::disable_stagger_initial_load(&swf) {
         swf = patched;
     }
-    swf = crate::patch::fix_gp_inventory_category_icons(&swf).expect("patch gp_inventory category icons");
+    let swf = crate::inventory_movie::open_list_on_its_tab(&swf).expect("patch gp_inventory");
     let own = crate::gfx::stage_size(&swf).unwrap_or((1280, 720));
 
-    let run = |written_category: Option<&str>, suppress_gp_cat_done: bool| -> (Vec<String>, Value) {
+    let run = |written_category: Option<&str>| -> Vec<String> {
         let mut tree = Tree {
             front_end: 2,
             ..Tree::default()
@@ -613,88 +608,21 @@ fn gp_inventory_sends_initial_category_filter_after_list_loads() {
             }
         }
         assert!(gui.is_ready());
-        gui.set_variable("ExternalCommands.GPOwns", Value::Undefined);
-        if suppress_gp_cat_done {
-            gui.set_variable("_root.GPCatDone", Value::Bool(true));
-        }
         gui.start_scene_from_game();
-        let mut early_positions = None;
-        for frame in 0..70 {
+        for _ in 0..70 {
             gui.pump_tokens(0.0167, || tree.lock().unwrap(), |t, path| t.walk(path));
             gui.tick(33.4);
             gui.process_observer_batches();
-            if frame == 3 {
-                early_positions = Some((
-                    gui.get_variable("_root.ItemCategories_mc.icon6._x"),
-                    gui.get_variable("_root.ItemCategories_mc.icon7._x"),
-                    gui.get_variable("_root.ItemCategories_mc.icon8._x"),
-                    gui.get_variable("_root.ItemCategories_mc.icon6._visible"),
-                    gui.get_variable("_root.ItemCategories_mc.onEnterFrame"),
-                ));
-            }
         }
-        let late_positions = (
-            gui.get_variable("_root.ItemCategories_mc.icon7._x"),
-            gui.get_variable("_root.ItemCategories_mc.icon8._x"),
-            gui.get_variable("_root.ItemCategories_mc.icon7._visible"),
-            gui.get_variable("_root.ItemCategories_mc.icon8._visible"),
-        );
-        if let Some((x6, x7, x8, vis6, oef)) = early_positions {
-            assert_eq!(vis6, Value::Bool(false), "icon6 should be hidden");
-            assert_eq!(oef, Value::Undefined, "delayed onEnterFrame timer should be removed");
-            assert_eq!(
-                x7, x6,
-                "icon7 (Quest) should start in icon6's slot immediately, not at frame 30"
-            );
-            assert_eq!(
-                x8,
-                Value::Number(298.0),
-                "icon8 (Trash) should start in icon7's old slot immediately"
-            );
-            assert_eq!(late_positions.0, x6, "icon7 should stay in icon6's slot past frame 60");
-            assert_eq!(
-                late_positions.1,
-                Value::Number(298.0),
-                "icon8 should stay in icon7's old slot past frame 60"
-            );
-            assert_eq!(late_positions.2, Value::Bool(true));
-            assert_eq!(late_positions.3, Value::Bool(true));
-        }
-        let eq_cat = gui.get_variable("ExternalCommands.GPEqCat");
-        let msgs = sent.lock().unwrap().clone();
-        (msgs, eq_cat)
+        let mut sent = sent.lock().unwrap().clone();
+        sent.retain(|m| m.starts_with("GUIInventory.SetItemListFilter"));
+        sent.dedup();
+        sent
     };
 
-    // Suppressing `_root.GPCatDone` reproduces the bug: `SetItemListFilter` is never sent.
-    let (bug_msgs, _) = run(None, true);
-    assert!(
-        !bug_msgs.iter().any(|m| m.starts_with("GUIInventory.SetItemListFilter")),
-        "with _root.GPCatDone=true, SetItemListFilter was unexpectedly sent: {bug_msgs:?}"
-    );
-
-    // Without `_root.GPCatDone=true`, first open filters Weapons (1).
-    let (weapons_msgs, weapons_cat) = run(None, false);
-    assert!(
-        weapons_msgs.iter().any(|m| m == "GUIInventory.SetItemListFilter 1"),
-        "expected SetItemListFilter 1 on first open, got: {weapons_msgs:?}"
-    );
-    assert_eq!(weapons_cat, Value::Number(1.0));
-
-    // Reopen on Accessories (index 2) filters Accessories (3).
-    let (acc_msgs, acc_cat) = run(Some("2"), false);
-    assert!(
-        acc_msgs.iter().any(|m| m == "GUIInventory.SetItemListFilter 3"),
-        "expected SetItemListFilter 3 on Accessories reopen, got: {acc_msgs:?}"
-    );
-    assert_eq!(acc_cat, Value::Number(3.0));
-
-    // Reopen on Junk (index 6) sends ALL (0) and sets GPEqCat = 9 so AS2 filters junk.
-    let (junk_msgs, junk_cat) = run(Some("6"), false);
-    assert!(
-        junk_msgs.iter().any(|m| m == "GUIInventory.SetItemListFilter 0"),
-        "expected SetItemListFilter 0 on Junk reopen, got: {junk_msgs:?}"
-    );
-    assert_eq!(junk_cat, Value::Number(9.0));
+    assert_eq!(run(None), ["GUIInventory.SetItemListFilter 1"]);
+    assert_eq!(run(Some("2")), ["GUIInventory.SetItemListFilter 3"]);
+    assert_eq!(run(Some("7")), ["GUIInventory.SetItemListFilter 9"]);
 }
 
 /// Real `gp_abilities.gfx`: `dim_book_ability_icons_via_color_transform` replaces `BookAbilityIcon`'s 75%-alpha

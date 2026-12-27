@@ -12,6 +12,8 @@ use paragon_data::tables::Tables;
 /// The client options' group of the Controls tab, whose save, read and restore are the key bindings' too
 /// (`SaveGroupToIni` 0x005DE5B0, `CopyTabFrom` 0x005E49C0, `RestoreTabDefaults` 0x005E5F40 each test it for 2).
 const CONTROLS_GROUP: i32 = 2;
+/// The client options' group of the Audio tab (`RestoreTabDefaults` group 3).
+const AUDIO_GROUP: i32 = 3;
 /// The client options' group of the Video tab (`RestoreTabDefaults` group 4).
 const VIDEO_GROUP: i32 = 4;
 
@@ -23,12 +25,39 @@ fn commit_options(tree: &mut paragon_core::gui::tree::Tree, options_file: Option
     tree.key_edits.push(KeyEdit::Save);
 }
 
+/// One group of `CClientOptions::RestoreTabDefaults` (0x005E5F40), with what Paragon adds to its tab.
+fn restore_group(tree: &SharedTree, world: Option<&mut paragon_core::world::World>, group: i32) {
+    let mut t = tree.lock();
+    t.options.restore(group);
+    if group == 1 {
+        t.options
+            .set(crate::mods::gameplay_options::KEY_DISABLE_INTRO_MOVIES, "1");
+    }
+    if group == VIDEO_GROUP {
+        t.mod_options.insert(
+            paragon_types::options::KEY_FPS_LIMIT.to_owned(),
+            paragon_types::options::FpsLimit::Off.to_choice().to_string(),
+        );
+        if let Some(world) = world
+            && let Some(mut pacer) = world
+                .ecs_mut()
+                .get_resource_mut::<crate::frame::fps_limit::FramePacer>()
+        {
+            pacer.set_draft(paragon_types::options::FpsLimit::Off);
+        }
+    }
+    t.mod_option_restores.push(group);
+    if group == CONTROLS_GROUP {
+        t.key_edits.push(KeyEdit::Reset);
+    }
+}
+
 /// The options' messages, and the Controls tab's remapping ones (core's `RemapMessage`, queued for [`key_remap`]).
 /// False where the message is none of them.
 pub(crate) fn message_with_options(
     message: &str,
     tree: &SharedTree,
-    world: Option<&mut paragon_core::world::World>,
+    mut world: Option<&mut paragon_core::world::World>,
     options_file: Option<&std::path::Path>,
 ) -> bool {
     {
@@ -110,28 +139,16 @@ pub(crate) fn message_with_options(
         }
         "ClientOptions.RestoreDefaults" => {
             let group = args.trim().parse().unwrap_or(-1);
-            let mut t = tree.lock();
-            t.options.restore(group);
-            if group == 1 {
-                t.options
-                    .set(crate::mods::gameplay_options::KEY_DISABLE_INTRO_MOVIES, "1");
-            }
-            if group == VIDEO_GROUP {
-                t.mod_options.insert(
-                    paragon_types::options::KEY_FPS_LIMIT.to_owned(),
-                    paragon_types::options::FpsLimit::Off.to_choice().to_string(),
-                );
-                if let Some(world) = world
-                    && let Some(mut pacer) = world
-                        .ecs_mut()
-                        .get_resource_mut::<crate::frame::fps_limit::FramePacer>()
-                {
-                    pacer.set_draft(paragon_types::options::FpsLimit::Off);
-                }
-            }
-            t.mod_option_restores.push(group);
-            if group == CONTROLS_GROUP {
-                t.key_edits.push(KeyEdit::Reset);
+            // The console's one tab for the sound and the picture sends the sound's group for both.
+            let both = group == AUDIO_GROUP && tree.lock().controller.console_ui_active();
+            let groups = if both {
+                tree.lock().options.restore_subtitles();
+                vec![AUDIO_GROUP, VIDEO_GROUP]
+            } else {
+                vec![group]
+            };
+            for group in groups {
+                restore_group(tree, world.as_deref_mut(), group);
             }
             true
         }
@@ -1445,6 +1462,44 @@ mod tests {
             lod_slider.y > distant_fog.y && bloom_slider.y > lod_slider.y && sharpening_slider.y > bloom_slider.y,
             "Graphics sliders should stack cleanly beneath the Distant fog toggle"
         );
+    }
+
+    /// The console's Audio/Video tab has the PC's Audio and Video tabs' options and the subtitles: its Restore Defaults,
+    /// which names the audio's group, is all of theirs. The PC's Audio tab restores its own alone.
+    #[test]
+    fn the_consoles_audio_video_tab_restores_all_it_shows() {
+        let restored = |console: bool| {
+            let tree = SharedTree::default();
+            {
+                let mut t = tree.lock();
+                t.controller.console_movies_available = console;
+                t.controller.active = console;
+            }
+            let options = [
+                "AudioOptions.MusicVolume",
+                "VideoOptions.Gamma",
+                "GameOptions.SubtitlesLevel",
+            ];
+            let read = |option: &str| tree.lock().get(&format!("ClientOptions.{option}"));
+            let start = options.map(read);
+            // By the console's names for them, which are kept under the PC's.
+            for option in ["MusicVolume", "Gamma", "SubtitlesLevel"] {
+                let message = format!("ClientOptions.SetClientOptionMessage AudioVideoOptions.{option} 0.25");
+                assert!(message_with_options(&message, &tree, None, None));
+            }
+            let moved = options.map(read);
+            assert!(start.iter().zip(&moved).all(|(a, b)| a != b), "{start:?} {moved:?}");
+            assert!(message_with_options(
+                "ClientOptions.RestoreDefaults 3",
+                &tree,
+                None,
+                None
+            ));
+            let now = options.map(read);
+            [0, 1, 2].map(|i| now[i] == start[i])
+        };
+        assert_eq!(restored(true), [true, true, true]);
+        assert_eq!(restored(false), [true, false, false]);
     }
 
     #[test]

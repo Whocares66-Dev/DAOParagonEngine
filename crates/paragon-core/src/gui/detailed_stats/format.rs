@@ -158,7 +158,7 @@ fn decimal_aligned_tab_stop(plain_value: &str, decimals: usize, percent: bool, t
 ///   longer stat names like `Combat Stamina Regen` display in full without ellipses.
 /// - `ConsolePanel`: dark console cards (`gp_abilities.gfx`, `gp_levelup.gfx`, `gp_chargen.gfx`, `gp_popuplayer.gfx`)
 ///   authored at `18pt` (`1.5×` PC's `12pt` parchment body font) with `#CEB874` warm gold text, bright green/red
-///   deltas, `<font size='20'>` section headers, and the console's own `img://daogp_abilities_IB2` header divider.
+///   deltas, `<font size='20'>` section headers, and the console's own `img://abilities_IB2` header divider.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TooltipTheme {
     #[default]
@@ -660,7 +660,7 @@ fn format_section_with_columns(
             escape_html(&localized_title)
         ),
         (TooltipTheme::ConsolePanel, _) => format!(
-            "<br><br><font size='20' color='#CEB874'>{}</font><br><img src='img://daogp_abilities_IB2' align='baseline' vspace='5'/><br>",
+            "<br><br><font size='20' color='#CEB874'>{}</font><br><img src='img://abilities_IB2' align='baseline' vspace='5'/><br>",
             escape_html(&localized_title)
         ),
     };
@@ -889,7 +889,7 @@ fn format_stat_breakdown_section_html(
     let base_color = theme.base_text_color();
     match (theme, base_color) {
         (TooltipTheme::ConsolePanel, _) => format!(
-            "<br><br><font size='20' color='#CEB874'>{escaped_title}{total_suffix}</font><br><img src='img://daogp_abilities_IB2' align='baseline' vspace='5'/><br>{rows_html}",
+            "<br><br><font size='20' color='#CEB874'>{escaped_title}{total_suffix}</font><br><img src='img://abilities_IB2' align='baseline' vspace='5'/><br>{rows_html}",
         ),
         (_, Some(color)) => format!(
             "<br><br><font size='14' color='{color}'>{escaped_title}{total_suffix}</font><br><img src='tooltip_linebreak' align='baseline' vspace='8'/><br>{rows_html}",
@@ -1051,7 +1051,7 @@ pub fn deduplicate_breakdown_summary_lines(tooltip: &str) -> String {
     const TOTAL_CLOSE: &str = "/>";
     const TITLE_CLOSES: &[&str] = &[
         "</font><br><img src='tooltip_linebreak'",
-        "</font><br><img src='img://daogp_abilities_IB2'",
+        "</font><br><img src='img://abilities_IB2'",
     ];
     const ROW_CLOSE: &str = "</textformat>";
 

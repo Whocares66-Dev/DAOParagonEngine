@@ -757,7 +757,7 @@ fn console_panel_theme_uses_18pt_columns_gold_header_and_no_formula_underline() 
         "console section header must be 20pt gold above 18pt body: {html}"
     );
     assert!(
-        html.contains("<img src='img://daogp_abilities_IB2'"),
+        html.contains("<img src='img://abilities_IB2'"),
         "console section must use native console header divider: {html}"
     );
     // Extract Fire damage tabstop and ensure it clears the 18pt label (~116px) with comfortable margin.

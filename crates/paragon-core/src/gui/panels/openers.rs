@@ -82,6 +82,7 @@ impl Tree {
             }
             ScreenAsk::Container => {
                 self.written.remove(super::inventory::SHOW_CONTAINER);
+                self.inventory_over = None;
                 return self.handle_message_set_full_screen_gui_message(
                     Screen::Inventory.name(),
                     world_map_status,

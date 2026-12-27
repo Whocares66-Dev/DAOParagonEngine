@@ -149,6 +149,8 @@ pub struct Tree {
     pub sort: i32,
     /// The loot panel's container, while one is open (the world's `OpenInventory`).
     pub container: Option<ContainerView>,
+    /// The container whose loot window the console's inventory stands over ([`Tree::inventory_over_loot`]).
+    pub inventory_over: Option<u32>,
     /// The store the store screen is up over.
     pub store: Option<StoreView>,
     /// The party picker while it is up, and the scripts' PP_GUI_STATUS (SetPartyPickerGUIStatus).

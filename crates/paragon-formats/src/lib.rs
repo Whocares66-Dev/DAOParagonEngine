@@ -42,6 +42,7 @@
 //!   `_lc.mmh`).
 //! - [`walk_grid`]: the walk grid, a level's (in its `.arl`) and a placeable's patches (`.pwk`): cells, heights,
 //!   sounds, light subsets, the coarse levels and the static collision as written.
+//! - [`xds`]: an Xbox 360 texture (`.xds`), the console interface's atlases, untiled into a plain picture.
 //! - [`wind`]: a level's wind (`.wnd`): what the trees and the cloth are blown with.
 //! - [`area`]: an area (`.are`): its own fields and variables, and every object placed in it with its kind's fields.
 //! - [`cutscene`]: a cutscene (`.cut`), and one a conversation's line holds: its clock, end script, area, stage and
@@ -100,6 +101,7 @@ pub mod template;
 pub mod tlk;
 pub mod walk_grid;
 pub mod wind;
+pub mod xds;
 pub mod xml;
 
 /// A name with its ASCII letters lowered (`ECString::ToLowerAscii` 0x004C3970), borrowed where it has no capital: the

@@ -107,10 +107,14 @@ impl Tree {
     }
 
     /// `HandleMessage_PopGUIScreenMessage` (0x0060F270): the top popped; the stack left empty finishes the mode
-    /// (`FinishFullScreenGUIForMode` 0x0060B200).
+    /// (`FinishFullScreenGUIForMode` 0x0060B200). The console's inventory over a loot window gives way to the window.
     pub fn handle_message_pop_gui_screen_message(&mut self, world: &mut World) {
         if self.full_screens.is_empty() && self.screen_open("startmenu2") {
             self.start_menu_back = true;
+            return;
+        }
+        if self.inventory_over_loot() && self.top() == Screen::Inventory {
+            self.inventory_over = None;
             return;
         }
         self.full_screens.pop();

@@ -166,6 +166,7 @@ impl Plugin for GuiPlugin {
             convert_ahead(movie_cache.clone(), install.0.clone(), names.clone());
         }
         crate::ui::approval::add_notices(app);
+        app.add_plugins(crate::ui::text_entry::TextEntryPlugin);
         if !app.world().contains_resource::<paragon_plugin::gui::UiScale>() {
             let scale = crate::settings::Settings::in_world(app.world())
                 .gui

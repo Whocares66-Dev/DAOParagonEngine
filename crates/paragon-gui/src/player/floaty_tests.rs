@@ -538,7 +538,6 @@ fn real_gp_floatylayer_pause_indicator_responds_to_user_pause_only() {
     )
     .expect("build gp_floatylayer player");
     gui.preload_imports();
-    gui.set_variable("ExternalCommands.GPOwns", ExternalValue::Undefined);
     gui.start_scene_from_game();
     gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
     gui.tick(34.0);

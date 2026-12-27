@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Vanilla console UI:** Controller mode plays the Xbox 360 game's own interface files. Install them again as [CONTROLLER.md](docs/CONTROLLER.md) says; the *Ferelden on the Couch* files are no longer used. (#662)
+
 ## 0.2.0
 
 - **Linux support:** Native 64-bit Vulkan build for X11 and Wayland, with automatic Steam (including Flatpak, Snap, and Steam Deck) and Heroic GOG install detection.

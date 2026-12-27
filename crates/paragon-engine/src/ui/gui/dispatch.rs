@@ -213,7 +213,10 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
             });
             tree.lock().refresh_inventory_counts(world, None);
         }
-    } else if message == "Container.InventoryClosedMessage" {
+    } else if matches!(
+        message,
+        "Container.InventoryClosedMessage" | "Container.InventoryClosed"
+    ) {
         // The inventory movie's Container.Close sends this to the placeable (0x0074E8D0)
         // before PerformUseObject 2 and HideFullScreenGUI. GUIInventory::Close (0x007315E0)
         // releases the token separately. Popping the screen alone sends no container message.
@@ -237,9 +240,8 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         tree.lock().controller.next_page();
     } else if message == "GUI.PrevRadialPageMessage" {
         tree.lock().controller.prev_page();
-    } else if let Some(args) = message.strip_prefix("GUI.SetBattleMenuOnTopMessage") {
-        let on_top = args.trim().is_empty() || matches!(args.trim(), "1" | "true");
-        tree.lock().controller.battle_menu_on_top = on_top;
+    } else if message.starts_with("GUI.SetBattleMenuOnTopMessage") {
+        // Its layer serves both answers (`pointer::scene_layer`).
     } else if let Some(id) = message
         .strip_prefix("GUI.SelectedChar.JunkItem ")
         .or_else(|| message.strip_prefix("SelectedChar.JunkItem "))
@@ -355,15 +357,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         t.controller.radial_subpage = 0;
         t.controller.radial_slots = slots;
     } else if message == "GUI.ConsoleEnterStringMessage" {
-        let mut t = tree.lock();
-        let default_str = t
-            .written
-            .get("GUI.ConsoleDefaultString")
-            .cloned()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "Warden".into());
-        t.written.insert("GUI.KeyboardCanceled".into(), "0".into());
-        t.written.insert("GUI.ConsoleString".into(), default_str);
+        tree.lock().open_text_entry();
     } else if message == "GameModeExplore.ToggleRadialTargetingMessage" {
         // Sent by `radialquickbar.gfx` (`DidAction`) after activating a radial action.
         // Close the radial wheel only in Toggle mode (`GameOptions.RadialToggle != 0`) or when the

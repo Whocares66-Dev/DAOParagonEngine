@@ -39,12 +39,21 @@ struct Entry {
     rect: [f32; 4],
 }
 
+/// What a console interface file's name starts with where it is installed, so it never stands in for the PC file of the
+/// same name (`tools/install_controller_ui.py`). An atlas's takes the place of its `atl_`: the PC game loads every
+/// `.xml` whose name holds that ([`load_order`]).
+const CONSOLE_PREFIX: &str = "gp_";
+
 /// Every picture of the install's atlases, cut out on demand.
 #[derive(Clone)]
 pub struct Atlases {
     index: Arc<Index>,
     /// Shared by the copies [`Atlases::fresh`] makes: the atlases' lists are read once.
     entries: Arc<HashMap<String, Entry>>,
+    /// The console interface's pictures, whose names are the PC's own for other pictures; shared as `entries` is.
+    console_entries: Arc<HashMap<String, Entry>>,
+    /// Whether a name is looked for among the console's pictures before the PC's ([`Atlases::for_console`]).
+    console: bool,
     /// Shared byte-bounded LRU of decoded DDS atlas sheets, preserved across [`Atlases::fresh`] and [`Clone`].
     decoded: DecodedAtlasCache,
     /// Shared byte-bounded LRU of decoded standalone DDS icons (`ico_*.dds`, `abi_*.dds`), preserved across clones.
@@ -209,9 +218,19 @@ impl Atlases {
             let Ok(bytes) = index.read(&name) else { continue };
             reader.read_sheet(&String::from_utf8_lossy(&bytes));
         }
+        let mut console = AtlasReader::default();
+        for name in console_load_order(index.names()) {
+            let Ok(bytes) = index.read(&name) else { continue };
+            console.read_sheet(&String::from_utf8_lossy(&bytes));
+        }
+        for entry in console.entries.values_mut() {
+            entry.atlas = console_sheet_file(&entry.atlas);
+        }
         Self {
             index,
             entries: Arc::new(reader.entries),
+            console_entries: Arc::new(console.entries),
+            console: false,
             decoded: new_decoded_cache(),
             decoded_files: new_decoded_file_cache(),
             registered: None,
@@ -224,10 +243,18 @@ impl Atlases {
         Self {
             index: self.index.clone(),
             entries: self.entries.clone(),
+            console_entries: self.console_entries.clone(),
+            console: false,
             decoded: self.decoded.clone(),
             decoded_files: self.decoded_files.clone(),
             registered: None,
         }
+    }
+
+    /// The same, for a console movie: its pictures are the console's where the console has one of the name.
+    pub fn for_console(mut self) -> Self {
+        self.console = true;
+        self
     }
 
     /// Whether `name` (stripping any `?Width=...` query and extension) matches a live host-registered picture.
@@ -353,14 +380,19 @@ impl Atlases {
 
     /// A picture by the file name a movie gives it, its case exact (the table's key is the sheet's text).
     pub fn image(&mut self, name: &str) -> Option<Image> {
-        let entry = self.entries.get(name)?.clone();
+        let entry = self
+            .console
+            .then(|| self.console_entries.get(name))
+            .flatten()
+            .or_else(|| self.entries.get(name))?
+            .clone();
         let cached = self.decoded.lock().unwrap().get(&entry.atlas).cloned();
         let atlas = cached.unwrap_or_else(|| {
             let decoded = self
                 .index
                 .read(&entry.atlas)
                 .ok()
-                .and_then(|b| decode_dds(&b))
+                .and_then(|b| decode_sheet(&entry.atlas, &b))
                 .map(Arc::new);
             let bytes = decoded.as_ref().map_or(0, |img| img.rgba.len());
             self.decoded
@@ -407,6 +439,34 @@ pub fn load_order(names: impl Iterator<Item = String>) -> Vec<String> {
     }
     ats.extend(atl);
     ats
+}
+
+/// The console's sheets in the order they load: [`load_order`] of the names they have on the console.
+fn console_load_order(names: impl Iterator<Item = String>) -> Vec<String> {
+    let on_console = names
+        .filter_map(|n| n.strip_prefix(CONSOLE_PREFIX).map(|rest| format!("atl_{rest}")))
+        .filter(|n| n.ends_with("_dat.xml"));
+    load_order(on_console)
+        .into_iter()
+        .map(|n| n.replacen("atl_", CONSOLE_PREFIX, 1))
+        .collect()
+}
+
+/// The installed file of the atlas a console sheet names: the sheets write `.dds` (`atl_shared_dxt5_00.dds`) for what
+/// the console's archive holds as `.xds`.
+fn console_sheet_file(atlas: &str) -> String {
+    let stem = atlas.strip_suffix(".dds").unwrap_or(atlas);
+    let stem = stem.strip_prefix("atl_").unwrap_or(stem);
+    format!("{CONSOLE_PREFIX}{stem}.xds")
+}
+
+/// An atlas's picture: an Xbox 360 texture by its name, else a DDS.
+fn decode_sheet(file: &str, bytes: &[u8]) -> Option<Image> {
+    if file.ends_with(".xds") {
+        paragon_formats::xds::decode(bytes)
+    } else {
+        decode_dds(bytes)
+    }
 }
 
 /// A DDS's first level as RGBA: DXT1, DXT3 or DXT5, or uncompressed 16/24/32-bit formats.
@@ -698,6 +758,54 @@ mod tests {
         let virt_img = atlases.image("VirtIcon.dds").expect("mod virtual atlas entry");
         assert_eq!(virt_img.rgba, vec![0x33, 0x22, 0x11, 0xff]);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The console's `Inventory_I4B.dds` is another picture than the PC's: each kind of movie gets its own.
+    #[test]
+    fn console_movies_get_the_consoles_pictures_and_pc_movies_never_do() {
+        let dir = std::env::temp_dir().join(format!("paragon_assets_console_atlas_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let game = dir.join("game");
+        std::fs::create_dir_all(game.join("packages/core/data")).unwrap();
+        let index = Arc::new(crate::Index::build(&game, None, None).expect("empty index"));
+        index.add_virtual_file("ui", "atl_shared_dxt5_00.dds", one_pixel_dds([0x10, 0x20, 0x30, 0xff]));
+        index.add_virtual_file(
+            "ui",
+            "atl_shared_dxt5_dat.xml",
+            br#"<AtlasTexture Name="atl_shared_dxt5_00.dds"/><SourceTexture Name="Both.dds" OffsetAndScale="0 0 1 1"/>
+            <SourceTexture Name="Pc.dds" OffsetAndScale="0 0 1 1"/>"#
+                .to_vec(),
+        );
+        // One `k_8_8_8_8` pixel, untiled, no bytes swapped.
+        let mut xds = vec![0x40, 0x50, 0x60, 0xff];
+        for dword in [0, 0, 0, 0, 0, 0, 0, 1 << 22, 6, 0, 0, 0, 0u32] {
+            xds.extend(dword.to_be_bytes());
+        }
+        index.add_virtual_file("ui", "gp_shared_dxt5_00.xds", xds);
+        index.add_virtual_file(
+            "ui",
+            "gp_shared_dxt5_dat.xml",
+            br#"<AtlasTexture Name="atl_shared_dxt5_00.dds"/><SourceTexture Name="Both.dds" OffsetAndScale="0 0 1 1"/>
+            <SourceTexture Name="Console.dds" OffsetAndScale="0 0 1 1"/>"#
+                .to_vec(),
+        );
+        let (pc_pixel, console_pixel) = (vec![0x30, 0x20, 0x10, 0xff], vec![0x60, 0x50, 0x40, 0xff]);
+
+        let pc = &mut Atlases::new(index);
+        let console = &mut pc.fresh().for_console();
+        let mut pixels = |name| [&mut *pc, &mut *console].map(|a| a.image(name).map(|i| i.rgba));
+        assert_eq!(
+            pixels("Both.dds"),
+            [Some(pc_pixel.clone()), Some(console_pixel.clone())]
+        );
+        assert_eq!(pixels("Pc.dds"), [Some(pc_pixel.clone()), Some(pc_pixel)]);
+        assert_eq!(pixels("Console.dds"), [None, Some(console_pixel)]);
+        assert_eq!(
+            console.fresh().image("Console.dds"),
+            None,
+            "a fresh one is a PC movie's"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

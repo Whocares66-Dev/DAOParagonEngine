@@ -56,6 +56,7 @@ fn open_save_load(mode: i32) -> SaveView {
         open_slot: 3,
         import_item_issues: true,
         can_import_character: false,
+        highlighted: None,
         hero_name: None,
     }
 }
@@ -80,4 +81,27 @@ fn listed(name: &str, folder: &str) -> HeroEntry {
         folder: folder.into(),
         ..Default::default()
     }
+}
+
+/// The console's save screens wait for `SaveFileWithLoadedMetaData` to name the entry they highlighted, each time.
+#[test]
+fn a_highlighted_save_is_news_each_time() {
+    let mut tree = crate::gui::tree::Tree {
+        saves: open_save_load(2),
+        ..Default::default()
+    };
+    tree.saves.files[1].screenshot = "Slot_1/screen.dds".into();
+    let path = "SaveLoad.SaveFileWithLoadedMetaData";
+    assert_eq!(tree.get(path), None);
+    let mut walks = vec![tree.walk(path)];
+    for n in [1, 1, 0] {
+        tree.saves.highlight(n, false);
+        assert_eq!(tree.get(path), Some(n.to_string()));
+        walks.push(tree.walk(path));
+        assert_ne!(walks[walks.len() - 1], walks[walks.len() - 2]);
+    }
+    tree.saves.highlight(1, false);
+    assert_eq!(tree.saves.highlighted.as_ref().unwrap().picture, "Slot_1/screen.dds");
+    tree.saves.highlight(1, true);
+    assert_eq!(tree.saves.highlighted.as_ref().unwrap().picture, "");
 }

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import tempfile
 import unittest
 import zipfile
@@ -10,55 +11,79 @@ from pathlib import Path
 
 import install_controller_ui as tool
 
+ROOT = "DAO Xbox 360 - Original UI Resources/"
+BASE = ROOT + "Base/guiexport/files/"
+AWAKENING = ROOT + "DLC/DAO_PRC_EP_1/core/data/guiexport/files/"
+
+
+def resources() -> dict[str, bytes]:
+    """The resources cut down to a file of each kind, each holding its own path."""
+    names = [BASE + f"{stem}.gfx" for stem in (*tool.MOVIES, *tool.HUD_MOVIES, "chargen", "quickbar")]
+    names += [BASE + n for n in ("atl_shared_dxt5_dat.xml", "atl_shared_dxt5_00.xds", "SHA256.txt")]
+    names += [AWAKENING + n for n in ("ep1_chargen.gfx", "ep1_crafting.gfx", "ep1_abilities.gfx")]
+    names += [AWAKENING + n for n in ("atl_ep1_charge_dxt5_00.xds", "atl_ep1_skills_dxt5_00.xds")]
+    names += [ROOT + "Base/gui/files/ach_elite.xds", ROOT + "Base/guiexport/guiexport.erf"]
+    return {name: name.encode() for name in names}
+
 
 class InstallControllerUiTests(unittest.TestCase):
-    def test_install_from_zip_filters_dlls_and_uninstalls(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            archive = root / "ferelden_on_the_couch.zip"
-            override = root / "override"
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.override = self.root / "override"
+        self.installed = self.override / tool.SUBFOLDER_NAME
 
-            with zipfile.ZipFile(archive, "w") as zf:
-                zf.writestr("Ferelden/override/battlemenu.gfx", b"CFX_BM")
-                zf.writestr("Ferelden/override/radialquickbar.gfx", b"CFX_RQ")
-                zf.writestr("Ferelden/override/gp_inventory.gfx", b"CFX_INV")
-                zf.writestr("Ferelden/override/atl_daogp_dxt5_00.dds", b"DDS ")
-                zf.writestr("Ferelden/override/atl_daogp_dxt5_dat.xml", b"<atlas/>")
-                zf.writestr("Ferelden/override/daogamepad_en-us.tlk", b"TLK ")
-                zf.writestr("Ferelden/bin_ship/dinput8.dll", b"MZ")
-                zf.writestr("Ferelden/bin_ship/DAOGamepad.asi", b"MZ")
-                zf.writestr("Ferelden/README.txt", b"docs")
-                zf.writestr("__MACOSX/._battlemenu.gfx", b"junk")
+    def zip(self, files: dict[str, bytes]) -> str:
+        path = self.root / "resources.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            for name, data in files.items():
+                archive.writestr(name, data)
+        return str(path)
 
-            rc = tool.main([str(archive), "--dest", str(override)])
-            self.assertEqual(rc, 0)
+    def names(self) -> set[str]:
+        return {p.name for p in self.installed.iterdir()}
 
-            installed = override / tool.SUBFOLDER_NAME
-            names = sorted(p.name for p in installed.iterdir())
-            self.assertEqual(
-                names,
-                [
-                    "atl_daogp_dxt5_00.dds",
-                    "atl_daogp_dxt5_dat.xml",
-                    "battlemenu.gfx",
-                    "daogamepad_en-us.tlk",
-                    "gp_inventory.gfx",
-                    "radialquickbar.gfx",
-                ],
-            )
+    def test_installs_unchanged_files_under_names_no_pc_file_has(self) -> None:
+        self.assertEqual(tool.main([self.zip(resources()), "--dest", str(self.override)]), 0)
+        self.assertEqual(self.names(), tool.required_names() | {"gp_ep1_charge_dxt5_00.xds"})
+        for name, source in {
+            "gp_inventory.gfx": BASE + "inventory.gfx",
+            "battlemenu.gfx": BASE + "battlemenu.gfx",
+            "gp_shared_dxt5_00.xds": BASE + "atl_shared_dxt5_00.xds",
+            "gp_chargen.gfx": AWAKENING + "ep1_chargen.gfx",
+        }.items():
+            self.assertEqual((self.installed / name).read_bytes(), source.encode())
+        # The PC game loads every .xml whose name holds one of these.
+        self.assertFalse([n for n in self.names() if "atl_" in n or "ats_" in n])
 
-            rc = tool.main(["--uninstall", "--dest", str(override)])
-            self.assertEqual(rc, 0)
-            self.assertFalse(installed.exists())
+    def test_a_folder_installs_the_same_files(self) -> None:
+        for name, data in resources().items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        self.assertEqual(tool.main([str(self.root / ROOT), "--dest", str(self.override)]), 0)
+        self.assertEqual(self.names(), tool.required_names() | {"gp_ep1_charge_dxt5_00.xds"})
 
-    def test_rejects_archive_missing_required_markers(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            src = root / "incomplete"
-            src.mkdir()
-            (src / "gp_inventory.gfx").write_bytes(b"CFX")
-            rc = tool.main([str(src), "--dest", str(root / "override")])
-            self.assertEqual(rc, 1)
+    def test_uninstall_removes_only_its_own_folder(self) -> None:
+        self.assertEqual(tool.main([self.zip(resources()), "--dest", str(self.override)]), 0)
+        (self.override / "another_mod").mkdir()
+        self.assertEqual(tool.main(["--uninstall", "--dest", str(self.override)]), 0)
+        self.assertEqual([p.name for p in self.override.iterdir()], ["another_mod"])
+
+    def test_refuses_other_files_and_writes_nothing(self) -> None:
+        incomplete = resources()
+        del incomplete[BASE + "store.gfx"]
+        for files in (incomplete, {"Ferelden/override/battlemenu.gfx": b"", "Ferelden/override/gp_store.gfx": b""}):
+            self.assertEqual(tool.main([self.zip(files), "--dest", str(self.override)]), 1)
+            self.assertFalse(self.override.exists())
+
+    def test_every_movie_is_one_paragon_opens(self) -> None:
+        core = Path(__file__).parent.parent / "crates/paragon-core/src/gui/controller.rs"
+        body = core.read_text(encoding="utf-8").split("pub fn console_movie_stem", 1)[1].split("\n}\n", 1)[0]
+        opened = {f"{stem}.gfx" for stem in re.findall(r'"((?:gp_)?\w+)"', body)}
+        movies = {n for n in tool.required_names() if n.endswith(".gfx")}
+        self.assertEqual(movies - opened, set())
 
 
 if __name__ == "__main__":

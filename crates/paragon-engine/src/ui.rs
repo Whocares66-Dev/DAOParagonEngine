@@ -73,6 +73,8 @@ pub mod store;
 #[cfg(feature = "gui")]
 pub mod tactics;
 #[cfg(feature = "gui")]
+pub mod text_entry;
+#[cfg(feature = "gui")]
 pub mod tutorials;
 #[cfg(feature = "gui")]
 pub mod ui_scale;

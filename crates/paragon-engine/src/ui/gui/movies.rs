@@ -115,7 +115,17 @@ impl MovieCache {
         }
     }
 
-    pub(super) fn fresh_atlases(&self, index: &Arc<paragon_assets::Index>) -> Atlases {
+    /// The pictures of the movie `stem`: a console movie's are the console's first.
+    pub(super) fn movie_atlases(&self, index: &Arc<paragon_assets::Index>, stem: &str) -> Atlases {
+        let atlases = self.fresh_atlases(index);
+        if is_console_movie_stem(stem) {
+            atlases.for_console()
+        } else {
+            atlases
+        }
+    }
+
+    fn fresh_atlases(&self, index: &Arc<paragon_assets::Index>) -> Atlases {
         let mut state = self.0.state.lock().unwrap();
         Self::sync_overlay(index, &mut state);
         state.atlases.get_or_insert_with(|| Atlases::new(index.clone())).fresh()
@@ -249,10 +259,10 @@ impl MovieCache {
         let resolved = Self::resolve_movie_file(index, file);
         self.kept_movie_for(Some(index), &resolved, || {
             let _phase = paragon_assets::profile::phase("gui to_swf");
-            let mut at = self.fresh_atlases(index);
+            let stem = resolved.rsplit_once('.').map_or(resolved.as_str(), |(s, _)| s);
+            let mut at = self.movie_atlases(index, stem);
             let bytes = index.read(&resolved).map_err(|e| e.to_string())?;
             let (mut swf, report) = gfx::to_swf(&bytes, &mut |n| at.image(n))?;
-            let stem = resolved.rsplit_once('.').map_or(resolved.as_str(), |(s, _)| s);
             // Inline non-font `ImportAssets` libraries (e.g. `gp_abilities.gfx` importing `BM_ButtonSet` from
             // `BattleMenu.swf`): Ruffle's `load_import_assets` only preloads one pass and aborts before `ExportAssets`
             // if the imported library itself has an `ImportAssets` tag (`gfxfontlib.swf`), leaving imported IDs
@@ -275,13 +285,11 @@ impl MovieCache {
             {
                 swf = patched;
             }
-            if stem.eq_ignore_ascii_case("gp_inventory") {
-                if let Some(patched) = paragon_gui::patch::disable_stagger_initial_load(&swf) {
-                    swf = patched;
-                }
-                if let Some(patched) = paragon_gui::patch::fix_gp_inventory_category_icons(&swf) {
-                    swf = patched;
-                }
+            if stem.eq_ignore_ascii_case("gp_inventory")
+                && let Some(patched) = paragon_gui::patch::disable_stagger_initial_load(&swf)
+                    .and_then(|swf| paragon_gui::inventory_movie::open_list_on_its_tab(&swf))
+            {
+                swf = patched;
             }
             // Console `gp_abilities`/`gp_levelup` dim unlearned icons with a 75% black quad (`#000000`) that visibly
             // darkens during fade-in; PC `abilities`/`levelup` use a 60% parchment wash (`#D7C58C`) and must keep it.
@@ -331,7 +339,7 @@ impl MovieCache {
                 let patched = if stem.eq_ignore_ascii_case("prccontentmanager") {
                     paragon_gui::content_movie::patch_content_manager_with_labels(&swf, labels)
                 } else {
-                    paragon_gui::content_movie::patch_console_content_manager_with_labels(&swf, labels)
+                    paragon_gui::content_movie::patch_console_content_manager(&swf, labels)
                 };
                 if let Some(patched) = patched {
                     swf = patched;
@@ -731,12 +739,22 @@ pub(super) struct DormantVariant {
     pub(super) had_gamepad_listener: bool,
 }
 
-/// Whether `stem` is a Console / Ferelden on the Couch movie (`gp_*`, `radialquickbar`, `battlemenu`), which already
+/// Whether `stem` is a console movie (`gp_*`, `radialquickbar`, `battlemenu`), which already
 /// uses large 18pt TV-sized fonts and therefore stays at `1.0x` regardless of PC [`UiFontScale`].
 pub(in crate::ui::gui) fn is_console_movie_stem(stem: &str) -> bool {
     stem.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("gp_"))
         || stem.eq_ignore_ascii_case("radialquickbar")
         || stem.eq_ignore_ascii_case("battlemenu")
+}
+
+/// The scale movie `stem` is drawn at in `view`: a console movie fills its own 1280×720 screen, a PC one follows the
+/// player's UI scale.
+pub(in crate::ui::gui) fn movie_scale(stem: &str, ui_scale: paragon_plugin::gui::UiScale, view: (u32, u32)) -> f64 {
+    if is_console_movie_stem(stem) {
+        paragon_gui::scale::console_ui_scale(view)
+    } else {
+        ui_scale.factor_for(view)
+    }
 }
 
 /// Whether `name` is a persistent HUD/overlay movie whose alternate input-mode variant stays warm while inactive.
@@ -1788,8 +1806,8 @@ mod tests {
         }
     }
 
-    /// When console `.gfx` movies (`battlemenu`, `radialquickbar`, `gp_*`) are present in the install/override
-    /// folder, every movie converts cleanly to SWF and resolves its `atl_gp*` atlas textures.
+    /// Every console movie installed (`tools/install_controller_ui.py`) converts to SWF, and finds its pictures in the
+    /// console's atlases or the PC's.
     #[test]
     fn console_movies_convert_when_installed() {
         let Some(install) = crate::test_support::install() else {
@@ -1799,7 +1817,6 @@ mod tests {
             return;
         }
         let cache = MovieCache::default();
-        let mut atlases = cache.fresh_atlases(&install);
         for file in [
             "battlemenu.gfx",
             "radialquickbar.gfx",
@@ -1839,6 +1856,7 @@ mod tests {
             assert!(swf.len() > 16, "{file}: empty converted SWF");
 
             let raw = install.read(file).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let mut atlases = cache.movie_atlases(&install, file.trim_end_matches(".gfx"));
             let (_, report) = gfx::to_swf(&raw, &mut |name| atlases.image(name))
                 .unwrap_or_else(|e| panic!("{file}: to_swf failed: {e}"));
             assert!(

@@ -186,6 +186,21 @@ pub struct ScriptRead {
     pub plot_assist: i32,
 }
 
+/// Where an option of the console's `AudioVideoOptions` is kept: its options screen has one Audio/Video tab
+/// (`OPTION_GROUP_AUDIOVIDEO`, optionsmenu.gfx) for what `CClientOptions::CClientOptions` (0x005E7DD0) files on the PC in
+/// three groups. Any other option is kept under its own name.
+fn kept_name(option: &str) -> std::borrow::Cow<'_, str> {
+    let Some(key) = option.strip_prefix("AudioVideoOptions.") else {
+        return option.into();
+    };
+    let group = match key {
+        "SubtitlesLevel" => "GameOptions",
+        "Gamma" => "VideoOptions",
+        _ => "AudioOptions",
+    };
+    format!("{group}.{key}").into()
+}
+
 /// An option's text in a set of values: the set's, else the start value.
 fn option_text<'a>(values: &'a Values, option: &str) -> Option<&'a str> {
     values
@@ -329,7 +344,8 @@ impl Options {
     /// `SetClientOptionMessage <option> <value>`. A choice from a list (`SCREEN_RES_INDEX`, `ANTIALIAS_INDEX`) is held
     /// as the screen's value, and made the options by OK (`apply_video_selections`).
     pub fn set(&mut self, option: &str, value: &str) {
-        self.values.insert(option.to_owned(), value.trim().to_owned());
+        self.values
+            .insert(kept_name(option).into_owned(), value.trim().to_owned());
     }
 
     /// The screen's show (`GUIOptions::OnShow` 0x0072EBE0): the live values copied into the backup that a close puts
@@ -367,6 +383,14 @@ impl Options {
         // pending `ScreenResIndex` / `AntialiasIndex` selections do not remain stale or override restored defaults.
         if group == 4 {
             self.build_resolution_choices();
+        }
+    }
+
+    /// The subtitles' start value, for Restore Defaults of the console's Audio/Video tab, which has them: the PC's are of
+    /// the Game tab ([`Self::restore`] 0).
+    pub fn restore_subtitles(&mut self) {
+        if let Some((_, option, value)) = DEFAULTS.iter().find(|d| d.1 == SUBTITLES_LEVEL) {
+            self.values.insert((*option).to_owned(), (*value).to_owned());
         }
     }
 

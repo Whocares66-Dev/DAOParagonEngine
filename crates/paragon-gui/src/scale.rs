@@ -9,6 +9,8 @@
 //! 1707×960 at 16:9, matching 1.5× at 1440p and 2.25× at 4K) while guaranteeing the resulting virtual stage is never
 //! narrower than [`MIN_STAGE_WIDTH`] (1024) or shorter than [`MIN_STAGE_HEIGHT`] (768), so full-screen menus never
 //! clip regardless of aspect ratio or user scale preference.
+//!
+//! The console's movies are authored for the whole of a 1280×720 screen instead: [`console_ui_scale`] fits that.
 
 /// Minimum Scaleform stage width (in stage pixels) required so full-screen menus never clip horizontally.
 pub const MIN_STAGE_WIDTH: f64 = 1024.0;
@@ -52,6 +54,18 @@ pub fn auto_ui_scale(size: (u32, u32), user_scale: f64) -> f64 {
     (base * user_scale.clamp(0.5, 2.0)).min(max_fit).max(0.1)
 }
 
+/// The screen the console's movies are authored for, in stage pixels (their header's stage).
+pub const CONSOLE_STAGE: (f64, f64) = (1280.0, 720.0);
+
+/// Scale factor of a console movie for a physical viewport `size`: the largest at which [`CONSOLE_STAGE`] fits, so a
+/// 16:9 view is exactly the console's screen. No user scale applies: their panels and shading are drawn from edge to
+/// edge of that stage and stop short of the edges of a larger one (conversation.gfx's `ResponseBg_mc` is 1280 wide,
+/// and its subtitle's backing starts `sm_rSafeZone.y` above the text).
+pub fn console_ui_scale(size: (u32, u32)) -> f64 {
+    let (w, h) = (f64::from(size.0.max(1)), f64::from(size.1.max(1)));
+    (w / CONSOLE_STAGE.0).min(h / CONSOLE_STAGE.1).max(0.1)
+}
+
 /// Effective virtual stage size (`Stage.width`, `Stage.height`) in stage pixels for a physical viewport `size` rendered
 /// at `scale_factor`.
 pub fn ui_stage_size(size: (u32, u32), scale_factor: f64) -> (u32, u32) {
@@ -86,6 +100,19 @@ mod tests {
             let scale = auto_ui_scale(view, user);
             assert!((scale - expected_scale).abs() < 1e-6, "{view:?} at {user} gave {scale}");
             assert_eq!(ui_stage_size(view, scale), stage, "{view:?} at {user}");
+        }
+    }
+
+    #[test]
+    fn console_movies_have_the_consoles_screen_or_more_on_one_axis() {
+        for (view, stage) in [
+            ((1280, 720), (1280, 720)),
+            ((1920, 1080), (1280, 720)),
+            ((3840, 2160), (1280, 720)),
+            ((3440, 1440), (1720, 720)),
+            ((1024, 768), (1280, 960)),
+        ] {
+            assert_eq!(ui_stage_size(view, console_ui_scale(view)), stage, "{view:?}");
         }
     }
 }

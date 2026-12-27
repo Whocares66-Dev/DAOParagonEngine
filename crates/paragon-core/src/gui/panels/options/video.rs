@@ -1,4 +1,4 @@
-use super::{Options, option_text};
+use super::{Options, kept_name, option_text};
 use crate::gui::panels::openers::index;
 use paragon_types::display::{MIN_RESOLUTION, PRESET_RESOLUTIONS, format_resolution, resolution_choices};
 
@@ -318,7 +318,7 @@ impl Options {
             }
             [ANTIALIAS_INDEX] => Some(self.antialias_choice_index()),
             ["AntialiasList", n] => self.samples().get(index(n)?).map(ToString::to_string),
-            [section, key] => self.text(&format!("{section}.{key}")).map(str::to_owned),
+            [section, key] => self.text(&kept_name(&format!("{section}.{key}"))).map(str::to_owned),
             _ => None,
         }
     }

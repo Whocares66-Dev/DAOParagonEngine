@@ -31,6 +31,7 @@ pub mod script_commands;
 pub mod sound;
 pub mod system;
 pub mod target_cycle;
+pub mod text_entry;
 pub mod tokens;
 pub mod tree;
 pub mod views;

@@ -427,6 +427,30 @@ impl ContentManager {
         }
     }
 
+    /// The entry the console's download screen names in `EmbeddedContentManager.PurchasePRC`, by its `OfferId`: its
+    /// index in the list shown, and whether it is now to be on.
+    pub fn console_choice(&self, offer: &str) -> Option<(usize, bool)> {
+        let index = self.active_list().iter().position(|e| e.uid == offer)?;
+        Some((index, !self.active_list()[index].status))
+    }
+
+    /// A path below `EmbeddedContentManager`, which the console's download screen (prccontentmanager.gfx) reads its
+    /// store's offers from. The exe has none of it and there is no store: `ContentList` is the list shown
+    /// ([`Self::active_tab`]), `OfferId` its entry's own id, and no entry is `Installed` or `Owned`, which would turn
+    /// its button off.
+    pub fn get_embedded(&self, rest: &[&str]) -> Option<String> {
+        use super::openers::index;
+        let ["ContentList", n, member] = rest else {
+            return None;
+        };
+        let entry = self.active_list().get(index(n)?)?;
+        match *member {
+            "OfferId" => Some(entry.uid.clone()),
+            "Installed" | "Owned" => Some("0".into()),
+            member => entry.get(member),
+        }
+    }
+
     /// Toggles a Paragon mod entry's UI status in place and returns its mod folder ID.
     pub fn set_paragon_mod_enabled(&mut self, index: usize, enabled: bool) -> Option<String> {
         let entry = self.paragon_mods.get_mut(index)?;
@@ -505,6 +529,9 @@ impl ContentManager {
 
     /// How many members a list below `ContentManager` has (`GetNumMembers`).
     pub fn count(&self, path: &str) -> Option<usize> {
+        if path == "EmbeddedContentManager.ContentList" {
+            return Some(self.active_list().len());
+        }
         match path.strip_prefix("ContentManager.")? {
             "PRCInstalledContentList" => Some(self.active_list().len()),
             "PRCOffersList" => Some(self.offers.len()),
@@ -526,6 +553,29 @@ mod tests {
             enabled: true,
             ..AddInRecord::default()
         }
+    }
+
+    /// The console's download screen reads the list shown as offers, and names the one chosen by its id.
+    #[test]
+    fn the_consoles_download_screen_lists_what_is_installed() {
+        let mut cm = ContentManager::default();
+        let off = AddInRecord {
+            enabled: false,
+            ..record("DAO_PRC_LEL", "Leliana's Song")
+        };
+        cm.update_installed_content_list(&[record("DAO_PRC_CP_1", "The Stone Prisoner"), off]);
+        assert_eq!(cm.count("EmbeddedContentManager.ContentList"), Some(2));
+        let read = |n: &str, name: &str| cm.get_embedded(&["ContentList", n, name]);
+        let ids: Vec<String> = ["0", "1"].iter().filter_map(|n| read(n, "OfferId")).collect();
+        for (n, on) in [("0", "1"), ("1", "0")] {
+            assert_eq!(read(n, "Title"), cm.active_list()[usize::from(n == "1")].get("Title"));
+            assert_eq!(read(n, "Status").as_deref(), Some(on));
+            assert_eq!(read(n, "Owned").as_deref(), Some("0"), "its button stays on");
+        }
+        assert_eq!(read("2", "OfferId"), None);
+        assert_eq!(cm.console_choice(&ids[0]), Some((0, false)));
+        assert_eq!(cm.console_choice(&ids[1]), Some((1, true)));
+        assert_eq!(cm.console_choice("OFFER_UNKNOWN"), None);
     }
 
     /// `ContentManager::ContentManager` (0x004AE9B0) makes the journal's three groups open, the wallet -2, the price

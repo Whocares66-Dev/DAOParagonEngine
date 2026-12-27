@@ -124,6 +124,7 @@ fn collect_input(
     mut remote: ResMut<GuiInput>,
     taken: Res<GuiTaken>,
     console: Option<Res<crate::ui::console::DeveloperConsoleState>>,
+    controller: Option<Res<crate::input::controller::ControllerState>>,
 ) -> WindowInput {
     // The game's input's messages for the interface's cursor, in the order its mouse records made them: the swap of
     // `SwapMouseButtons` and the double click's 200 ms are its own (`RawInputWin32::ReadMouse` 0x0087FF40).
@@ -145,9 +146,9 @@ fn collect_input(
     let remote_focus = remote.at_window();
     // The raw input `SendKeysAndText` 0x00514C90 reads: the typed characters (the keys' text, an input method's
     // commits, a test's typing) and the key records, with the exact modifier state held at each event.
-    // While the developer console is open (or transitioning), still drain the readers so stale events never replay
-    // on close, without leaking keystrokes into Scaleform menus or text fields.
-    let console_suppresses_keys = console.is_some_and(|c| c.suppresses_gui_keys());
+    // While text is entered with the pad or the developer console is open (or transitioning), still drain the readers so
+    // stale events never replay on close, without leaking keystrokes into Scaleform menus or text fields.
+    let keys_taken = console.is_some_and(|c| c.suppresses_gui_keys()) || controller.is_some_and(|c| c.entering_text);
     let mut held = start_of_frame_modifiers(&streams.keyboard, raw.keys.clone().read(&streams.keys));
     let records = &mut keep.records;
     records.clear();
@@ -155,7 +156,7 @@ fn collect_input(
         if let Some(slot) = modifier_slot(k.key_code) {
             held[slot] = k.state.is_pressed();
         }
-        if console_suppresses_keys {
+        if keys_taken {
             continue;
         }
         if let Some(code) = vk_of(k.key_code) {
@@ -185,7 +186,7 @@ fn collect_input(
     ime_messages.clear();
     for event in raw.ime.read(&streams.ime) {
         use paragon_gui::ime;
-        if console_suppresses_keys {
+        if keys_taken {
             continue;
         }
         let message = |message, wparam, lparam| Message {

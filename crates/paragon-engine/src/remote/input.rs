@@ -11,6 +11,8 @@
 //!   pressed now and released after `seconds` (absent or 0: at the next frame, a tap); `action` "press" or "release"
 //!   instead holds or lets go without a timed release.
 //! - `button`: "Left", "Right" or "Middle", the same way (with `seconds` and `action`).
+//! - `pad` or `pads`: a controller's button or buttons by Bevy's GamepadButton names ("South", "DPadUp",
+//!   "LeftTrigger2", "Start"), the same way, on a controller of the remote's own that its first button connects.
 //! - `motion`: [dx, dy] of the mouse (the raw motion the camera's orbit reads), spread evenly over `frames` (default
 //!   1).
 //! - `wheel`: notches (positive away from the player: in toward the close view), as lines.
@@ -30,6 +32,7 @@ use crate::remote::{bad, float3, param, param_f64, param_str, param_u64};
 use crate::ui::gui::remote_hooks::GuiInput;
 use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonState;
+use bevy::input::gamepad::{Gamepad, GamepadButton, RawGamepadButtonChangedEvent, RawGamepadEvent};
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::mouse::{MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::input::touch::TouchPhase;
@@ -47,12 +50,15 @@ pub struct PendingInput {
     /// pick reads the cursor's place of the frame before, so a click sent with its cursor acted where the cursor had
     /// been.
     presses: Vec<(MouseButton, Option<f64>)>,
+    /// The remote's own controller, once one of its buttons was asked for.
+    pad: Option<Entity>,
 }
 
 #[derive(Clone, Copy)]
 enum Release {
     Key(KeyCode),
     Button(MouseButton),
+    Pad(GamepadButton),
 }
 
 /// A key by its KeyCode name.
@@ -124,6 +130,37 @@ fn button(name: &str) -> Option<MouseButton> {
     }
 }
 
+/// A controller's button by its GamepadButton name.
+fn pad_button(name: &str) -> Option<GamepadButton> {
+    use GamepadButton::*;
+    [
+        South,
+        East,
+        North,
+        West,
+        LeftTrigger,
+        LeftTrigger2,
+        RightTrigger,
+        RightTrigger2,
+        Select,
+        Start,
+        LeftThumb,
+        RightThumb,
+        DPadUp,
+        DPadDown,
+        DPadLeft,
+        DPadRight,
+    ]
+    .into_iter()
+    .find(|b| format!("{b:?}") == name)
+}
+
+/// The change of a button of the remote's controller, as the system's controllers' changes come.
+fn pad_message(gamepad: Entity, button: GamepadButton, state: ButtonState) -> RawGamepadEvent {
+    let value = if state.is_pressed() { 1.0 } else { 0.0 };
+    RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(gamepad, button, value))
+}
+
 fn key_message(window: Entity, code: KeyCode, name: &str, state: ButtonState, shift: bool) -> KeyboardInput {
     // The key's logical value: its character for a letter or digit (with its text when pressed), else unidentified
     // (Paragon reads the key codes; the interface's text fields read the text). A letter is a capital while a Shift is
@@ -173,6 +210,7 @@ pub(super) struct InputMessages<'w> {
     buttons: MessageWriter<'w, MouseButtonInput>,
     cursor: MessageWriter<'w, CursorMoved>,
     wheel: MessageWriter<'w, MouseWheel>,
+    pads: MessageWriter<'w, RawGamepadEvent>,
 }
 
 /// `paragon/input`: see the module's head.
@@ -184,7 +222,7 @@ pub(super) fn input(
     keys: Option<Res<ButtonInput<KeyCode>>>,
     mut messages: InputMessages,
     #[cfg(feature = "gui")] mut gui: Option<ResMut<GuiInput>>,
-    #[cfg(feature = "gui")] mut commands: Commands,
+    mut commands: Commands,
 ) -> BrpResult {
     let params = params.as_ref();
     let get = |name: &str| param(params, name);
@@ -276,6 +314,25 @@ pub(super) fn input(
         done.push(json!({ "button": name, "action": action, "seconds": seconds }));
     }
 
+    let pads = get("pads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str);
+    for name in param_str(params, "pad").into_iter().chain(pads) {
+        let button = pad_button(name).ok_or_else(|| bad(format!("unknown controller button {name}")))?;
+        let gamepad = *pending.pad.get_or_insert_with(|| {
+            commands
+                .spawn((Gamepad::default(), Name::new("Remote controller")))
+                .id()
+        });
+        messages.pads.write(pad_message(gamepad, button, state));
+        if action == "tap" {
+            pending.releases.push((now + seconds, Release::Pad(button)));
+        }
+        done.push(json!({ "pad": name, "action": action, "seconds": seconds }));
+    }
+
     if let Some(motion @ Value::Array(_)) = get("motion") {
         let Some([x, y, _]) = float3(Some(motion)) else {
             return Err(bad("motion: [dx, dy]"));
@@ -305,7 +362,9 @@ pub(super) fn input(
         commands.insert_resource(made);
     }
     if done.is_empty() {
-        return Err(bad("nothing to send: cursor, key, keys, button, motion or wheel"));
+        return Err(bad(
+            "nothing to send: cursor, key, keys, button, pad, pads, motion or wheel",
+        ));
     }
     Ok(json!({ "sent": done }))
 }
@@ -320,6 +379,7 @@ pub fn drain_input(
     mut buttons: MessageWriter<MouseButtonInput>,
     mut motion: MessageWriter<MouseMotion>,
     mut records: MessageWriter<WindowEvent>,
+    mut pads: MessageWriter<RawGamepadEvent>,
 ) {
     let Ok(window) = windows.single() else { return };
     let now = time.elapsed_secs_f64();
@@ -348,6 +408,11 @@ pub fn drain_input(
                     window,
                 };
                 send(&mut records, &mut buttons, button);
+            }
+            Release::Pad(button) => {
+                if let Some(gamepad) = pending.pad {
+                    pads.write(pad_message(gamepad, button, ButtonState::Released));
+                }
             }
         }
         false
@@ -388,6 +453,9 @@ mod tests {
         assert_eq!(key_code("F13"), None);
         assert_eq!(key_code("Space"), Some(KeyCode::Space));
         assert_eq!(key_code("Nonsense"), None);
+        assert_eq!(pad_button("DPadUp"), Some(GamepadButton::DPadUp));
+        assert_eq!(pad_button("LeftTrigger2"), Some(GamepadButton::LeftTrigger2));
+        assert_eq!(pad_button("A"), None);
     }
 
     #[test]
@@ -400,7 +468,8 @@ mod tests {
             .add_message::<KeyboardInput>()
             .add_message::<MouseButtonInput>()
             .add_message::<MouseMotion>()
-            .add_message::<MouseWheel>();
+            .add_message::<MouseWheel>()
+            .add_message::<RawGamepadEvent>();
         let world = app.world_mut();
         world.spawn((Window::default(), PrimaryWindow));
         world
@@ -442,6 +511,7 @@ mod tests {
             .add_message::<MouseButtonInput>()
             .add_message::<MouseMotion>()
             .add_message::<MouseWheel>()
+            .add_message::<RawGamepadEvent>()
             .add_message::<WindowFocused>();
         let window = Window { focused, ..default() };
         let window = app.world_mut().spawn((window, PrimaryWindow)).id();
@@ -459,6 +529,7 @@ mod tests {
             json!({ "key": "KeyW" }),
             json!({ "motion": [4, 2], "frames": 2 }),
             json!({ "wheel": 1 }),
+            json!({ "pad": "South" }),
             json!({ "cursor": [640, 360], "keys": ["KeyA", "Space"], "button": "Left", "motion": [1, 1], "wheel": -1 }),
         ]
     }

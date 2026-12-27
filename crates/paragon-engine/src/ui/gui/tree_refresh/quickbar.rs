@@ -425,7 +425,7 @@ fn abi_base_label(install: &paragon_assets::Index, ability: i32) -> String {
         .unwrap_or_default()
 }
 
-/// Builds the dynamic slot list served under `GPRadial.Stats.QuickSlots.12..23` when `radialquickbar.gfx`
+/// Builds the dynamic slot list served as the character's `QuickSlots.12..23` when `radialquickbar.gfx`
 /// sends `GUI.RMUpdateAbilitiesMessage <category>`, classified directly from `abi_base.gda` and `bitm_base.gda`
 /// and evaluating `CanUseAbility` (`0x0071CE90`) / `CanUseItem` (`0x006AE8B0`) for every slot (including
 /// unbound abilities and consumables not bound to the 6-slot Battle Menu).

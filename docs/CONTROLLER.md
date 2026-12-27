@@ -4,57 +4,43 @@ Paragon includes built-in native controller support on Windows and macOS — sup
 
 ## How It Works
 
-- **Native controller backend:** Movement, analog camera control, proximity/D-Pad targeting, radial wheel logic, Battle Menu quickslots, dialogue/cutscene skipping, party picker controls, and Xbox/PlayStation button glyph detection are all implemented natively in Paragon. **No Windows `.dll`, `.asi` loader, or Steam Input wrapper is required.**
-- **Console UI assets (recommended):** *Dragon Age: Origins* on PC did not ship the Xbox 360 / PS3 Scaleform `.gfx` interface screens. To get the full console HUD (Battle Menu, LT Radial Wheel, floating target capsules) and controller-native menus (Inventory, Character Record, Skills & Spells, Journal, Area/World Map, Tactics, Store, Party Picker, Character Creation & Import, Save/Load, Options, Dialogue), install the UI asset files from **[Ferelden on the Couch](https://www.nexusmods.com/dragonage/mods/7113)** into your Dragon Age `override` folder.
+- **Native controller backend:** Movement, analog camera control, proximity/D-Pad targeting, radial wheel logic, Battle Menu quickslots, dialogue/cutscene skipping, party picker controls, text entry, and Xbox/PlayStation button glyph detection are all implemented natively in Paragon.
+- **Console UI files (recommended):** The PC release of *Dragon Age: Origins* does not include the console interface: the Battle Menu, the LT Radial Wheel, the floating target capsules, and the controller-native menus (Inventory, Character Record, Skills & Spells, Journal, Area/World Map, Tactics, Store, Party Picker, Character Creation & Import, Save/Load, Options, Dialogue). Paragon plays the Xbox 360 game's own files, unmodified, once they are in your Dragon Age `override` folder.
 - **Hot-switching:** Pressing any controller button or moving a stick switches automatically to Controller mode (hiding the mouse cursor and switching to the console UI). Moving the mouse or pressing any keyboard key switches right back to Keyboard & Mouse mode.
 
 ---
 
 ## Setting Up the Console UI
 
-### 1. Download Ferelden on the Couch
+### 1. Download the Console UI Files
 
-Download the main archive of **[Ferelden on the Couch](https://www.nexusmods.com/dragonage/mods/7113)** from Nexus Mods.
+Download **DAO Xbox 360 - Original UI Resources** from the Files tab of [Nexus Mods #7113](https://www.nexusmods.com/dragonage/mods/7113?tab=files).
 
-> Paragon only needs the console UI asset files (`.gfx`, `.dds`, `_dat.xml`, and `.tlk`) from the archive. You do **not** need its Windows `.dll` / `.asi` plugin files or any ASI loader.
+### 2. Install Them
 
-### 2. Extract into `packages/core/override`
-
-#### Option A: Helper Script (Recommended)
-
-Run `tools/install_controller_ui.py` (Python 3, no external dependencies for `.zip`; uses `7z`/`bsdtar` if installed for `.7z`/`.rar`, or accepts an already-extracted folder):
+Run `tools/install_controller_ui.py` (Python 3) on the downloaded `.zip`, or on the folder extracted from it:
 
 **Windows (PowerShell):**
 
 ```powershell
-python .\tools\install_controller_ui.py "$HOME\Downloads\Ferelden on the Couch*.zip"
+python .\tools\install_controller_ui.py "$HOME\Downloads\DAO Xbox 360 Original UI Resources.zip"
 ```
 
-**macOS:**
+**macOS / Linux:**
 
 ```bash
-python3 ./tools/install_controller_ui.py ~/Downloads/ferelden-on-the-couch.zip
+python3 ./tools/install_controller_ui.py ~/Downloads/"DAO Xbox 360 Original UI Resources.zip"
 ```
 
-The script automatically locates your `Documents/BioWare/Dragon Age/packages/core/override/` folder, copies only the required UI assets into a clean `ferelden_on_the_couch/` subfolder, skips Windows DLL/ASI files, and verifies that the required movies are present.
+The script copies the files Paragon uses into `vanilla_console_ui/` in your `Documents/BioWare/Dragon Age/packages/core/override/` folder. It gives most of them a `gp_` name, since the console's `inventory.gfx` would otherwise replace the PC's.
+
+If your `override` folder has a `ferelden_on_the_couch` folder from an earlier version of this guide, delete it.
 
 Useful flags:
 
-- `--dest <path>` — install into a custom `override` directory
-- `--dry-run` — preview which files would be copied without writing anything
-- `--uninstall` — cleanly remove the `ferelden_on_the_couch/` subfolder
-
-#### Option B: Manual Installation
-
-1. Extract the downloaded archive to a temporary folder.
-2. Create a subfolder named `ferelden_on_the_couch` inside your Dragon Age `override` directory:
-   - **Windows:** `Documents\BioWare\Dragon Age\packages\core\override\ferelden_on_the_couch\`
-   - **macOS:** `~/Documents/BioWare/Dragon Age/packages/core/override/ferelden_on_the_couch/`
-3. Copy all console UI asset files from the archive into that folder:
-   - `battlemenu.gfx`, `radialquickbar.gfx`, and all `gp_*.gfx` files
-   - All `atl_daogp*` / `atl_gp*` texture atlases (`.dds` and `_dat.xml`) and `daogp_*.dds` icons
-   - Console string tables (`daogamepad_*.tlk`)
-4. Do **not** copy `.dll`, `.asi`, `.exe`, or `.ini` files from the mod.
+- `--dest <path>`: install into a custom `override` directory
+- `--dry-run`: preview which files would be copied without writing anything
+- `--uninstall`: remove the `vanilla_console_ui/` folder
 
 ### 3. Launch and Play
 
@@ -91,6 +77,9 @@ Button labels below are shown as **Xbox / PlayStation**.
 - **D-Pad Down (Tactical Camera Toggle):** Vanilla console releases did not include PC's overhead tactical camera. Paragon maps **D-Pad Down** to toggle between overhead tactical view and over-the-shoulder view (with **LB / RB** smoothly panning to each party member without rotating while in tactical view).
 - **Right Stick Click / R3 (Reset Camera):** Smoothly eases the camera behind your controlled character so you can recenter at any time with a single click.
 
+- **Options:** The Audio/Video tab adds the PC's display and graphics settings and Paragon's FPS limit, and a Paragon tab takes the place of the Online one.
+- **Downloadable Content:** The screen lists the content you have installed and turns it on and off.
+
 ### Menus, Dialogue, & Party Picker
 
 | Context | Input | Action |
@@ -98,6 +87,10 @@ Button labels below are shown as **Xbox / PlayStation**.
 | **Book Screens** | **LT / RT (L2 / R2)** | Cycle tabs (Journal, Map, Inventory, Character, Skills, Spells/Talents) |
 | **Book Screens** | **LB / RB (L1 / R1)** | Switch selected party member |
 | **Dialogue / Cutscenes** | **X or B / Square or Circle** | Skip dialogue line or cutscene |
+| **Text entry** | **A / Cross** | Type the chosen letter (or type on your keyboard) |
+| **Text entry** | **X / Square**, **Y / Triangle** | Delete, space |
+| **Text entry** | **LB / L1**, **RB / R1** | Capital, next set of letters |
+| **Text entry** | **Start / Options**, **B / Circle** | Confirm, cancel |
 | **Party Picker** | **Left Stick / D-Pad / LB / RB** | Cycle companions left/right across the stage |
 | **Party Picker** | **Right Stick** | Pan camera |
 | **Party Picker** | **A / Cross** | Add / remove highlighted companion |
@@ -122,7 +115,7 @@ Controller mode works automatically by default, and can be overridden with the `
 ## Troubleshooting
 
 - **Controller moves the character, but the UI stays in PC layout:**
-  Verify that `battlemenu.gfx` and `radialquickbar.gfx` are inside your `Documents/BioWare/Dragon Age/packages/core/override/` folder (or a subfolder such as `ferelden_on_the_couch/`).
+  Verify that `battlemenu.gfx` and `radialquickbar.gfx` are inside `Documents/BioWare/Dragon Age/packages/core/override/vanilla_console_ui/`.
 - **Wrong button prompts (Xbox icons on a PlayStation controller or vice versa):**
   Some third-party adapters report a PlayStation controller as an Xbox/XInput device. Set `PARAGON_CONTROLLER=ps` (or `PARAGON_CONTROLLER=xbox`) to force your preferred glyph set.
 - **Steam Input interfering with native controller input:**

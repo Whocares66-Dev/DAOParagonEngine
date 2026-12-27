@@ -146,6 +146,33 @@ mod tests {
             Screen::Inventory
         );
         assert_eq!(tree.get("GUI.SelectedBookPage").as_deref(), Some("8"));
+        // The loot window on the same screen is no page: `Container.DoAction` takes the pad only at -1.
+        tree.container = Some(Default::default());
+        assert_eq!(tree.get("GUI.SelectedBookPage").as_deref(), Some("-1"));
+        // Its Inventory button stands the inventory over it, a page again, and the inventory's B goes back to it.
+        let mut world = crate::world::World::default();
+        for can_add in [false, true] {
+            tree.container = Some(crate::gui::views::ContainerView {
+                id: 5,
+                can_add,
+                has_plot_items: true,
+                ..Default::default()
+            });
+            assert_eq!(tree.get("GUIInventory.ContainerHasPlotItems").as_deref(), Some("1"));
+            assert_eq!(tree.get("GUIInventory.ShowContainer").as_deref(), Some("1"));
+            assert!(tree.show_inventory_over_loot());
+            assert!(!tree.loot_window_up());
+            assert_eq!(tree.get("GUI.SelectedBookPage").as_deref(), Some("8"));
+            assert_eq!(tree.get("GUIInventory.ContainerHasPlotItems").as_deref(), Some("0"));
+            // Only a container that takes items is what the inventory's A puts them in.
+            let expected = if can_add { "1" } else { "0" };
+            assert_eq!(tree.get("GUIInventory.ShowContainer").as_deref(), Some(expected));
+            tree.handle_message_pop_gui_screen_message(&mut world);
+            assert!(tree.loot_window_up());
+            assert_eq!(tree.top(), Screen::Inventory);
+        }
+        tree.container = None;
+        assert!(!tree.show_inventory_over_loot(), "no loot window to stand over");
 
         // RT cycles right through gp_bookback NavBar: Inventory -> CharacterRecord -> Skills -> SpellsTalents -> Journal -> Map.
         let expected_right = [

@@ -112,6 +112,7 @@ impl Tree {
             // false`, so it shows its fifth tab, the available content, whatever the install holds (a string "0" equals
             // false in ActionScript and hid it, #569).
             "ContentManager" => with_tail(tail, |rest| self.content.get(rest)),
+            "EmbeddedContentManager" => with_tail(tail, |rest| self.content.get_embedded(rest)),
             // The manager's `Scaleform` token object holds two attributes, `EnableDebugMovie` (+0x190) and `Platform`
             // (+0x1A0, L"PC" stored at 0x00517BB3; DAOLib dev/GUI.md): no `IsMac`, so `GuiExternal::GetValue`
             // (0x0051EC60) finds nothing for `Scaleform.IsMac` and answers null, false to the movies (a string "0" is
@@ -177,7 +178,10 @@ impl Tree {
             // (0x00613D3E, attribute at 0x00613D42).
             ["ShowRawFormattingTags" | "QuickbarXMax"] => Some("0".into()),
             ["PS3EnterAssignedToX"] => Some("1".into()),
-            ["SignedIn" | "KeyboardCanceled"] => Some("0".into()),
+            // The console's player profile: its menus offer New Game, Load and the options' fourth tab only to a player
+            // signed in to one (mainmenu.gfx, saveload.gfx, optionsmenu.gfx). Here whoever plays is.
+            ["SignedIn"] => Some(u8::from(self.controller.console_ui_active()).to_string()),
+            ["KeyboardCanceled"] => Some("0".into()),
             ["RadialPage"] => Some(self.controller.radial_page.to_string()),
             ["PrevRadialPage"] => Some(u8::from(self.controller.has_prev_radial_page()).to_string()),
             ["NextRadialPage"] => Some(u8::from(self.controller.has_next_radial_page()).to_string()),

@@ -642,8 +642,7 @@ fn drive_movies(
         .get_resource::<paragon_plugin::gui::UiScale>()
         .copied()
         .unwrap_or_default();
-    let ui_scale_factor = ui_scale.factor_for(view);
-    let smooth_bitmaps = ui_scale.auto || (ui_scale_factor - 1.0).abs() > 1e-4;
+    let smooth_bitmaps = ui_scale.auto || (ui_scale.factor_for(view) - 1.0).abs() > 1e-4;
     let font_scale = world
         .get_resource::<paragon_plugin::gui::UiFontScale>()
         .copied()
@@ -862,7 +861,7 @@ fn drive_movies(
             let t = tree.lock();
             (
                 t.controller.console_ui_active(),
-                t.container.is_some(),
+                t.loot_window_up(),
                 t.controller.platform_name(),
                 t.top(),
                 t.popup,
@@ -1064,7 +1063,7 @@ fn drive_movies(
                     scaleform: scaleform.as_ref(),
                     gamepad: gamepad_bridge.as_ref(),
                     view,
-                    scale_factor: ui_scale_factor,
+                    ui_scale,
                     smooth_bitmaps,
                     font_scale,
                 };
@@ -1305,7 +1304,7 @@ fn drive_movies(
                     && let Some(texture) = lend
                         .with(|lent| {
                             let desired =
-                                crate::ui::portrait::scaled_figure_size(crate::ui::paperdoll::SIZE, ui_scale_factor);
+                                crate::ui::portrait::scaled_figure_size(crate::ui::paperdoll::SIZE, movie.scale);
                             lent.world
                                 .ecs()
                                 .get_resource::<crate::ui::paperdoll::FigureTarget>()
@@ -1327,13 +1326,14 @@ fn drive_movies(
                 }
             }
             // The window or UI scale changed: resize the view and re-run movie layouts immediately.
-            let scale_updated = (movie.scale - ui_scale_factor).abs() > 1e-4;
+            let scale_factor = super::movies::movie_scale(&movie.loaded_stem, ui_scale, view);
+            let scale_updated = (movie.scale - scale_factor).abs() > 1e-4;
             let view_updated = movie.size != view || scale_updated || viewport_changed;
             keep.view_updated[i] = view_updated;
             if view_updated {
-                gui.resize_with_scale(view, ui_scale_factor);
+                gui.resize_with_scale(view, scale_factor);
                 movie.size = view;
-                movie.scale = ui_scale_factor;
+                movie.scale = scale_factor;
                 movie.last_hit = None;
                 if movie.started {
                     update_movie_layouts(&movie.name, gui, &tree);
@@ -1364,34 +1364,12 @@ fn drive_movies(
                         paragon_core::gui::scenes::SCENE_SHOW_SOUND,
                     );
                 }
-                if movie.loaded_stem.starts_with("gp_")
-                    || paragon_core::gui::controller::is_console_hud_movie(&movie.loaded_stem)
-                {
-                    // Bypass any Ferelden-On-The-Couch `ExternalCommands.GPOwns` detour so console movies talk
-                    // straight to Paragon's native `GetValue` / `TokenManager` pipeline; a no-op on untouched movies.
-                    gui.set_variable("ExternalCommands.GPOwns", ExternalValue::Undefined);
-                }
                 if movie.loaded_stem.eq_ignore_ascii_case("gp_abilities") {
                     // Use BioWare's synchronous `LoadAbilityContainers` instead of the Xbox 360 incremental loader
                     // (`Abilities.INCREMENTAL = 1`), which creates only 1 talent/spell row every 4 frames (~1+ s pop-in).
                     gui.set_variable("Abilities.INCREMENTAL", ExternalValue::Number(0.0));
                 }
                 gui.start_scene_from_game();
-                if movie.loaded_stem.eq_ignore_ascii_case("gp_chargen")
-                    && gui.get_variable("CharGen.bShowPreChargenChoices") == ExternalValue::Bool(true)
-                    && matches!(
-                        gui.get_variable("SceneManager.sm_sCurrentSceneName"),
-                        ExternalValue::String(ref scene) if scene == "RaceGender"
-                    )
-                {
-                    // Restore vanilla's Create/Import choice scene (`CharacterGeneration`) when a patched
-                    // `gp_chargen.gfx` skips straight to `RaceGender`; a no-op on untouched vanilla movies.
-                    gui.invoke(
-                        "SceneManager",
-                        "PlayScene",
-                        &[ExternalValue::String("CharacterGeneration".into())],
-                    );
-                }
                 // `OpenMovie` (0x00514B10) -> `StartSceneFromGame` (0x00518D2D) does not call
                 // `MovieUtils.UpdateAllLayouts()` (`0x00511D20` runs only on resize/viewport changes):
                 // `SceneManager.BeginScene` sets `SafeZone(1.0)` for `"PC"` movies and lays out each
@@ -1455,9 +1433,6 @@ fn drive_movies(
                 && let Some((_, path)) = PAPERDOLL_ART.iter().find(|(m, _)| *m == movie.name)
             {
                 gui.enforce_variable(path, ExternalValue::Bool(false));
-            }
-            if movie.loaded_stem.eq_ignore_ascii_case("gp_chargen") {
-                restore_chargen_backdrop(gui, movie.own);
             }
         }
 
@@ -1898,8 +1873,8 @@ fn options_tab_to_console_index(tab: i32) -> Option<usize> {
         0 => Some(0), // Game
         2 => Some(1), // Controls
         3 => Some(2), // Audio
-        4 => Some(3), // Video (OnlineTab_mc relabeled by Ferelden on the Couch)
-        1 => Some(4), // Paragon (ParagonTab_mc)
+        4 => Some(2), // Video, on the same tab
+        1 => Some(3), // Paragon (OnlineTab_mc)
         _ => None,
     }
 }
@@ -1939,8 +1914,8 @@ fn sync_pending_options_tab(movies: &mut Movies, open: &[bool], touched: &mut [b
         let ExternalValue::Number(len) = gui.get_variable("_global.OptionsMenu.OptionGroups.length") else {
             return;
         };
-        if len < 5.0
-            || gui.get_variable("_global.OptionsMenu.OptionGroups.4.OnButtonAction") == ExternalValue::Undefined
+        if len < 4.0
+            || gui.get_variable("_global.OptionsMenu.OptionGroups.3.OnButtonAction") == ExternalValue::Undefined
         {
             return;
         }
@@ -2396,41 +2371,6 @@ fn sync_movie_textures(
                 *slot = None;
             }
         }
-    }
-}
-
-/// Restores full-stage coverage on Frame 1's `blackbackground_mc` and suppresses Ferelden-on-the-Couch's
-/// `_root.GPBackdrop_mc` (created at AS2 depth `-16000`, which is above timeline depths `1..265` = `-16383..-16119`
-/// and paints opaque black over the right half of the screen). A no-op on untouched vanilla `gp_chargen.gfx`.
-fn restore_chargen_backdrop(gui: &mut Gui, own: (u32, u32)) {
-    gui.enforce_variable("_root.GPBackdrop_mc._visible", ExternalValue::Bool(false));
-    if !matches!(
-        gui.get_variable("SceneManager.sm_sCurrentSceneName"),
-        ExternalValue::String(ref scene) if scene == "CharacterGeneration"
-    ) {
-        return;
-    }
-    let Some(bg) = gui.find_clip_path("blackbackground_mc") else {
-        return;
-    };
-    if !matches!(
-        gui.get_variable(&format!("{bg}.m_fInitialWidthRatio")),
-        ExternalValue::Undefined
-    ) {
-        return;
-    }
-    gui.enforce_variable(&format!("{bg}._visible"), ExternalValue::Bool(true));
-    if let (ExternalValue::Number(sw), ExternalValue::Number(sh)) =
-        (gui.get_variable("Stage.width"), gui.get_variable("Stage.height"))
-        && sw > 0.0
-        && sh > 0.0
-    {
-        let ox = (f64::from(own.0) - sw) * 0.5;
-        let oy = (f64::from(own.1) - sh) * 0.5;
-        gui.enforce_variable(&format!("{bg}._x"), ExternalValue::Number(ox));
-        gui.enforce_variable(&format!("{bg}._y"), ExternalValue::Number(oy));
-        gui.enforce_variable(&format!("{bg}._width"), ExternalValue::Number(sw));
-        gui.enforce_variable(&format!("{bg}._height"), ExternalValue::Number(sh));
     }
 }
 

@@ -136,9 +136,9 @@ fn finish_opening(world: &mut World, tree: &SharedTree, install: &paragon_assets
     });
 }
 
-/// Refreshes the picker and tests its stage ray (mouse) or handles console gamepad controls (`gp_partypicker.gfx`
-/// is a display HUD; in vanilla console `GameModePartyPicker` itself drives companion cycling, A toggle, Y remove
-/// all, and B/Start accept).
+/// Refreshes the picker and tests its stage ray (mouse), or moves the choice along the stage with the controller. The
+/// console's movie answers A, Y and B itself (`PartyPicker.DoAction`, partypicker.gfx); under the PC's, which reads no
+/// controller, they are answered here.
 pub(crate) fn pointer(
     read: PointerRead,
     interface: Res<paragon_core::gui::Interface>,
@@ -189,10 +189,11 @@ pub(crate) fn pointer(
             .picker
             .as_ref()
             .map_or_else(Vec::new, |p| stage_order_left_to_right(p, &read));
+        let console_movie = t.controller.console_ui_active();
         let Some(picker) = t.picker.as_mut() else { return };
         let mut action = PickerGamepadAction::default();
         if runs && !popup {
-            action = step_picker_gamepad(picker, &ordered, &gamepad_events);
+            action = step_picker_gamepad(picker, &ordered, &gamepad_events, console_movie);
             if let Some(who) = action.focus {
                 update_hover(
                     picker,
@@ -203,13 +204,12 @@ pub(crate) fn pointer(
                 );
             }
         }
-        if let Some(feedback) = action.feedback {
-            t.invokes.push(paragon_core::gui::tree::Invoke {
-                movie: "partypicker".into(),
-                object: "PartyPicker".into(),
-                method: "GPFeedback".into(),
-                argument: Some(feedback.to_string()),
-            });
+        if action.confirm {
+            t.invokes.push(paragon_core::gui::tree::Invoke::new(
+                "partypicker",
+                "PartyPicker",
+                "ConfirmChoices",
+            ));
         }
         drop(t);
         if let Some(who) = action.toggle {
@@ -250,7 +250,8 @@ struct PickerGamepadAction {
     toggle: Option<u32>,
     clear_all: bool,
     submit: bool,
-    feedback: Option<u8>,
+    /// The console's movie is to confirm the party, which it asks about where a place is empty.
+    confirm: bool,
 }
 
 /// Orders stage entries visually left-to-right on screen by projecting their spawned stage clones through the active
@@ -284,12 +285,13 @@ fn stage_order_left_to_right(picker: &PickerView, read: &PointerRead) -> Vec<u32
 }
 
 /// Applies one frame of gamepad input to the Party Picker stage: Left/Right/LB/RB cycle highlighted companions,
-/// Right Stick pans the stage camera, A toggles the highlighted companion, Y removes all unlocked companions, and
-/// B or Start submits/accepts the party (`gp_partypicker.gfx` button prompts).
+/// Right Stick pans the stage camera and Start accepts the party. Without the console's movie, which answers them
+/// itself, A toggles the highlighted companion, Y removes all unlocked companions and B accepts the party.
 fn step_picker_gamepad(
     picker: &mut PickerView,
     ordered: &[u32],
     events: &[paragon_core::gui::controller::GamepadMovieEvent],
+    console_movie: bool,
 ) -> PickerGamepadAction {
     use paragon_core::gui::controller::{button_id, event_type};
     use paragon_core::gui::panels::party::StagePan;
@@ -336,18 +338,10 @@ fn step_picker_gamepad(
             button_id::RIGHT_THUMB_RIGHT if pressed_or_repeat => {
                 picker.pans.push(StagePan::Right);
             }
-            button_id::BOTTOM_ACTION if pressed => {
-                action.toggle = focused;
-                action.feedback = Some(0);
-            }
-            button_id::TOP_ACTION if pressed => {
-                action.clear_all = true;
-                action.feedback = Some(1);
-            }
-            button_id::RIGHT_ACTION | button_id::START if pressed => {
-                action.submit = true;
-                action.feedback = Some(2);
-            }
+            button_id::START if pressed && console_movie => action.confirm = true,
+            button_id::BOTTOM_ACTION if pressed && !console_movie => action.toggle = focused,
+            button_id::TOP_ACTION if pressed && !console_movie => action.clear_all = true,
+            button_id::RIGHT_ACTION | button_id::START if pressed && !console_movie => action.submit = true,
             _ => {}
         }
     }
@@ -1049,11 +1043,11 @@ mod scene_tests {
         let ordered = [2, 1, 3];
 
         // Initial auto-focus picks the first non-hero entry (2).
-        let first = step_picker_gamepad(&mut picker, &ordered, &[]);
+        let first = step_picker_gamepad(&mut picker, &ordered, &[], false);
         assert_eq!(first.focus, Some(2));
         picker.over = Some((2, "Alistair".into(), String::new()));
 
-        // Right steps to 1, then A toggles 1 with GPFeedback(0).
+        // Right steps to 1, then A toggles 1.
         let right_and_a = step_picker_gamepad(
             &mut picker,
             &ordered,
@@ -1061,10 +1055,10 @@ mod scene_tests {
                 GamepadMovieEvent::pressed(button_id::DPAD_RIGHT),
                 GamepadMovieEvent::pressed(button_id::BOTTOM_ACTION),
             ],
+            false,
         );
         assert_eq!(right_and_a.focus, Some(1));
         assert_eq!(right_and_a.toggle, Some(1));
-        assert_eq!(right_and_a.feedback, Some(0));
 
         // Left from 2 wraps around to 3, and Right Stick pans camera.
         let left_and_pan = step_picker_gamepad(
@@ -1074,26 +1068,42 @@ mod scene_tests {
                 GamepadMovieEvent::pressed(button_id::LEFT_THUMB_LEFT),
                 GamepadMovieEvent::pressed(button_id::RIGHT_THUMB_RIGHT),
             ],
+            false,
         );
         assert_eq!(left_and_pan.focus, Some(3));
         assert_eq!(picker.pans, [StagePan::Right]);
 
-        // Y clears all unlocked companions with GPFeedback(1).
+        // Y clears all unlocked companions.
         let clear = step_picker_gamepad(
             &mut picker,
             &ordered,
             &[GamepadMovieEvent::pressed(button_id::TOP_ACTION)],
+            false,
         );
         assert!(clear.clear_all);
-        assert_eq!(clear.feedback, Some(1));
 
-        // B accepts/submits party changes with GPFeedback(2).
+        // B accepts the party.
         let accept = step_picker_gamepad(
             &mut picker,
             &ordered,
             &[GamepadMovieEvent::pressed(button_id::RIGHT_ACTION)],
+            false,
         );
         assert!(accept.submit);
-        assert_eq!(accept.feedback, Some(2));
+
+        // The console's movie answers A, Y and B; Start, which it does not read, has it confirm the party.
+        let buttons = [button_id::BOTTOM_ACTION, button_id::TOP_ACTION, button_id::RIGHT_ACTION];
+        let its_own = step_picker_gamepad(&mut picker, &ordered, &buttons.map(GamepadMovieEvent::pressed), true);
+        assert_eq!(
+            (its_own.toggle, its_own.clear_all, its_own.submit),
+            (None, false, false)
+        );
+        let start = step_picker_gamepad(
+            &mut picker,
+            &ordered,
+            &[GamepadMovieEvent::pressed(button_id::START)],
+            true,
+        );
+        assert!(start.confirm && !start.submit);
     }
 }

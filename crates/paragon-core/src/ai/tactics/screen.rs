@@ -15,7 +15,7 @@
 //! `GuiFSCommand::ListTactic*` (0x00714770 to 0x00714FD0) over the rules of [`super::offers`].
 
 use super::offers::Offers;
-use super::party_tactics::PartyTactics;
+use super::party_tactics::{PartyTactics, PresetKind};
 use super::row::{ItemTemplateDisplay, NamedFollower};
 use crate::game::Game;
 use crate::gui::tutorials::send_training_event;
@@ -119,8 +119,8 @@ pub fn set_attribute(world: &mut World, creature: u32, rest: &[&str], value: &st
     true
 }
 
-/// The screen's message to the selected creature's tactics, `<name> <args>` below [`TOKEN`]; whether it was one of the
-/// six. A creature without tactics receives none of them. `display` reads an item template's name and icon.
+/// The screen's message to the selected creature's tactics, `<name> <args>` below [`TOKEN`]; whether it was one of
+/// them. A creature without tactics receives none of them. `display` reads an item template's name and icon.
 pub fn message(game: &mut Game<'_>, creature: u32, text: &str, display: &mut ItemTemplateDisplay) -> bool {
     let Some(rest) = text.strip_prefix(TOKEN).and_then(|r| r.strip_prefix('.')) else {
         return false;
@@ -134,6 +134,7 @@ pub fn message(game: &mut Game<'_>, creature: u32, text: &str, display: &mut Ite
             | "RefreshItemData"
             | "ValidateAction"
             | "SavePreset"
+            | "SaveCustomPreset"
             | "LoadPreset"
             | "SetBehaviour"
     ) {
@@ -160,6 +161,16 @@ pub fn message(game: &mut Game<'_>, creature: u32, text: &str, display: &mut Ite
         ("SavePreset", [slot, ..]) => {
             if let Some(t) = PartyTactics::of_mut(game.world, creature) {
                 t.save_custom(*slot);
+            }
+        }
+        // The console's screen has one custom preset, the first, and names no slot (`PresetPicker.as`). One of the PC's
+        // other two stays the one it is (inferred: the console exe is not read).
+        ("SaveCustomPreset", _) => {
+            if let Some(t) = PartyTactics::of_mut(game.world, creature) {
+                t.save_custom(match t.preset() {
+                    PresetKind::Custom => t.preset_index(),
+                    PresetKind::None | PresetKind::Predefined => 0,
+                });
             }
         }
         ("LoadPreset", [place, kind, ..]) => load_preset(game, creature, *place, *kind),
@@ -401,6 +412,13 @@ mod tests {
         refresh(&mut tree, &w);
         assert!(!look(&tree, &mut list));
         assert!(!look(&tree, &mut row));
+
+        // The console's way of saving: into the slot the rows came from.
+        assert!(send(&mut w, a, "SavePreset 2"));
+        assert!(send(&mut w, a, "DirtyPreset"));
+        assert!(send(&mut w, a, "SaveCustomPreset"));
+        let saved = PartyTactics::of(&w, a).unwrap();
+        assert_eq!((saved.preset_index(), saved.edited()), (2, false));
 
         assert!(send(&mut w, a, "LoadPreset 0 1"));
         refresh(&mut tree, &w);
