@@ -79,7 +79,7 @@ Button labels below are shown as **Xbox / PlayStation**.
 
 - **Button names:** Tutorials and prompts name your controller's button (*RT* on Xbox, *R2* on PlayStation) in place of the PC's key.
 - **Options:** The Audio/Video tab adds the PC's display and graphics settings and Paragon's FPS limit, and a Paragon tab takes the place of the Online one.
-- **Downloadable Content:** The screen lists the content you have installed and turns it on and off.
+- **Downloadable Content:** The screen lists the content you have installed. Press **Y / Triangle** to switch to your Paragon mods and back, and **A / Cross** to turn the chosen one on or off.
 
 ### Menus, Dialogue, & Party Picker
 
