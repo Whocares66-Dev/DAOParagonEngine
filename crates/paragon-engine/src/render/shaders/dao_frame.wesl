@@ -216,20 +216,43 @@ fn hdr_highlight(sdr: vec3<f32>, scene: vec3<f32>, d: f32) -> vec3<f32> {
     return sdr * gain;
 }
 
+// Manual FP32 linear interpolation of the 1D colour curve (`extra`, dequantized `Rgba16Float`),
+// matching `textureSampleLevel(..., vec2(u, 0.5), 0.0)` while avoiding GPU fixed-point sampler
+// quantization in dark skies and shadows.
+fn sample_curve_channel(u: f32, ch: u32) -> f32 {
+    let dims = textureDimensions(extra);
+    let w = f32(dims.x);
+    let pos = clamp(u * w - 0.5, 0.0, max(w - 1.0, 0.0));
+    let lo = i32(floor(pos));
+    let hi = min(lo + 1, i32(dims.x) - 1);
+    let tx = fract(pos);
+    let y_mid = i32(dims.y / 2u);
+    let y_alt = i32((dims.y - 1u) / 2u);
+    let a = 0.5 * (
+        textureLoad(extra, vec2<i32>(lo, y_mid), 0)[ch] +
+        textureLoad(extra, vec2<i32>(lo, y_alt), 0)[ch]
+    );
+    let b = 0.5 * (
+        textureLoad(extra, vec2<i32>(hi, y_mid), 0)[ch] +
+        textureLoad(extra, vec2<i32>(hi, y_alt), 0)[ch]
+    );
+    return mix(a, b, tx);
+}
+
 // HSLMatrix.psh (da_hsvmatrix), from elgara-agent's decompilation (DAOElgaraShaders,
 // build/scratch/hlsl-work/hslmatrix.psh.fxo.hlsl): linear tonemapping runs in pure γ=2.2 working
-// linear before the HSL/curve lookup, and the curve texture is uploaded as Rgba8UnormSrgb so
-// hardware decodes the graded output straight into IEC sRGB linear for SMAA/CAS/swapchain output.
+// linear before the HSL/curve lookup. The curve texture is dequantized to `Rgba16Float` in sRGB
+// and interpolated/decoded to IEC linear in FP32 to avoid LUT quantization and sampler banding.
 @fragment
 fn grade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let input = textureSample(source, linear_sampler, in.uv);
     let m = hsl(linear_to_srgb_extended(tonemap_linear(input.rgb, values.v[5].xyz)));
     let curve = vec3<f32>(
-        textureSampleLevel(extra, linear_sampler, vec2<f32>(m.r, 0.5), 0.0).r,
-        textureSampleLevel(extra, linear_sampler, vec2<f32>(m.g, 0.5), 0.0).g,
-        textureSampleLevel(extra, linear_sampler, vec2<f32>(m.b, 0.5), 0.0).b,
+        sample_curve_channel(m.r, 0u),
+        sample_curve_channel(m.g, 1u),
+        sample_curve_channel(m.b, 2u),
     );
-    return vec4<f32>(hdr_highlight(curve, input.rgb, values.v[5].w), input.a);
+    return vec4<f32>(hdr_highlight(iec_srgb_to_linear(curve), input.rgb, values.v[5].w), input.a);
 }
 
 // LinearFade.psh (fDeltaT, fTimeToFade, vStartColour, vEndColour; its fxc listing): the start colour to the end, by the

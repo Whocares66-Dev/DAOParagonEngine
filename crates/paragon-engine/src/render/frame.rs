@@ -293,6 +293,40 @@ fn curve_white(picture: &paragon_assets::Picture) -> Vec3 {
     }))
 }
 
+/// Recovers a smooth floating-point 1D grading curve from an 8-bit authored `.dds` LUT.
+///
+/// BioWare's 256×1 `cc_*.dds` curves were exported in 8-bit integer precision (often after
+/// multiple 8-bit Photoshop curve/levels passes), leaving `+1/+3/+1/+3` sawtooth derivatives that
+/// create concentric RGB Mach rings across smooth skies and moon/sun halos even in 16-bit HDR.
+/// Box-constrained binomial smoothing keeps every interior entry within `±1.5/255` of the authored
+/// byte (mean deviation `< 0.4/255`) while pinning exact black (`0`), exact white (`255`), and
+/// endpoints so black crush, white point, and overall look are preserved.
+fn dequantize_curve_channel(raw: &[f32]) -> Vec<f32> {
+    const TOL: f32 = 1.5;
+    const ITERS: usize = 64;
+    let n = raw.len();
+    if n < 16 {
+        return raw.to_vec();
+    }
+    let mut cur = raw.to_vec();
+    let mut next = vec![0.0; n];
+    for _ in 0..ITERS {
+        next[0] = raw[0];
+        next[n - 1] = raw[n - 1];
+        for i in 1..n - 1 {
+            let r = raw[i];
+            if r <= 0.0 || r >= 255.0 {
+                next[i] = r;
+            } else {
+                let avg = 0.25 * cur[i - 1] + 0.5 * cur[i] + 0.25 * cur[i + 1];
+                next[i] = avg.clamp((r - TOL).max(0.0), (r + TOL).min(255.0));
+            }
+        }
+        std::mem::swap(&mut cur, &mut next);
+    }
+    cur
+}
+
 /// A colour curve out of the install (`cc_<area>.dds`, `da_defaultcc.dds`; 256 by 1 in the game's files), as stored and
 /// whatever its size, from the file core's `texture_manager_load_file` gives: TextureManager::Load 0x00845D80 takes the
 /// texture as it is, and loads `default_missing` (the global 0x00C39DA0, at 0x008461CA) for a name the install lacks.
@@ -300,14 +334,58 @@ fn curve_white(picture: &paragon_assets::Picture) -> Vec3 {
 /// (GetColorCurveTextureRef 0x004560D0 takes the default only for no area curve), and so does the start-up's default
 /// curve where da_defaultcc is missing.
 fn curve_in_frame_space(picture: &paragon_assets::Picture) -> (Vec3, Image) {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+
+    let width = picture.width.max(1) as usize;
+    let height = picture.height.max(1) as usize;
+    let mut bytes = Vec::with_capacity(width * height * 8);
+    let mut chan_in = vec![0.0_f32; width];
+    let mut smoothed = [Vec::new(), Vec::new(), Vec::new()];
+    for y in 0..height {
+        let row = y * width * 4;
+        for c in 0..3 {
+            for x in 0..width {
+                chan_in[x] = f32::from(picture.rgba[row + x * 4 + c]);
+            }
+            smoothed[c] = dequantize_curve_channel(&chan_in);
+        }
+        for x in 0..width {
+            let a = f32::from(picture.rgba[row + x * 4 + 3]) / 255.0;
+            for val in [
+                smoothed[0][x] / 255.0,
+                smoothed[1][x] / 255.0,
+                smoothed[2][x] / 255.0,
+                a,
+            ] {
+                bytes.extend_from_slice(&half::f16::from_f32(val).to_le_bytes());
+            }
+        }
+    }
+    let mut image = Image::new(
+        Extent3d {
+            width: picture.width.max(1),
+            height: picture.height.max(1),
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        bytes,
+        TextureFormat::Rgba16Float,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        address_mode_w: ImageAddressMode::ClampToEdge,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Nearest,
+        ..default()
+    });
     (
         crate::render::frame_space::srgb_to_linear_rgb(curve_white(picture)),
-        crate::convert::with_mips(
-            picture,
-            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
-            true,
-            |_| {},
-        ),
+        image,
     )
 }
 

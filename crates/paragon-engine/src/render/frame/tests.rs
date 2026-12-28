@@ -1385,7 +1385,7 @@ fn curve_white_samples_the_middle_and_keeps_full_range_without_white() {
 }
 
 #[test]
-fn curve_in_frame_space_prelinearizes_white_and_uses_srgb_format() {
+fn curve_in_frame_space_prelinearizes_white_and_dequantizes_to_fp16() {
     use bevy::render::render_resource::TextureFormat;
 
     let picture = paragon_assets::Picture {
@@ -1401,7 +1401,43 @@ fn curve_in_frame_space_prelinearizes_white_and_uses_srgb_format() {
         ),
         "{hdr_white}"
     );
-    assert_eq!(hdr_image.texture_descriptor.format, TextureFormat::Rgba8UnormSrgb);
+    assert_eq!(hdr_image.texture_descriptor.format, TextureFormat::Rgba16Float);
+
+    // A jagged +1/+3/+1/+3 quantized 256-entry curve smooths its second derivative while staying
+    // within +-1.5/255 of the authored bytes and preserving exact black/white endpoints.
+    let raw: Vec<f32> = (0..256)
+        .map(|i| {
+            let v = (i as f32 * 2.2 + if i % 2 == 0 { -0.6 } else { 0.6 }).clamp(0.0, 255.0);
+            if i == 0 { 0.0 } else { v.round() }
+        })
+        .collect();
+    let smoothed = dequantize_curve_channel(&raw);
+    assert_eq!(smoothed[0], 0.0);
+    assert_eq!(smoothed[255], 255.0);
+    for (r, s) in raw.iter().zip(&smoothed) {
+        assert!((s - r).abs() <= 1.5 + 1e-5, "raw={r}, smoothed={s}");
+        if *r == 0.0 || *r == 255.0 {
+            assert_eq!(*s, *r);
+        }
+    }
+    let rms_d2 = |v: &[f32]| -> f32 {
+        let slice = &v[10..100];
+        let sum: f32 = slice.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).powi(2)).sum();
+        (sum / (slice.len() - 2) as f32).sqrt()
+    };
+    assert!(
+        rms_d2(&smoothed) < rms_d2(&raw) * 0.1,
+        "raw d2={} vs smoothed d2={}",
+        rms_d2(&raw),
+        rms_d2(&smoothed)
+    );
+
+    // An already-linear curve (`da_defaultcc`) stays exact.
+    let linear: Vec<f32> = (0..256).map(|i| i as f32).collect();
+    let linear_out = dequantize_curve_channel(&linear);
+    for (a, b) in linear.iter().zip(&linear_out) {
+        assert!((a - b).abs() < 1e-5, "{a} vs {b}");
+    }
 }
 
 #[test]

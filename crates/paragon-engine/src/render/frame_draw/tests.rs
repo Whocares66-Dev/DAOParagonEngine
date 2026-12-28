@@ -376,16 +376,17 @@ fn strip_replaced_effects_removes_replaced_draws_and_prunes_unused_copies_and_ta
 fn grade_uses_the_area_white_in_linear_hdr() {
     let m =
         crate::render::shader_validation::link_shader("dao_frame.wesl", include_str!("../shaders/dao_frame.wesl"), &[]);
-    for callee in ["tonemap_linear", "linear_to_srgb_extended", "hsl", "hdr_highlight"] {
+    for callee in [
+        "tonemap_linear",
+        "linear_to_srgb_extended",
+        "hsl",
+        "sample_curve_channel",
+        "iec_srgb_to_linear",
+        "hdr_highlight",
+    ] {
         assert!(m.calls("grade", callee), "grade -> {callee}");
     }
-    assert_eq!(
-        m.sample_count("grade", Some("extra"), |lvl, _| matches!(
-            lvl,
-            naga::SampleLevel::Exact(_)
-        )),
-        3
-    );
+    assert_eq!(m.call_count("grade", "sample_curve_channel"), 3);
 }
 
 #[test]
