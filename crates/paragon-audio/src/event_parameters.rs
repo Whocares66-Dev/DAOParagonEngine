@@ -24,6 +24,10 @@ pub const TIME_PARAMETER: &str = "time";
 /// manager stops it, seconds (the double 3.0 at 0x00AF0C38, `FADD` at 0x005BDB57).
 pub const TIME_STOP_SLACK_SECONDS: f32 = 3.0;
 
+/// How long the manager waits for the first sound of an instance it owns before it deletes it for its silence, seconds
+/// (the float 2.0 at 0x00AE1998, `FCOMP` at 0x005BDA48).
+pub const FIRST_SOUND_SECONDS: f32 = 2.0;
+
 /// What `ActionSound::Update` adds to a curve's value and then divides by (the double at 0x00AED110, loaded at
 /// 0x007D3193): a curve of -100 to 0 is a parameter of 0 to 1.
 const CURVE_UNIT: f32 = 100.0;
@@ -179,12 +183,13 @@ impl ParameterState {
         gap > 0.0 && travel.abs() >= gap
     }
 
-    /// Whether this parameter can still enter the interval without another setter.
+    /// Whether this parameter can still enter the interval without another setter. One that loops comes back to every
+    /// interval but one as long as its range, which it never leaves.
     pub fn approaches_interval(&self, design: &ParameterDesign, start: f32, length: f32) -> bool {
         let low = design.min + start * design.range();
         let high = low + length * design.range();
         if design.moves_by_itself() {
-            return design.loops
+            return (design.loops && (start > 0.0 || start + length < 1.0))
                 || (design.velocity > 0.0 && self.value < low)
                 || (design.velocity < 0.0 && self.value > high);
         }
@@ -217,6 +222,19 @@ pub fn cut_curve_value(curve: f32, min: f32, max: f32) -> f32 {
 /// time that is not a number keeps nothing.
 pub fn keeps_silent_instance(seconds_since_start: f32, time_range_max: Option<f32>) -> bool {
     time_range_max.is_some_and(|max| seconds_since_start < max)
+}
+
+/// Whether the manager deletes an instance it owns (+0xBE) that no longer plays (`SoundManager::Update` 0x005BD880,
+/// 0x005BDA13..0x005BDB10): at the first frame none of its channels is active where one ever was (`heard`, +0xC not
+/// negative), else once [`FIRST_SOUND_SECONDS`] have passed since its start; and never while its `time` keeps it
+/// ([`keeps_silent_instance`]). What the event's other parameters may still bring is not asked: an instance let go to
+/// play out sounds once more at no wrap of a looping one (#673).
+///
+/// Left: the two other things that keep it, a duck not yet released (0x005BDACC) and a category it holds paused
+/// (0x005BDAE0). An instance with a length has given both back just before (`OnStop`, 0x005BDA0C), and the host fades
+/// the ducks of one already gone.
+pub fn deletes_silent_instance(seconds_since_start: f32, heard: bool, time_range_max: Option<f32>) -> bool {
+    (heard || seconds_since_start >= FIRST_SOUND_SECONDS) && !keeps_silent_instance(seconds_since_start, time_range_max)
 }
 
 /// Whether the manager stops a playing instance it owns (+0xBE), for its `time` parameter (`SoundManager::Update`
@@ -308,6 +326,18 @@ mod tests {
         assert_eq!(d.value(), 30.0, "distance beyond max clamps to max");
         d.set(&dist, -5.0, true);
         assert_eq!(d.value(), 0.0, "value below min clamps to min");
+    }
+
+    /// A parameter that starts again at its range's end shall be taken to come back to an interval over part of its
+    /// range, and never to enter one over the whole of it, which it never leaves (`demon_spacialize`, #673).
+    #[test]
+    fn a_looping_parameter_comes_back_only_to_an_interval_it_leaves() {
+        let cycle = ParameterDesign { loops: true, ..TIME };
+        let mut state = ParameterState::started(&cycle);
+        state.advance(&cycle, 4.0);
+        assert!(state.approaches_interval(&cycle, 0.0, 0.5));
+        assert!(state.approaches_interval(&cycle, 0.5, 0.5));
+        assert!(!state.approaches_interval(&cycle, 0.0, 1.0));
     }
 
     #[test]

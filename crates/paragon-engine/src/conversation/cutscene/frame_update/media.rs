@@ -381,6 +381,16 @@ mod tests {
             .map(|c| c.0)
             .collect();
         assert_eq!(detached, [None]);
+        let id = app
+            .world_mut()
+            .query::<&crate::audio::MixerVoice>()
+            .single(app.world())
+            .unwrap()
+            .voices[0];
+        assert!(
+            app.world().resource::<Mixer>().is_managers(id),
+            "~ActionSpeakLine (0x007D9760) pins the line"
+        );
     }
 
     /// `ActionSpeakLine::Update` (`0x007CF840`, `DAODecomp/src/Conversation/Cutscene.cpp:1660-1772`): each actor owns
@@ -870,6 +880,13 @@ mod tests {
             [None],
             "delayed voice started after Release must get CutsceneVoiceActor(None)"
         );
+        let id = app
+            .world_mut()
+            .query::<&crate::audio::MixerVoice>()
+            .single(app.world())
+            .unwrap()
+            .voices[0];
+        assert!(app.world().resource::<Mixer>().is_managers(id));
 
         // Frame 4: Cutscene 2 moves its actor 0 -> the detached tailing voice must not move.
         let cut2_moved = Vec3::new(1200.0, 1200.0, 120.0);

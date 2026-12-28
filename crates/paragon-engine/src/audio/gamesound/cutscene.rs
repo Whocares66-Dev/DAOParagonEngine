@@ -81,11 +81,18 @@ pub(super) fn cutscene_sounds(
                         mixer.pin_event(id);
                     }
                 }
+                // Each spoken line's voice is the manager's from here, to play out (`~ActionSpeakLine` 0x007D9760:
+                // `PinProject(true)`), or freed where the cut was skipped to its end (`Hush`, release.rs).
                 // `SoundEmitter::~SoundEmitter` (0x005B9490) unregisters `actor->soundEmitter`: detach any
                 // tailing or pending cutscene line voice so it never follows the next cutscene's actor of
                 // the same index.
-                for (_, mut cut_actor) in &mut voices {
-                    cut_actor.0 = None;
+                for (voice, mut cut_actor) in &mut voices {
+                    if cut_actor.0.take().is_some()
+                        && !*stop
+                        && let Some(&id) = voice.voices.first()
+                    {
+                        mixer.pin_event(id);
+                    }
                 }
                 if let Some(queue) = voice_queue.as_deref_mut() {
                     queue.detach_cutscene_voices();

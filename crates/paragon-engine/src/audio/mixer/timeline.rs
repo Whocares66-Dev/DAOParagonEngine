@@ -12,7 +12,8 @@ use paragon_core::audio::event::{
     template_volume_randomization,
 };
 use paragon_core::audio::event_parameters::{
-    ParameterDesign, ParameterState, cut_curve_value, is_time_parameter, keeps_silent_instance, stops_playing_instance,
+    ParameterDesign, ParameterState, cut_curve_value, deletes_silent_instance, is_time_parameter,
+    keeps_silent_instance, stops_playing_instance,
 };
 use paragon_core::audio::event_properties::decibels_to_gain;
 use paragon_formats::fev;
@@ -61,6 +62,9 @@ struct Slot {
     inside: bool,
     selected: usize,
     played: bool,
+    /// Whether a one-shot may start: clear once it has, until an update finds the parameter outside its interval and
+    /// not across it (the sound's played bit 0x100: set at `fmod_event.dll` `0x100189d0`, cleared at `0x100186c3`).
+    armed: bool,
     began: f32,
     respawn: Option<f32>,
 }
@@ -73,6 +77,8 @@ pub(super) struct Timeline {
     parameters: Vec<Parameter>,
     slots: Vec<Slot>,
     elapsed: f32,
+    /// Whether any of its parts has ever sounded (`timeAudible`, +0xC of the instance, not negative).
+    heard: bool,
     owner: EventOwner,
     time_max: Option<f32>,
     playback_time: f32,
@@ -193,12 +199,14 @@ impl Timeline {
             }
             ids.push(id);
         }
+        self.heard |= start;
         self.slots.push(Slot {
             ids: ids.clone(),
             part,
             inside: start,
             selected: i,
             played: start,
+            armed: !start,
             began: self.playback_time,
             respawn: None,
         });
@@ -242,9 +250,7 @@ impl Timeline {
     ) -> bool {
         let manager = self.owner == EventOwner::Manager;
         let expired = manager && stops_playing_instance(self.elapsed, self.time_max);
-        let retain_silent = self.retain_silent();
-        let time_ended = manager && self.time_max.is_some_and(|max| self.elapsed >= max);
-        let mut keep = false;
+        let (mut active, mut pending, mut stopped) = (false, false, true);
         let mut waiting_for_music = false;
         for slot in &mut self.slots {
             for id in &slot.ids {
@@ -253,7 +259,7 @@ impl Timeline {
                     entry.fade_out(entry.spec.fade_out);
                 }
             }
-            let pending = slot.step(
+            pending |= slot.step(
                 voices,
                 &self.bank,
                 rng,
@@ -264,9 +270,16 @@ impl Timeline {
             );
             let first = &voices[&slot.ids[0]];
             waiting_for_music |= first.spec.music && first.stop_after.is_none() && !slot.inside;
-            let active = slot.ids.iter().any(|id| !matches!(voices[id].state, State::Dormant));
-            keep |= active || (!time_ended && pending) || (retain_silent && first.stop_after.is_none());
+            stopped &= first.stop_after.is_some();
+            active |= slot.ids.iter().any(|id| !matches!(voices[id].state, State::Dormant));
         }
+        self.heard |= active;
+        let keep = active
+            || match self.owner {
+                EventOwner::Cutscene => !stopped,
+                EventOwner::Manager => !stopped && !deletes_silent_instance(self.elapsed, self.heard, self.time_max),
+                EventOwner::Caller | EventOwner::Music => pending,
+            };
         // Mage Origin/main is silent at state 0, but must still respond to a subsequent state 1 or 3.
         keep || (waiting_for_music && self.slots.iter().all(|s| !s.inside))
     }
@@ -297,6 +310,7 @@ impl Timeline {
             parameters,
             slots: Vec::new(),
             elapsed: 0.0,
+            heard: false,
             owner,
             playback_time: 0.0,
             time_max: e.parameters.iter().find(|p| is_time_parameter(&p.name)).map(|p| p.max),
@@ -387,7 +401,15 @@ impl Slot {
         });
         let initial = !self.played
             && param.is_some_and(|p| instance_plays(p.design.min, p.design.max, inst.start, inst.length, p.previous));
-        let entered = inside && !was_inside || ((crossed || initial) && !looping);
+        if !inside && !crossed {
+            self.armed = true;
+        }
+        // An interval as long as a looping parameter's range is never left, so the wrap starts no one-shot again (#673).
+        let entered = if looping {
+            inside && !was_inside
+        } else {
+            self.armed && (inside && !was_inside || crossed || initial)
+        };
 
         if inside && entered {
             let entry = voices.get_mut(&self.ids[0]).expect("event owns its part");
@@ -440,6 +462,7 @@ impl Slot {
                 }
                 apply_wave_randomization(entry, &self.part, event_gain, event_pitch, event_pos_offset, rng);
                 self.played = true;
+                self.armed = false;
                 self.began = now;
                 entry.state = State::load(bank, &entry.spec.wave);
                 self.respawn = None;
@@ -548,6 +571,12 @@ impl Mixer {
             }
         }
         t.owner = EventOwner::Manager;
+    }
+
+    /// Whether the manager owns the event (+0xBE), its starter having let it go.
+    #[cfg(test)]
+    pub(crate) fn is_managers(&self, id: VoiceId) -> bool {
+        self.timelines.get(&id).is_some_and(|t| t.owner == EventOwner::Manager)
     }
 
     pub(super) fn step_events(&mut self, dt: f32, listener: &Listener, ended: &mut Vec<VoiceId>) {

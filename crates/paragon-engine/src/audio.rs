@@ -814,7 +814,8 @@ pub(crate) fn sound_voices(
             let started =
                 crate::audio::creature_sound::start_voice(mixer, listener, s.clip.event.as_deref(), at, &s.reverb); // CALL 0x0068E916
             if let Some(ids) = started {
-                if let (Some(&id), Some(facing)) = (ids.first(), facing) {
+                let first = ids.first().copied();
+                if let (Some(id), Some(facing)) = (first, facing) {
                     mixer.place_event(id, at, Some(facing));
                 }
                 let mut entity = commands.spawn((
@@ -833,6 +834,10 @@ pub(crate) fn sound_voices(
                 }
                 if detached {
                     mark_cutscene_detached(&mut state.detached_cutscene, s.slot);
+                    // Its cut let it go before it sounded: the manager's, as `~ActionSpeakLine` (0x007D9760) leaves it.
+                    if let Some(id) = first {
+                        mixer.pin_event(id);
+                    }
                 }
                 state.sounding.push(s);
                 continue;

@@ -1144,7 +1144,9 @@ fn cutscene_parameter_curve_clamps_in_executable_order() {
 /// including equality but excluding unordered.
 #[test]
 fn time_parameter_lifetime_uses_distinct_silent_and_playing_boundaries() {
-    use crate::event_parameters::{is_time_parameter, keeps_silent_instance, stops_playing_instance};
+    use crate::event_parameters::{
+        deletes_silent_instance, is_time_parameter, keeps_silent_instance, stops_playing_instance,
+    };
     assert!(is_time_parameter("Time") && is_time_parameter("time") && !is_time_parameter("timer"));
     for (seconds, keep, stop) in [
         (4.0_f32.next_down(), true, false),
@@ -1159,6 +1161,20 @@ fn time_parameter_lifetime_uses_distinct_silent_and_playing_boundaries() {
         assert!(!stops_playing_instance(seconds, None));
         assert!(!keeps_silent_instance(seconds, Some(f32::NAN)));
         assert!(!stops_playing_instance(seconds, Some(f32::NAN)));
+    }
+    // 0x005BDA20..0x005BDA50: a silent instance goes at once where it was ever heard, else from 2 s on; not in its time.
+    for (seconds, heard, time, deleted) in [
+        (0.0, true, None, true),
+        (1.9, false, None, false),
+        (2.0, false, None, true),
+        (3.0, true, Some(4.0), false),
+        (4.0, true, Some(4.0), true),
+    ] {
+        assert_eq!(
+            deletes_silent_instance(seconds, heard, time),
+            deleted,
+            "{seconds} {heard}"
+        );
     }
     // At 2^25 the f32 sum rounds max+3 up to max+4.
     let max = 33_554_432.0_f32;

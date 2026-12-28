@@ -3192,3 +3192,102 @@ fn custom_rolloff_vo_with_nonzero_floor_plays_and_stays_audible_past_max_distanc
     let [l, r, ..] = live(m, id).controls.get();
     assert!(l > 0.5 && r > 0.5, "expected audible stereo output, got [{l}, {r}]");
 }
+
+/// Regression test for #673 (`gwb110_flash4_final_fight/VO/370007_m`): a demon's line is two one-shot layers, the
+/// second over the whole of `demon_spacialize`, a parameter that starts again every 10 s (velocity 0.1, flags 8).
+/// FMOD starts a one-shot once, and again only after an update that finds the parameter outside its interval and not
+/// across it (`fmod_event.dll` `0x100186a6..0x100186c8`, `0x100189c9..0x100189d5`), which an interval as long as the
+/// range never gives: the line plays once and its instance ends.
+#[test]
+fn a_one_shot_over_a_whole_looping_parameter_plays_once_and_ends() {
+    let (mut mixer, id) = one_shot_on_a_looping_parameter(0.0, 1.0);
+    let mut ended = Vec::new();
+    let mut starts = 0;
+    for _ in 0..250 {
+        mixer.step_events(0.1, &Listener::default(), &mut ended);
+        if mixer
+            .voices
+            .get(&id)
+            .is_some_and(|v| !matches!(v.state, State::Dormant))
+        {
+            starts += 1;
+            // Its wave has played out.
+            mixer.voices.get_mut(&id).unwrap().state = State::Dormant;
+        }
+    }
+    assert_eq!(starts, 1, "the wrap must not start the line again");
+    assert!(ended.contains(&id), "nothing more can play: the instance ends");
+}
+
+/// A one-shot over part of a looping parameter (`tower_level_3/sfx_hugefoot_sgl`'s `ogre on/off`) is armed again while
+/// the parameter is outside its interval, and starts once in each cycle (`fmod_event.dll` `0x100186a6..0x100186c8`).
+#[test]
+fn a_one_shot_over_part_of_a_looping_parameter_starts_once_each_cycle() {
+    let (mut mixer, id) = one_shot_on_a_looping_parameter(0.25, 0.5);
+    let mut ended = Vec::new();
+    let mut starts = 0;
+    // Two and a half cycles of 10 s.
+    for _ in 0..250 {
+        mixer.step_events(0.1, &Listener::default(), &mut ended);
+        if !matches!(mixer.voices[&id].state, State::Dormant) {
+            starts += 1;
+            mixer.voices.get_mut(&id).unwrap().state = State::Dormant;
+        }
+    }
+    assert_eq!(starts, 3);
+    assert!(ended.is_empty(), "the next cycle plays it again");
+}
+
+/// `SoundManager::Update` (0x005BD880, 0x005BDA13..0x005BDB10): an instance the manager owns is deleted at its first
+/// silent frame, whatever its parameters may still bring, so a cut's line let go to play out (`~ActionSpeakLine`
+/// 0x007D9760, `PinProject` 0x005BAF30) is never spoken again (#673).
+#[test]
+fn a_line_let_go_by_its_cut_ends_at_its_first_silence() {
+    let (mut mixer, id) = one_shot_on_a_looping_parameter(0.0, 0.5);
+    let mut ended = Vec::new();
+    mixer.step_events(1.0, &Listener::default(), &mut ended);
+    mixer.pin_event(id);
+    mixer.step_events(1.0, &Listener::default(), &mut ended);
+    assert!(ended.is_empty(), "it plays out");
+    mixer.voices.get_mut(&id).unwrap().state = State::Dormant;
+    mixer.step_events(0.1, &Listener::default(), &mut ended);
+    assert_eq!(ended, [id]);
+}
+
+/// `SoundManager::Update` (0x005BD880, 0x005BDA34..0x005BDA50): an instance that has not sounded yet is given 2 s.
+#[test]
+fn a_managers_instance_never_heard_is_deleted_after_two_seconds() {
+    let (mut mixer, id) = one_shot_on_a_looping_parameter(0.9, 0.1);
+    mixer.pin_event(id);
+    let mut ended = Vec::new();
+    mixer.step_events(1.9, &Listener::default(), &mut ended);
+    assert!(ended.is_empty());
+    mixer.step_events(0.1, &Listener::default(), &mut ended);
+    assert_eq!(ended, [id]);
+}
+
+/// An event of one one-shot layer over `[start, start + length]` of a parameter that covers its range every 10 s and
+/// starts again.
+fn one_shot_on_a_looping_parameter(start: f32, length: f32) -> (Mixer, VoiceId) {
+    use paragon_core::audio::event_parameters::PARAMETER_LOOPS;
+
+    let mut mixer = test_mixer();
+    cache_test_sound(&mixer);
+    let mut event = loop_event("fixture/loop");
+    let parameters = event_named("fixture/loop", &["demon_spacialize"])
+        .event()
+        .parameters
+        .clone();
+    let design = &mut Arc::make_mut(&mut event.fev).events[0].event;
+    design.parameters = parameters;
+    design.parameters[0].velocity = 0.1;
+    design.parameters[0].flags = PARAMETER_LOOPS;
+    design.layers[0].parameter = 0;
+    let instance = &mut design.layers[0].instances[0];
+    instance.start = start;
+    instance.length = length;
+    instance.unknown1 = 1;
+    let ids = mixer.play_fev(&event, &[], EventOwner::Caller, true, |_, _| test_spec());
+    let id = ids[0];
+    (mixer, id)
+}
