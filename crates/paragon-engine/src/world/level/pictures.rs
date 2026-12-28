@@ -39,18 +39,11 @@ pub(crate) fn slot_is_color_texture(slot: &str) -> bool {
     .any(|color_slot| slot.eq_ignore_ascii_case(color_slot))
 }
 
+use crate::ui::stats_overlay::{GpuMemory, query_active_gpu_memory};
+
 const MIN_TEXTURE_CACHE_BYTES: usize = 256 * 1024 * 1024;
 const DEFAULT_TEXTURE_CACHE_BYTES: usize = 1024 * 1024 * 1024;
 const MAX_TEXTURE_CACHE_BYTES: usize = 8 * 1024 * 1024 * 1024;
-
-/// Whether the queried graphics memory is dedicated discrete VRAM (can use 25% of it) or unified system RAM shared
-/// with CPU/OS (use 12.5% of it).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum GpuMemory {
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
-    Dedicated(u64),
-    Unified(u64),
-}
 
 /// Computes the GPU texture cache budget from detected GPU memory:
 /// - Dedicated VRAM: `25%` (`vram / 4`), e.g. 4 GiB → 1 GiB, 8 GiB → 2 GiB, 24 GiB → 6 GiB, 32+ GiB → 8 GiB.
@@ -70,63 +63,6 @@ fn budget_for_gpu_memory(memory: Option<GpuMemory>) -> usize {
         DEFAULT_TEXTURE_CACHE_BYTES,
         MAX_TEXTURE_CACHE_BYTES,
     )
-}
-
-#[cfg(target_os = "macos")]
-fn detected_gpu_memory() -> Option<GpuMemory> {
-    paragon_assets::cache::system_ram_bytes().map(GpuMemory::Unified)
-}
-
-#[cfg(target_os = "windows")]
-fn detected_gpu_memory() -> Option<GpuMemory> {
-    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
-    // SAFETY: Standard DXGI factory creation and adapter enumeration on Windows.
-    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1().ok()? };
-    let mut best_dedicated: u64 = 0;
-    let mut best_shared: u64 = 0;
-    let mut index = 0u32;
-    while let Ok(adapter) = unsafe { factory.EnumAdapters1(index) } {
-        index += 1;
-        let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
-            continue;
-        };
-        if desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0 {
-            continue;
-        }
-        best_dedicated = best_dedicated.max(desc.DedicatedVideoMemory as u64);
-        best_shared = best_shared.max(desc.SharedSystemMemory as u64);
-    }
-    if best_dedicated > 0 {
-        Some(GpuMemory::Dedicated(best_dedicated))
-    } else if best_shared > 0 {
-        Some(GpuMemory::Unified(best_shared))
-    } else {
-        paragon_assets::cache::system_ram_bytes().map(GpuMemory::Unified)
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn detected_gpu_memory() -> Option<GpuMemory> {
-    let mut best: u64 = 0;
-    if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
-        for entry in entries.flatten() {
-            let path = entry.path().join("device/mem_info_vram_total");
-            if let Ok(text) = std::fs::read_to_string(path)
-                && let Ok(bytes) = text.trim().parse::<u64>()
-            {
-                best = best.max(bytes);
-            }
-        }
-    }
-    if best > 0 {
-        return Some(GpuMemory::Dedicated(best));
-    }
-    paragon_assets::cache::system_ram_bytes().map(GpuMemory::Unified)
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-fn detected_gpu_memory() -> Option<GpuMemory> {
-    paragon_assets::cache::system_ram_bytes().map(GpuMemory::Unified)
 }
 
 /// Cache key for immutable level/figure textures retained across area loads.
@@ -153,6 +89,7 @@ pub struct PictureStats {
     /// Independent of which first-frame systems ran before the profile report.
     made: (usize, u64),
     load_sync: bool,
+    budget_override: bool,
     cache: paragon_assets::cache::LruCache<TextureKey, Handle<Image>>,
 }
 
@@ -164,17 +101,63 @@ impl Default for PictureStats {
 
 impl PictureStats {
     pub(crate) fn new(texture_cache_mb: Option<usize>, load_sync: bool) -> Self {
-        let budget = texture_cache_mb.map_or_else(
-            || budget_for_gpu_memory(detected_gpu_memory()),
-            |mb| mb.saturating_mul(1024 * 1024),
-        );
-        info!("texture cache budget: {} MiB", budget / (1024 * 1024));
+        let (budget, budget_override) = match texture_cache_mb {
+            Some(mb) => {
+                let bytes = mb.saturating_mul(1024 * 1024);
+                info!("texture cache budget: {} MiB (override)", bytes / (1024 * 1024));
+                (bytes, true)
+            }
+            None => (DEFAULT_TEXTURE_CACHE_BYTES, false),
+        };
         Self {
             reused_bakes: Vec::new(),
             record_reused_bakes: true,
             made: (0, 0),
             load_sync,
+            budget_override,
             cache: paragon_assets::cache::LruCache::with_budget(usize::MAX, budget),
+        }
+    }
+
+    /// Sizes the cross-load texture cache budget for `memory` unless an explicit override was set.
+    fn apply_gpu_memory_budget(&mut self, memory: Option<GpuMemory>) -> Option<usize> {
+        if self.budget_override {
+            return None;
+        }
+        let budget = budget_for_gpu_memory(memory);
+        self.cache.set_max_bytes(budget);
+        Some(budget)
+    }
+
+    /// Aligns the cross-load texture cache budget with the actual GPU chosen by `wgpu` (`#675`).
+    pub(crate) fn configure_for_gpu(
+        &mut self,
+        render_device: Option<&bevy::render::renderer::RenderDevice>,
+        render_adapter: Option<&bevy::render::renderer::RenderAdapter>,
+    ) {
+        let memory = query_active_gpu_memory(render_device, render_adapter);
+        let Some(budget) = self.apply_gpu_memory_budget(memory) else {
+            return;
+        };
+        if let Some(adapter) = render_adapter {
+            let info = adapter.get_info();
+            if let Some(mem) = memory {
+                info!(
+                    "texture cache budget: {} MiB (adapter {:?}, {:?}, {mem})",
+                    budget / (1024 * 1024),
+                    info.name,
+                    info.device_type,
+                );
+            } else {
+                info!(
+                    "texture cache budget: {} MiB (adapter {:?}, {:?}, memory unknown)",
+                    budget / (1024 * 1024),
+                    info.name,
+                    info.device_type,
+                );
+            }
+        } else {
+            info!("texture cache budget: {} MiB", budget / (1024 * 1024));
         }
     }
 
@@ -225,6 +208,19 @@ impl PictureStats {
     pub(super) fn load_sync(&self) -> bool {
         self.load_sync
     }
+}
+
+/// `PreStartup` system that aligns [`PictureStats`]'s cross-load texture cache budget with the
+/// actual GPU selected by `wgpu` once `RenderPlugin` has inserted `RenderAdapter`/`RenderDevice`.
+pub(crate) fn configure_texture_cache_budget(
+    mut picture_stats: Option<ResMut<PictureStats>>,
+    render_device: Option<Res<bevy::render::renderer::RenderDevice>>,
+    render_adapter: Option<Res<bevy::render::renderer::RenderAdapter>>,
+) {
+    let Some(picture_stats) = picture_stats.as_deref_mut() else {
+        return;
+    };
+    picture_stats.configure_for_gpu(render_device.as_deref(), render_adapter.as_deref());
 }
 
 /// What a figure's face is baked from: the files of its textures.
@@ -930,6 +926,70 @@ mod tests {
         assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(48 * GIB))), 8192 * MIB);
         assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Unified(8 * GIB))), 1024 * MIB);
         assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Unified(64 * GIB))), 8192 * MIB);
+    }
+
+    #[test]
+    fn configure_for_gpu_updates_auto_budget_and_preserves_explicit_override() {
+        use super::GpuMemory;
+        const MIB: usize = 1024 * 1024;
+        const GIB: u64 = 1024 * 1024 * 1024;
+
+        let mut auto = PictureStats::new(None, false);
+        assert_eq!(auto.cache_usage().1, 1024 * MIB);
+        assert_eq!(
+            auto.apply_gpu_memory_budget(Some(GpuMemory::Dedicated(8 * GIB))),
+            Some(2048 * MIB)
+        );
+        assert_eq!(auto.cache_usage().1, 2048 * MIB);
+        assert_eq!(
+            auto.apply_gpu_memory_budget(Some(GpuMemory::Unified(16 * GIB))),
+            Some(2048 * MIB)
+        );
+        assert_eq!(
+            auto.apply_gpu_memory_budget(Some(GpuMemory::Dedicated(2 * GIB))),
+            Some(512 * MIB)
+        );
+        assert_eq!(auto.cache_usage().1, 512 * MIB);
+
+        let mut overridden = PictureStats::new(Some(384), false);
+        assert_eq!(overridden.cache_usage().1, 384 * MIB);
+        assert_eq!(
+            overridden.apply_gpu_memory_budget(Some(GpuMemory::Dedicated(24 * GIB))),
+            None
+        );
+        assert_eq!(overridden.cache_usage().1, 384 * MIB);
+
+        let mut disabled = PictureStats::new(Some(0), true);
+        assert_eq!(disabled.cache_usage().1, 0);
+        assert_eq!(
+            disabled.apply_gpu_memory_budget(Some(GpuMemory::Dedicated(24 * GIB))),
+            None
+        );
+        assert_eq!(disabled.cache_usage().1, 0);
+    }
+
+    #[test]
+    fn pre_startup_system_configures_auto_budget_and_leaves_override_alone() {
+        const MIB: usize = 1024 * 1024;
+        let mut app = App::new();
+        app.insert_resource(PictureStats::new(None, false))
+            .add_systems(PreStartup, super::configure_texture_cache_budget);
+        app.world_mut().run_schedule(PreStartup);
+        let budget = app.world().resource::<PictureStats>().cache_usage().1;
+        assert!(
+            (256 * MIB..=8192 * MIB).contains(&budget),
+            "auto-configured budget {budget} outside clamped bounds"
+        );
+
+        let mut override_app = App::new();
+        override_app
+            .insert_resource(PictureStats::new(Some(128), false))
+            .add_systems(PreStartup, super::configure_texture_cache_budget);
+        override_app.world_mut().run_schedule(PreStartup);
+        assert_eq!(
+            override_app.world().resource::<PictureStats>().cache_usage().1,
+            128 * MIB
+        );
     }
 
     #[test]

@@ -18,6 +18,7 @@ pub struct WorldPlugin;
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<level::pending::PendingAssets>()
+            .add_systems(PreStartup, level::pictures::configure_texture_cache_budget)
             .add_systems(
                 Update,
                 level::pending::poll_pending_assets.before(crate::frame::InterfaceUpdateSet),

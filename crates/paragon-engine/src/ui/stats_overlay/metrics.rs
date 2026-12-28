@@ -34,6 +34,73 @@ struct VramSample {
     device_total: Option<u64>,
 }
 
+/// Whether the active GPU's memory is dedicated discrete VRAM or unified system RAM shared with CPU/OS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GpuMemory {
+    Dedicated(u64),
+    Unified(u64),
+}
+
+impl std::fmt::Display for GpuMemory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const MIB: u64 = 1024 * 1024;
+        match *self {
+            Self::Dedicated(bytes) => write!(f, "dedicated {} MiB", bytes / MIB),
+            Self::Unified(bytes) => write!(f, "unified {} MiB", bytes / MIB),
+        }
+    }
+}
+
+fn is_unified_device_type(device_type: Option<wgpu::DeviceType>) -> bool {
+    matches!(
+        device_type,
+        Some(
+            wgpu::DeviceType::IntegratedGpu
+                | wgpu::DeviceType::VirtualGpu
+                | wgpu::DeviceType::Cpu
+                | wgpu::DeviceType::Other
+        )
+    )
+}
+
+/// Classifies memory for the active `wgpu` adapter from its reported [`wgpu::DeviceType`],
+/// active-device dedicated VRAM query, adapter shared memory, and total system RAM.
+pub(crate) fn classify_gpu_memory(
+    device_type: Option<wgpu::DeviceType>,
+    dedicated_vram: Option<u64>,
+    shared_vram: Option<u64>,
+    system_ram: Option<u64>,
+) -> Option<GpuMemory> {
+    let unified = || system_ram.or(shared_vram).filter(|&b| b > 0).map(GpuMemory::Unified);
+    if is_unified_device_type(device_type) {
+        return unified();
+    }
+    dedicated_vram
+        .filter(|&b| b > 0)
+        .map(GpuMemory::Dedicated)
+        .or_else(unified)
+}
+
+/// Returns the largest `DEVICE_LOCAL` heap size from `(is_device_local, size_bytes)` pairs.
+///
+/// Discrete GPUs without Resizable BAR expose both the full VRAM heap and a smaller 256 MiB
+/// PCIe BAR heap with `DEVICE_LOCAL`; taking the maximum avoids double-counting the BAR window.
+#[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
+fn largest_device_local_heap(heaps: impl IntoIterator<Item = (bool, u64)>) -> Option<u64> {
+    heaps
+        .into_iter()
+        .filter_map(|(device_local, size)| (device_local && size > 0).then_some(size))
+        .max()
+}
+
+/// Queries dedicated or unified GPU memory for the active `wgpu` adapter/device (`#675`).
+pub(crate) fn query_active_gpu_memory(
+    render_device: Option<&RenderDevice>,
+    render_adapter: Option<&RenderAdapter>,
+) -> Option<GpuMemory> {
+    platform::active_gpu_memory(render_device, render_adapter)
+}
+
 /// Stateful sampler that tracks previous CPU counters and optional OS GPU query handles.
 pub(super) struct SystemMetricsSampler {
     prev_process_cpu: Option<(Instant, f64)>,
@@ -190,6 +257,27 @@ struct VulkanVramBudget {
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
+fn vulkan_device_local_vram(render_device: &RenderDevice) -> Option<u64> {
+    use ash::vk;
+
+    // SAFETY: `wgpu_device().as_hal::<Vulkan>()` returns `None` when another backend is active.
+    let hal_dev = unsafe { render_device.wgpu_device().as_hal::<wgpu_hal::api::Vulkan>() }?;
+    // SAFETY: `raw_physical_device()` is valid for the lifetime of `shared_instance()`.
+    let memory = unsafe {
+        hal_dev
+            .shared_instance()
+            .raw_instance()
+            .get_physical_device_memory_properties(hal_dev.raw_physical_device())
+    };
+    let heap_count = (memory.memory_heap_count as usize).min(vk::MAX_MEMORY_HEAPS);
+    largest_device_local_heap(
+        memory.memory_heaps[..heap_count]
+            .iter()
+            .map(|heap| (heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL), heap.size)),
+    )
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 fn vulkan_vram_budget(render_device: &RenderDevice) -> Option<VulkanVramBudget> {
     use ash::vk;
 
@@ -244,7 +332,7 @@ mod platform {
     use bevy::render::renderer::{RenderAdapter, RenderDevice};
     use objc2_metal::{MTLCreateSystemDefaultDevice, MTLDevice};
 
-    use super::VramSample;
+    use super::{GpuMemory, VramSample, classify_gpu_memory};
 
     const KERN_SUCCESS: i32 = 0;
     const TASK_VM_INFO: i32 = 22;
@@ -447,6 +535,24 @@ mod platform {
         }
     }
 
+    pub(super) fn active_gpu_memory(
+        render_device: Option<&RenderDevice>,
+        render_adapter: Option<&RenderAdapter>,
+    ) -> Option<GpuMemory> {
+        let device_type = render_adapter.map(|a| a.get_info().device_type);
+        let dedicated = if device_type == Some(wgpu::DeviceType::DiscreteGpu) {
+            render_device.and_then(|dev| {
+                // SAFETY: `as_hal::<Metal>()` returns `None` when not on the Metal backend.
+                let hal_dev = unsafe { dev.wgpu_device().as_hal::<wgpu_hal::api::Metal>() }?;
+                let rec_max = hal_dev.raw_device().recommendedMaxWorkingSetSize();
+                (rec_max > 0).then_some(rec_max)
+            })
+        } else {
+            None
+        };
+        classify_gpu_memory(device_type, dedicated, None, paragon_assets::cache::system_ram_bytes())
+    }
+
     pub(super) fn memory_and_vram(
         gpu_state: &mut GpuSamplerState,
         render_device: Option<&RenderDevice>,
@@ -592,7 +698,10 @@ mod platform {
     };
     use windows::core::{Interface, PCWSTR};
 
-    use super::{VramSample, estimate_device_used_from_budget, pdh_instance_matches_luid, vulkan_vram_budget};
+    use super::{
+        GpuMemory, VramSample, classify_gpu_memory, estimate_device_used_from_budget, is_unified_device_type,
+        pdh_instance_matches_luid, vulkan_device_local_vram, vulkan_vram_budget,
+    };
 
     #[repr(C)]
     struct ProcessMemoryCounters {
@@ -789,7 +898,9 @@ mod platform {
         process_used: u64,
         budget: u64,
         total: u64,
+        shared: u64,
         dedicated: bool,
+        matched_adapter: bool,
         luid: LUID,
     }
 
@@ -832,7 +943,9 @@ mod platform {
                     process_used: local.CurrentUsage,
                     budget: local.Budget,
                     total,
+                    shared: desc.SharedSystemMemory as u64,
                     dedicated,
+                    matched_adapter: exact_match,
                     luid: desc.AdapterLuid,
                 };
                 if exact_match {
@@ -862,6 +975,25 @@ mod platform {
         // SAFETY: `counters.cb` is initialized to the exact size of `PROCESS_MEMORY_COUNTERS`.
         let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &raw mut counters, counters.cb) };
         (ok != 0 && counters.working_set_size > 0).then_some(counters.working_set_size as u64)
+    }
+
+    pub(super) fn active_gpu_memory(
+        render_device: Option<&RenderDevice>,
+        render_adapter: Option<&RenderAdapter>,
+    ) -> Option<GpuMemory> {
+        let device_type = render_adapter.map(|a| a.get_info().device_type);
+        let system_ram = paragon_assets::cache::system_ram_bytes();
+        if is_unified_device_type(device_type) {
+            return classify_gpu_memory(device_type, None, None, system_ram);
+        }
+        let vk_dedicated = render_device.and_then(vulkan_device_local_vram);
+        let dxgi = (vk_dedicated.is_none() || render_adapter.is_none())
+            .then(|| query_dxgi_vram(render_adapter))
+            .flatten()
+            .filter(|info| render_adapter.is_none() || info.matched_adapter);
+        let dedicated = vk_dedicated.or_else(|| dxgi.as_ref().filter(|d| d.dedicated).map(|d| d.total));
+        let shared = dxgi.as_ref().map(|d| d.shared);
+        classify_gpu_memory(device_type, dedicated, shared, system_ram)
     }
 
     pub(super) fn memory_and_vram(
@@ -970,7 +1102,8 @@ mod platform {
     use bevy::render::renderer::{RenderAdapter, RenderDevice};
 
     use super::{
-        VramSample, estimate_device_used_from_budget, parse_drm_fdinfo_vram, parse_hex_id, vulkan_vram_budget,
+        GpuMemory, VramSample, classify_gpu_memory, estimate_device_used_from_budget, is_unified_device_type,
+        parse_drm_fdinfo_vram, parse_hex_id, vulkan_device_local_vram, vulkan_vram_budget,
     };
 
     const RUSAGE_SELF: i32 = 0;
@@ -1182,7 +1315,7 @@ mod platform {
     }
 
     /// Reads whole-device VRAM `(used, total)` from Linux DRM sysfs (`amdgpu`, etc.).
-    fn sysfs_device_vram(wanted_ids: Option<(u32, u32)>) -> Option<(u64, u64)> {
+    fn sysfs_device_vram(wanted_ids: Option<(u32, u32)>, exact_only: bool) -> Option<(u64, u64)> {
         let entries = std::fs::read_dir("/sys/class/drm").ok()?;
         let mut best: Option<(u64, u64)> = None;
         for entry in entries.flatten() {
@@ -1210,11 +1343,28 @@ mod platform {
                     return Some((used, total));
                 }
             }
-            if best.is_none_or(|(_, prev_total)| total > prev_total) {
+            if !exact_only && best.is_none_or(|(_, prev_total)| total > prev_total) {
                 best = Some((used, total));
             }
         }
         best
+    }
+
+    pub(super) fn active_gpu_memory(
+        render_device: Option<&RenderDevice>,
+        render_adapter: Option<&RenderAdapter>,
+    ) -> Option<GpuMemory> {
+        let info = render_adapter.map(|a| a.get_info());
+        let device_type = info.as_ref().map(|i| i.device_type);
+        let system_ram = paragon_assets::cache::system_ram_bytes();
+        if is_unified_device_type(device_type) {
+            return classify_gpu_memory(device_type, None, None, system_ram);
+        }
+        let wanted_ids = info.as_ref().map(|i| (i.vendor, i.device));
+        let dedicated = render_device
+            .and_then(vulkan_device_local_vram)
+            .or_else(|| sysfs_device_vram(wanted_ids, wanted_ids.is_some()).map(|(_, total)| total));
+        classify_gpu_memory(device_type, dedicated, None, system_ram)
     }
 
     pub(super) fn memory_and_vram(
@@ -1231,7 +1381,7 @@ mod platform {
 
         let process_used = vk.map(|b| b.process_used).or_else(fdinfo_process_vram);
 
-        let device_vram = sysfs_device_vram(wanted_ids).or_else(|| {
+        let device_vram = sysfs_device_vram(wanted_ids, false).or_else(|| {
             let try_nvml = wanted_ids.is_none_or(|(vendor, _)| vendor == NVIDIA_VENDOR_ID);
             if try_nvml && !gpu_state.nvml_unavailable {
                 if gpu_state.nvml.is_none() {
@@ -1324,13 +1474,25 @@ mod platform {
 mod platform {
     use bevy::render::renderer::{RenderAdapter, RenderDevice};
 
-    use super::VramSample;
+    use super::{GpuMemory, VramSample, classify_gpu_memory};
 
     #[derive(Default)]
     pub(super) struct GpuSamplerState;
 
     impl GpuSamplerState {
         pub(super) fn reset(&mut self) {}
+    }
+
+    pub(super) fn active_gpu_memory(
+        _render_device: Option<&RenderDevice>,
+        render_adapter: Option<&RenderAdapter>,
+    ) -> Option<GpuMemory> {
+        classify_gpu_memory(
+            render_adapter.map(|a| a.get_info().device_type),
+            None,
+            None,
+            paragon_assets::cache::system_ram_bytes(),
+        )
     }
 
     pub(super) fn memory_and_vram(
@@ -1447,5 +1609,71 @@ mod tests {
         let after_reset = sampler.sample(Instant::now(), None, None);
         assert!(after_reset.process_cpu_pct.is_none());
         assert!(after_reset.system_cpu_pct.is_none());
+    }
+
+    #[test]
+    fn classify_gpu_memory_respects_active_adapter_device_type() {
+        const MIB: u64 = 1024 * 1024;
+        const GIB: u64 = 1024 * 1024 * 1024;
+
+        // Discrete GPU uses its own dedicated VRAM, not system RAM.
+        assert_eq!(
+            classify_gpu_memory(
+                Some(wgpu::DeviceType::DiscreteGpu),
+                Some(8 * GIB),
+                Some(16 * GIB),
+                Some(32 * GIB),
+            ),
+            Some(GpuMemory::Dedicated(8 * GIB))
+        );
+
+        // Integrated GPU always classifies as unified system RAM even when BIOS carves out
+        // dedicated video memory (e.g. 512 MiB in DXGI) or a discrete GPU is also installed.
+        assert_eq!(
+            classify_gpu_memory(
+                Some(wgpu::DeviceType::IntegratedGpu),
+                Some(512 * MIB),
+                Some(8 * GIB),
+                Some(16 * GIB),
+            ),
+            Some(GpuMemory::Unified(16 * GIB))
+        );
+
+        // Software / virtual adapters fall back to unified RAM.
+        for kind in [
+            wgpu::DeviceType::VirtualGpu,
+            wgpu::DeviceType::Cpu,
+            wgpu::DeviceType::Other,
+        ] {
+            assert_eq!(
+                classify_gpu_memory(Some(kind), Some(4 * GIB), None, Some(16 * GIB)),
+                Some(GpuMemory::Unified(16 * GIB)),
+                "{kind:?}"
+            );
+        }
+
+        // Discrete GPU without a readable VRAM total falls back to unified memory.
+        assert_eq!(
+            classify_gpu_memory(Some(wgpu::DeviceType::DiscreteGpu), None, Some(8 * GIB), Some(32 * GIB)),
+            Some(GpuMemory::Unified(32 * GIB))
+        );
+        assert_eq!(
+            classify_gpu_memory(Some(wgpu::DeviceType::IntegratedGpu), None, Some(8 * GIB), None),
+            Some(GpuMemory::Unified(8 * GIB))
+        );
+        assert_eq!(classify_gpu_memory(None, None, None, None), None);
+    }
+
+    #[test]
+    fn largest_device_local_heap_ignores_host_heaps_and_pcie_bar_window() {
+        const MIB: u64 = 1024 * 1024;
+        const GIB: u64 = 1024 * 1024 * 1024;
+
+        // Non-ReBAR discrete GPU (e.g. RTX 2080): 8 GiB VRAM + 16 GiB host RAM + 214 MiB BAR.
+        assert_eq!(
+            largest_device_local_heap([(true, 8 * GIB), (false, 16 * GIB), (true, 214 * MIB)]),
+            Some(8 * GIB)
+        );
+        assert_eq!(largest_device_local_heap([(false, 16 * GIB), (true, 0)]), None);
     }
 }

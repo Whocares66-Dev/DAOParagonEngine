@@ -167,6 +167,28 @@ impl<K: Eq + Hash + Clone, V> LruCache<K, V> {
         self.max_bytes
     }
 
+    /// Updates the tracked byte budget, evicting least-recently-used entries if current usage exceeds it.
+    pub fn set_max_bytes(&mut self, max_bytes: usize) {
+        self.max_bytes = max_bytes;
+        if max_bytes == 0 {
+            self.clear();
+            return;
+        }
+        if self.bytes <= self.max_bytes {
+            return;
+        }
+        let mut order: Vec<(u64, K)> = self.entries.iter().map(|(k, v)| (v.last_used, k.clone())).collect();
+        order.sort_unstable_by_key(|(used, _)| *used);
+        for (_, key) in order {
+            if self.bytes <= self.max_bytes {
+                break;
+            }
+            if let Some(removed) = self.entries.remove(&key) {
+                self.bytes = self.bytes.saturating_sub(removed.bytes);
+            }
+        }
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
         self.bytes = 0;
@@ -183,9 +205,9 @@ impl<K: Eq + Hash + Clone, V> LruCache<K, V> {
         Some(&entry.value)
     }
 
-    /// Inserts `value` with tracked size `bytes`. Entries larger than `max_bytes` are not cached.
+    /// Inserts `value` with tracked size `bytes`. Disabled (`max_bytes == 0`) or oversized entries are not cached.
     pub fn insert(&mut self, key: K, value: V, bytes: usize) {
-        if bytes > self.max_bytes {
+        if self.max_bytes == 0 || bytes > self.max_bytes {
             return;
         }
         self.tick = self.tick.wrapping_add(1);
@@ -315,5 +337,35 @@ mod tests {
         assert_eq!(cache.get(&"small"), None);
         assert_eq!(cache.get(&"big"), Some(&2));
         assert_eq!(cache.bytes(), 850);
+    }
+
+    #[test]
+    fn set_max_bytes_evicts_lru_entries_and_zero_disables_caching() {
+        let mut cache = LruCache::with_budget(usize::MAX, 1000);
+        cache.insert("a", 1, 300);
+        cache.insert("b", 2, 300);
+        cache.insert("c", 3, 300);
+        // Touch "a" so "b" is now least recently used.
+        assert_eq!(cache.get(&"a"), Some(&1));
+
+        cache.set_max_bytes(600);
+        assert_eq!(cache.max_bytes(), 600);
+        assert_eq!(cache.bytes(), 600);
+        assert_eq!(cache.get(&"b"), None);
+        assert_eq!(cache.get(&"a"), Some(&1));
+        assert_eq!(cache.get(&"c"), Some(&3));
+
+        // Growing the budget preserves existing entries.
+        cache.set_max_bytes(2000);
+        assert_eq!(cache.max_bytes(), 2000);
+        assert_eq!(cache.bytes(), 600);
+
+        // Setting budget to 0 clears existing entries and prevents caching even 0-byte items.
+        cache.set_max_bytes(0);
+        assert!(cache.is_empty());
+        assert_eq!(cache.bytes(), 0);
+        cache.insert("zero", 4, 0);
+        cache.insert("nonzero", 5, 16);
+        assert!(cache.is_empty());
     }
 }
