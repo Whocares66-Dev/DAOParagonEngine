@@ -232,10 +232,13 @@ impl Plugin for ScriptPlugin {
                     body_overlay::overlay
                         .after(crate::frame::WorldPassSet)
                         .before(crate::frame::ModeUpdateSet),
+                    // Apply model fades after `ModeUpdateSet` (`lod_bands`) so objects shown by
+                    // `LodManager::PutInBand` (e.g. distant party members jumping back into range)
+                    // write their initial fade-in opacity before `PostUpdate::show_active` reveals them.
                     model_fades()
                         .in_set(crate::frame::WorldLiveSet)
-                        .after(crate::frame::WorldPassSet)
-                        .before(crate::frame::ModeUpdateSet),
+                        .after(crate::frame::ModeUpdateSet)
+                        .before(crate::frame::InterfaceUpdateSet),
                     // FrameUpdate's tail (0x005D7560), after the mode's update, whose clip events (the game speed) are
                     // read first: the scale of the frame, before `FrameStep`; and `LodManager::Update` (0x00619060)
                     // after the camera's update.
@@ -412,5 +415,111 @@ mod tests {
         app.world_mut().run_schedule(CreatureStep);
         assert_eq!(app.world().resource::<OnBodyAtStep>().0, Some(false));
         assert_eq!(rules(app.world()).creature(id).unwrap().tree_orders.len(), 1);
+    }
+
+    /// `model_fades()` (`scene_model`) must run after `lod_bands` (`ModeUpdateSet`) so that a hidden
+    /// creature whose fade-out reset its materials to opaque `1.0` receives its initial fade-in alpha
+    /// on the very frame `LodManager::PutInBand` calls `SetVisible(true)`, before `PostUpdate::show_active`
+    /// flips `Visibility::Hidden` to `Visibility::Inherited`.
+    /// [CCObject::SetVisible 0x0069A950 -> AddToScene + SetVisibilityTarget(1) + UpdateFade;
+    /// AnimBase::RemoveFromScene 0x00A5D980 leaves opacity at 0.0 while out of scene.]
+    #[test]
+    fn lod_show_applies_initial_fade_alpha_on_first_visible_frame() {
+        use crate::render::material::{character::DaoCharacter, static_mesh::DaoStatic};
+        use crate::render::material_fade::{CameraFaded, tests::character_material};
+        use crate::render::render_path::{PathCamera, PathMaterials, Vanilla};
+        use crate::render::shadow::FadeoutObject;
+        use paragon_core::game::party::selection::set_selection;
+        use paragon_core::world::objects::scene::Scene;
+        use std::time::Duration;
+
+        // 1. Schedule order check against the real ScriptPlugin graph.
+        let mut ordered = App::new();
+        ordered.add_plugins((crate::frame::FrameOrderPlugin, crate::scripting::ScriptPlugin));
+        let [lod, scene] = ordered.world_mut().schedule_scope(Update, |world, schedule| {
+            schedule.initialize(world).unwrap();
+            [
+                IntoSystem::into_system(super::lod_bands).system_type(),
+                IntoSystem::into_system(super::scene_model::scene_model).system_type(),
+            ]
+            .map(|wanted| {
+                let mut systems = schedule.systems().unwrap();
+                systems.position(|(_, s)| s.system_type() == wanted).unwrap()
+            })
+        });
+        assert!(lod < scene, "lod_bands at {lod}, scene_model at {scene}");
+
+        // 2. End-to-end single-frame check: hidden creature jumps into range -> first visible frame is faded, not 1.0.
+        let index = paragon_assets::Index::build(&std::env::temp_dir().join("lod-fade-first-frame"), None, None)
+            .expect("empty index");
+        let mut made = paragon_core::world::World::default();
+        let area = made.add(ObjectType::Area, "a", "a", made.module(), default());
+        let hero = made.add(ObjectType::Creature, "hero", "hero", area, default());
+        set_selection(&mut made, hero, false);
+        let follower = made.add(ObjectType::Creature, "follower", "follower", area, default());
+        {
+            let m = made.model_state_mut(follower).unwrap();
+            m.scene = Scene::gone();
+            m.shown_in_room = true;
+        }
+
+        let mut app = App::new();
+        app.add_plugins(crate::frame::FrameOrderPlugin)
+            .init_resource::<Assets<DaoStatic>>()
+            .init_resource::<Assets<DaoCharacter>>()
+            .init_resource::<crate::world::rooms::RoomVisibility>()
+            .insert_resource(crate::world::level::Install(index.into()))
+            .add_message::<paragon_core::game::performing::BandPassAsked>()
+            .add_systems(
+                Update,
+                (
+                    super::lod_bands.in_set(crate::frame::ModeUpdateSet),
+                    super::model_fades()
+                        .in_set(crate::frame::WorldLiveSet)
+                        .after(crate::frame::ModeUpdateSet)
+                        .before(crate::frame::InterfaceUpdateSet),
+                ),
+            )
+            .add_systems(PostUpdate, super::active_wanted.pipe(super::show_active));
+        rules_into(app.world_mut(), made);
+
+        let mut real = Time::<Real>::default();
+        real.advance_by(Duration::from_millis(16));
+        app.insert_resource(real);
+        app.world_mut()
+            .resource_mut::<Time<crate::frame::Frame>>()
+            .advance_by(Duration::from_millis(16));
+
+        app.world_mut().spawn((PathCamera, Transform::IDENTITY));
+        let original = character_material(app.world_mut(), 1.0, Vec4::ZERO);
+        let drawing = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            follower,
+            (Transform::IDENTITY, Visibility::Hidden),
+        );
+        let mesh = app
+            .world_mut()
+            .spawn((ChildOf(drawing), PathMaterials::new(Vanilla::Character(original), None)))
+            .id();
+
+        app.update();
+
+        assert_eq!(
+            *app.world().get::<Visibility>(drawing).unwrap(),
+            Visibility::Inherited,
+            "creature should become visible on the frame LodManager shows it"
+        );
+        let Vanilla::Character(handle) = &app.world().get::<PathMaterials>(mesh).unwrap().vanilla else {
+            panic!("character material");
+        };
+        let mat = app.world().resource::<Assets<DaoCharacter>>().get(handle).unwrap();
+        assert!(
+            mat.params.misc.x > 0.0 && mat.params.misc.x < 0.1,
+            "first visible frame must start faded in (~0.032), not opaque 1.0; got {}",
+            mat.params.misc.x
+        );
+        assert!(mat.state.blend.is_some(), "first visible frame must be alpha-blended");
+        assert!(app.world().get::<CameraFaded>(mesh).is_some());
+        assert!(app.world().get::<FadeoutObject>(mesh).is_some());
     }
 }
