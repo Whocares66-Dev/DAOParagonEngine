@@ -14,13 +14,13 @@ use eframe::egui::{
 use paragon_types::display::{format_resolution, resolution_choices};
 use paragon_types::options::{
     AoMode, BindlessMode, BloomMode, FontScalePreset, FpsLimit, LABEL_UPSCALING, LodDistanceMode, META_AO,
-    META_BINDLESS, META_BLOOM, META_CONTROLLED_TACTICS, META_DETAILED_STATS, META_DISTANT_FOG, META_ENABLE_CONSOLE,
-    META_FONT_SCALE, META_FPS_LIMIT, META_FULL_SCREEN, META_GRAPHICS_DETAIL, META_HDR_OUTPUT, META_LANGUAGE,
-    META_LENS_FLARE, META_LOD_DISTANCE, META_MSAA, META_REALTIME_SHADOWS, META_RESOLUTION, META_SHARPENING,
-    META_SHOW_STATS, META_SKIP_INTRO_MOVIES, META_SMAA, META_SOUND, META_TAP_TO_HIGHLIGHT, META_TEXTURE_DETAIL,
-    META_UI_SCALE, META_VSYNC, OptionMeta, SECTION_AUDIO, SECTION_DEBUG, SECTION_DETAIL, SECTION_GAMEPLAY,
-    SECTION_GRAPHICS, SECTION_INTERFACE, SECTION_LANGUAGE, SECTION_SCREEN, SharpeningMode, SuperResolutionMode,
-    UiScalePreset, platform_upscaling_tooltip,
+    META_BINDLESS, META_BLOOM, META_BORDERLESS, META_CONTROLLED_TACTICS, META_DETAILED_STATS, META_DISTANT_FOG,
+    META_ENABLE_CONSOLE, META_FONT_SCALE, META_FPS_LIMIT, META_FULL_SCREEN, META_GRAPHICS_DETAIL, META_HDR_OUTPUT,
+    META_LANGUAGE, META_LENS_FLARE, META_LOD_DISTANCE, META_MSAA, META_REALTIME_SHADOWS, META_RESOLUTION,
+    META_SHARPENING, META_SHOW_STATS, META_SKIP_INTRO_MOVIES, META_SMAA, META_SOUND, META_TAP_TO_HIGHLIGHT,
+    META_TEXTURE_DETAIL, META_UI_SCALE, META_VSYNC, OptionMeta, SECTION_AUDIO, SECTION_DEBUG, SECTION_DETAIL,
+    SECTION_GAMEPLAY, SECTION_GRAPHICS, SECTION_INTERFACE, SECTION_LANGUAGE, SECTION_SCREEN, SharpeningMode,
+    SuperResolutionMode, UiScalePreset, platform_upscaling_tooltip,
 };
 
 use crate::config::{
@@ -225,6 +225,7 @@ enum SettingId {
     Language,
     Resolution,
     FullScreen,
+    Borderless,
     VSync,
     FpsLimit,
     GraphicsDetail,
@@ -267,6 +268,7 @@ const DISPLAY_AUDIO_LEFT_SECTIONS: &[SectionSpec] = &[
         rows: &[
             SettingId::Resolution,
             SettingId::FullScreen,
+            SettingId::Borderless,
             SettingId::VSync,
             SettingId::FpsLimit,
         ],
@@ -329,6 +331,7 @@ fn setting_meta(setting: SettingId) -> OptionMeta {
         SettingId::Language => META_LANGUAGE,
         SettingId::Resolution => META_RESOLUTION,
         SettingId::FullScreen => META_FULL_SCREEN,
+        SettingId::Borderless => META_BORDERLESS,
         SettingId::VSync => META_VSYNC,
         SettingId::FpsLimit => META_FPS_LIMIT,
         SettingId::GraphicsDetail => META_GRAPHICS_DETAIL,
@@ -619,6 +622,7 @@ impl LauncherState {
     fn setting_bool(&self, setting: SettingId) -> Option<bool> {
         match setting {
             SettingId::FullScreen => Some(self.draft.options.full_screen),
+            SettingId::Borderless => Some(self.draft.paragon.borderless),
             SettingId::VSync => Some(self.draft.options.vsync),
             SettingId::Sound => Some(self.draft.options.sound_enabled),
             SettingId::ControlledTactics => Some(self.draft.paragon.controlled_tactics),
@@ -639,6 +643,7 @@ impl LauncherState {
     fn set_setting_bool(&mut self, setting: SettingId, value: bool) {
         match setting {
             SettingId::FullScreen => self.draft.options.full_screen = value,
+            SettingId::Borderless => self.draft.paragon.borderless = value,
             SettingId::VSync => self.draft.options.vsync = value,
             SettingId::Sound => self.draft.options.sound_enabled = value,
             SettingId::ControlledTactics => self.draft.paragon.controlled_tactics = value,
@@ -2624,7 +2629,7 @@ mod tests {
     }
 
     #[test]
-    fn tabs_cover_all_twenty_eight_settings_uniquely_with_non_empty_hovertext() {
+    fn tabs_cover_all_twenty_nine_settings_uniquely_with_non_empty_hovertext() {
         let all: Vec<SettingId> = DISPLAY_AUDIO_LEFT_SECTIONS
             .iter()
             .chain(DISPLAY_AUDIO_RIGHT_SECTIONS.iter())
@@ -2632,9 +2637,9 @@ mod tests {
             .chain(PARAGON_RIGHT_SECTIONS.iter())
             .flat_map(|s| s.rows.iter().copied())
             .collect();
-        assert_eq!(all.len(), 28);
+        assert_eq!(all.len(), 29);
         let unique: HashSet<SettingId> = all.iter().copied().collect();
-        assert_eq!(unique.len(), 28);
+        assert_eq!(unique.len(), 29);
 
         let state = test_state(None, LauncherConfig::default(), InstallStatus::Unset);
         for id in all {
@@ -2807,6 +2812,7 @@ mod tests {
         state.set_setting_bool(SettingId::VSync, true);
         state.set_slider_step(SettingId::FpsLimit, FpsLimit::Limited(60).to_choice()); // 60 FPS
         state.set_setting_bool(SettingId::ControlledTactics, true);
+        state.set_setting_bool(SettingId::Borderless, false);
         state.save_configure().expect("save configure");
         assert!(!state.configure_open);
         assert!(state.committed.options.vsync);
@@ -2821,6 +2827,7 @@ mod tests {
         let disk_paragon = std::fs::read_to_string(&paths.paragon_ini).unwrap();
         assert!(disk_options.contains("UseVSync=1"));
         assert!(disk_paragon.contains("FpsLimit = 60"));
+        assert!(disk_paragon.contains("BorderlessFullScreen = false"));
         assert!(disk_paragon.contains("ControlledCharacterTactics = true"));
 
         let _ = std::fs::remove_dir_all(&dir);

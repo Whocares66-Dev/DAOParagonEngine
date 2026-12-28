@@ -21,6 +21,7 @@ use bevy::window::{Monitor, PresentMode, PrimaryMonitor, PrimaryWindow, VideoMod
 use paragon_core::gui::panels::options::{ListedMode, full_screen_mode};
 use paragon_types::options::{FpsLimit, KEY_FPS_LIMIT};
 
+use crate::mods::launcher_option::{Drafted, LauncherOption};
 use crate::mods::native_options::read_launcher_value;
 use crate::settings::Settings;
 
@@ -33,11 +34,8 @@ const REFRESH_MATCH_TOLERANCE_MHZ: f64 = 500.0;
 /// Active frame-rate limiter state. Defaults to [`FpsLimit::Off`] (complete no-op for headless tests).
 #[derive(Resource, Debug, Clone)]
 pub struct FramePacer {
-    limit: FpsLimit,
-    /// Pending edit from the in-game Options screen, committed on OK and discarded on Cancel/close.
-    draft: Option<FpsLimit>,
-    /// Set when the committed FPS limit changes at runtime so fullscreen V-Sync re-selects refresh rate.
-    refresh_dirty: bool,
+    /// Its change at runtime re-selects the refresh rate of full screen with V-Sync.
+    limit: Drafted<FpsLimit>,
     next_deadline: Option<Instant>,
     last_interval: Option<Duration>,
     oversleep_margin: Duration,
@@ -52,9 +50,7 @@ impl Default for FramePacer {
 impl FramePacer {
     pub const fn new(limit: FpsLimit) -> Self {
         Self {
-            limit,
-            draft: None,
-            refresh_dirty: false,
+            limit: Drafted::new(limit),
             next_deadline: None,
             last_interval: None,
             oversleep_margin: INITIAL_OVERSLEEP_MARGIN,
@@ -62,45 +58,7 @@ impl FramePacer {
     }
 
     pub const fn limit(&self) -> FpsLimit {
-        self.limit
-    }
-
-    /// Pending draft value edited on the in-game Options screen, if any.
-    pub const fn draft(&self) -> Option<FpsLimit> {
-        self.draft
-    }
-
-    /// Records a draft edit from the in-game Video tab (waits for OK before taking effect).
-    pub fn set_draft(&mut self, limit: FpsLimit) {
-        self.draft = Some(limit);
-    }
-
-    /// Discards any uncommitted in-game Options screen draft edit.
-    pub fn clear_draft(&mut self) {
-        self.draft = None;
-    }
-
-    /// Commits a pending draft edit if it differs from the active limit, returning the new committed limit.
-    pub fn commit_draft(&mut self) -> Option<FpsLimit> {
-        let next = self.draft.take()?;
-        if next == self.limit {
-            return None;
-        }
-        self.limit = next;
-        self.next_deadline = None;
-        self.last_interval = None;
-        self.refresh_dirty = true;
-        if let Some(fps) = next.fps() {
-            info!("frame pacing: limiting FPS to {fps}");
-        } else {
-            info!("frame pacing: FPS limit off");
-        }
-        Some(next)
-    }
-
-    /// Consumes whether a runtime FPS limit commit should re-evaluate fullscreen V-Sync refresh rate.
-    pub fn take_refresh_dirty(&mut self) -> bool {
-        std::mem::take(&mut self.refresh_dirty)
+        self.limit.saved()
     }
 
     /// Resolves the startup FPS limit from `PARAGON_FPS_LIMIT` (if set) or `[Launcher] FpsLimit` in `paragon.ini`.
@@ -115,13 +73,6 @@ impl FramePacer {
             info!("frame pacing: limiting FPS to {fps}");
         }
         Self::new(limit)
-    }
-
-    /// Parses a `ClientOptions.SetClientOptionMessage FpsLimit <index>` token into an [`FpsLimit`].
-    pub fn parse_choice_token(raw: &str) -> Option<FpsLimit> {
-        let parsed = raw.trim().parse::<f32>().ok()?;
-        let idx = (parsed.round() as isize).clamp(0, FpsLimit::SLIDER_MAX_STEP as isize) as usize;
-        Some(FpsLimit::from_choice(idx))
     }
 
     /// Computes the next frame deadline relative to `now` for `target_interval`, without sleeping.
@@ -148,7 +99,7 @@ impl FramePacer {
 
     /// Waits until the planned deadline for the current frame, synchronized to V-Sync when enabled.
     pub fn pace(&mut self, vsync: bool, active_refresh_mhz: Option<u32>) {
-        let target = effective_frame_interval(self.limit, vsync, active_refresh_mhz);
+        let target = effective_frame_interval(self.limit(), vsync, active_refresh_mhz);
         let now = Instant::now();
         if let Some(deadline) = self.plan_wait(now, target) {
             sleep_until(deadline, &mut self.oversleep_margin);
@@ -159,6 +110,44 @@ impl FramePacer {
             {
                 self.next_deadline = Some(wake + interval);
             }
+        }
+    }
+}
+
+impl LauncherOption for FramePacer {
+    type Value = FpsLimit;
+    const KEY: &'static str = KEY_FPS_LIMIT;
+    const DEFAULT: FpsLimit = FpsLimit::Off;
+
+    fn value(&self) -> &Drafted<FpsLimit> {
+        &self.limit
+    }
+
+    fn value_mut(&mut self) -> &mut Drafted<FpsLimit> {
+        &mut self.limit
+    }
+
+    fn token(limit: FpsLimit) -> String {
+        limit.to_choice().to_string()
+    }
+
+    fn parse_token(raw: &str) -> Option<FpsLimit> {
+        let parsed = raw.trim().parse::<f32>().ok()?;
+        let idx = (parsed.round() as isize).clamp(0, FpsLimit::SLIDER_MAX_STEP as isize) as usize;
+        Some(FpsLimit::from_choice(idx))
+    }
+
+    fn ini_value(limit: FpsLimit) -> Option<String> {
+        limit.ini_value()
+    }
+
+    fn committed(&mut self) {
+        self.next_deadline = None;
+        self.last_interval = None;
+        if let Some(fps) = self.limit().fps() {
+            info!("frame pacing: limiting FPS to {fps}");
+        } else {
+            info!("frame pacing: FPS limit off");
         }
     }
 }
@@ -304,7 +293,7 @@ pub(crate) fn pace_frame(
     windows: Query<&Window, With<PrimaryWindow>>,
     monitors: Query<&Monitor, With<PrimaryMonitor>>,
 ) {
-    if pacer.limit.fps().is_none() {
+    if pacer.limit().fps().is_none() {
         return;
     }
     let window = windows.single().ok();

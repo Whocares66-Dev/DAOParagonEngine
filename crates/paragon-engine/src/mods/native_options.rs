@@ -12,14 +12,15 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::launcher_option;
 use bevy::prelude::*;
 use paragon_core::gui::GameMode;
 use paragon_core::input::InputState;
 use paragon_core::input::bindings::MOD_ACTION_PREFIX;
 use paragon_plugin::gui::{ModScaleform, SharedTree};
 use paragon_plugin::options::ModOptionsRegistry;
-use paragon_plugin::paragon_gui::options_movie::{self, Choice, KeySection, Section, Tab};
-use paragon_types::options::{FpsLimit, KEY_FPS_LIMIT, META_FPS_LIMIT};
+use paragon_plugin::paragon_gui::options_movie::{self, Choice, KeySection, Section, Tab, Toggle, VideoControls};
+use paragon_types::options::{FpsLimit, KEY_BORDERLESS, KEY_FPS_LIMIT, META_BORDERLESS, META_FPS_LIMIT};
 
 const PARAGON_INI_FILE: &str = "paragon.ini";
 
@@ -38,7 +39,7 @@ pub(crate) struct NativeOptionsHostState {
     loaded_mods: HashSet<String>,
     loaded_registry_version: Option<u64>,
     registered_actions: HashSet<String>,
-    patched_signature: Option<(Vec<Section>, Choice, Vec<KeySection>)>,
+    patched_signature: Option<(Vec<Section>, VideoControls, Vec<KeySection>)>,
     last_registry_version: u64,
 }
 
@@ -197,15 +198,23 @@ fn update_launcher_ini_key(existing: &str, name: &str, value: Option<&str>) -> S
     }
 }
 
-/// Native stepped-slider descriptor for `[Launcher] FpsLimit` injected beneath `OptVSync_mc` on the Video tab.
-pub(crate) fn fps_limit_choice() -> Choice {
+/// The `[Launcher]` options on the game's own Video tab: `BorderlessFullScreen` beneath the full-screen checkbox and
+/// the `FpsLimit` stepped slider beneath V-Sync.
+fn video_controls() -> VideoControls {
     let catalog = paragon_core::i18n::active_catalog();
-    Choice {
-        option: KEY_FPS_LIMIT.to_owned(),
-        label: catalog.tr(META_FPS_LIMIT.label).to_owned(),
-        tooltip: catalog.tr(META_FPS_LIMIT.tooltip).to_owned(),
-        values: FpsLimit::preset_labels(&catalog),
-        dropdown: false,
+    VideoControls {
+        under_full_screen: Toggle {
+            option: KEY_BORDERLESS.to_owned(),
+            label: catalog.tr(META_BORDERLESS.label).to_owned(),
+            tooltip: catalog.tr(META_BORDERLESS.tooltip).to_owned(),
+        },
+        under_vsync: Choice {
+            option: KEY_FPS_LIMIT.to_owned(),
+            label: catalog.tr(META_FPS_LIMIT.label).to_owned(),
+            tooltip: catalog.tr(META_FPS_LIMIT.tooltip).to_owned(),
+            values: FpsLimit::preset_labels(&catalog),
+            dropdown: false,
+        },
     }
 }
 
@@ -429,6 +438,7 @@ pub(crate) fn sync_native_options_and_keys(
     mut input_state: Option<ResMut<InputState>>,
     rules_replaced: Option<Res<crate::scripting::rules::RulesReplaced>>,
     pacer: Option<Res<crate::frame::fps_limit::FramePacer>>,
+    full_screen: Option<Res<crate::main_setup::full_screen::FullScreenStyle>>,
     mut last_section_version: Local<Option<u64>>,
     mut last_actions_key: Local<Option<(u64, u32, bool, bool)>>,
 ) {
@@ -440,19 +450,19 @@ pub(crate) fn sync_native_options_and_keys(
         let mut sections = registry.native_option_sections();
         inject_builtin_client_options(&mut sections);
         localize_option_sections(&mut sections);
-        let fps_choice = fps_limit_choice();
+        let controls = video_controls();
         let key_sections = registry.native_key_sections();
         let changed = state
             .patched_signature
             .as_ref()
-            .is_none_or(|(prev_s, prev_fps, prev_k)| {
-                prev_s != &sections || prev_fps != &fps_choice || prev_k != &key_sections
+            .is_none_or(|(prev_s, prev_controls, prev_k)| {
+                prev_s != &sections || prev_controls != &controls || prev_k != &key_sections
             });
         if changed {
             let patch_sections = sections.clone();
-            let patch_fps_choice = fps_choice.clone();
+            let patch_controls = controls.clone();
             let patch_keys = key_sections.clone();
-            state.patched_signature = Some((sections, fps_choice, key_sections));
+            state.patched_signature = Some((sections, controls, key_sections));
             scaleform.add_movie_patch(
                 "paragon_native_optionsmenu",
                 0,
@@ -468,7 +478,7 @@ pub(crate) fn sync_native_options_and_keys(
                             })
                             .collect();
                         if let Some(patched) =
-                            options_movie::patch_console_options(&swf, &console_sections, Some(&patch_fps_choice))
+                            options_movie::patch_console_options(&swf, &console_sections, Some(&patch_controls))
                         {
                             info!(
                                 "mods: patched gp_optionsmenu.gfx with {} Paragon option section(s)",
@@ -499,11 +509,11 @@ pub(crate) fn sync_native_options_and_keys(
                             warn!("mods: could not patch mod option sections into optionsmenu.swf");
                         }
                     }
-                    if let Some(patched) = options_movie::add_video_screen_choice(&swf, &patch_fps_choice) {
-                        info!("mods: patched optionsmenu.swf Video tab with FPS Limit slider");
+                    if let Some(patched) = options_movie::add_video_controls(&swf, &patch_controls) {
+                        info!("mods: patched optionsmenu.swf Video tab with Borderless Full Screen and FPS Limit");
                         swf = patched;
                     } else {
-                        warn!("mods: could not patch FPS Limit slider into optionsmenu.swf");
+                        warn!("mods: could not patch Borderless Full Screen and FPS Limit into optionsmenu.swf");
                     }
                     if !patch_keys.is_empty() {
                         if let Some(patched) = options_movie::list_keys(&swf, &patch_keys) {
@@ -580,15 +590,9 @@ pub(crate) fn sync_native_options_and_keys(
             t.mod_options.insert(key, value);
         }
     }
-    if let Some(pacer) = pacer.as_deref()
-        && pacer.draft().is_none()
-    {
-        let token = pacer.limit().to_choice().to_string();
-        let mut t = tree.lock();
-        if t.mod_options.get(KEY_FPS_LIMIT) != Some(&token) {
-            t.mod_options.insert(KEY_FPS_LIMIT.to_owned(), token);
-        }
-    }
+    let tokens = &mut tree.lock().mod_options;
+    launcher_option::sync(pacer.as_deref(), tokens);
+    launcher_option::sync(full_screen.as_deref(), tokens);
 }
 
 #[cfg(test)]

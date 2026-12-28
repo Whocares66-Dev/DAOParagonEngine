@@ -19,6 +19,7 @@ pub(super) fn add_engine_plugins(app: &mut App) {
     // Ruffle's, are not among them).
     let settings = crate::settings::Settings::in_world(app.world());
     let frame_pacer = frame::fps_limit::FramePacer::from_settings(settings);
+    let full_screen_style = super::full_screen::FullScreenStyle::from_settings(settings);
     let options = ui::options::load_from(settings.options_file.as_deref());
     let startup_size = window_size(&options, settings.startup.window_size.as_deref());
     let gpu_diagnostics = settings.diagnostics.gpu;
@@ -108,7 +109,7 @@ pub(super) fn add_engine_plugins(app: &mut App) {
         .edit_schedule(PreUpdate, run_inline)
         .edit_schedule(StateTransition, run_inline)
         .edit_schedule(Last, run_inline);
-    app.insert_resource(frame_pacer);
+    app.insert_resource(frame_pacer).insert_resource(full_screen_style);
     app.add_plugins(render::hdr_output::HdrOutputPlugin);
     #[cfg(target_os = "macos")]
     app.add_plugins(input::macos_gamepad::MacosGamepadPlugin);

@@ -1,5 +1,7 @@
 #[path = "app/diagnostics.rs"]
 mod diagnostics;
+#[path = "app/full_screen.rs"]
+pub(crate) mod full_screen;
 #[path = "app/plugins.rs"]
 pub(crate) mod plugins;
 #[path = "app/start.rs"]

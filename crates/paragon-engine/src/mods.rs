@@ -7,6 +7,7 @@ pub(crate) mod actions;
 pub(crate) mod cosave;
 pub(crate) mod events;
 pub(crate) mod gameplay_options;
+pub(crate) mod launcher_option;
 pub(crate) mod native_options;
 pub(crate) mod ui_guard;
 pub(crate) mod wasm_host;

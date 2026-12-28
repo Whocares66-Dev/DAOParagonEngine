@@ -2,6 +2,9 @@
 //! the values are from and what takes effect).
 
 use crate::audio::mixer::Volumes;
+use crate::frame::fps_limit::FramePacer;
+use crate::main_setup::full_screen::FullScreenStyle;
+use crate::mods::launcher_option::{self, LauncherOption};
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::panels::options::{DisplayChange, Options};
@@ -42,22 +45,13 @@ pub(crate) fn message_with_options(
     match name {
         "ClientOptions.SetClientOptionMessage" => {
             if let Some((option, value)) = args.split_once(' ') {
-                if option == paragon_types::options::KEY_FPS_LIMIT {
-                    if let Some(chosen) = crate::frame::fps_limit::FramePacer::parse_choice_token(value) {
-                        tree.lock()
-                            .mod_options
-                            .insert(option.to_owned(), chosen.to_choice().to_string());
-                        if let Some(world) = world
-                            && let Some(mut pacer) = world
-                                .ecs_mut()
-                                .get_resource_mut::<crate::frame::fps_limit::FramePacer>()
-                        {
-                            pacer.set_draft(chosen);
-                        }
-                    }
+                let mut t = tree.lock();
+                let mut ecs = world.map(paragon_core::world::World::ecs_mut);
+                if launcher_option::edit::<FramePacer>(ecs.as_deref_mut(), &mut t.mod_options, option, value)
+                    || launcher_option::edit::<FullScreenStyle>(ecs, &mut t.mod_options, option, value)
+                {
                     return true;
                 }
-                let mut t = tree.lock();
                 if t.mod_options.contains_key(option) {
                     t.mod_options.insert(option.to_owned(), value.to_owned());
                     t.mod_option_changes.push((option.to_owned(), value.to_owned()));
@@ -89,22 +83,8 @@ pub(crate) fn message_with_options(
                     }
                     registry.commit();
                 }
-                if let Some(mut pacer) = world
-                    .ecs_mut()
-                    .get_resource_mut::<crate::frame::fps_limit::FramePacer>()
-                {
-                    if let Some(new_limit) = pacer.commit_draft() {
-                        crate::mods::native_options::write_launcher_value(
-                            options_file,
-                            paragon_types::options::KEY_FPS_LIMIT,
-                            new_limit.ini_value().as_deref(),
-                        );
-                    }
-                    t.mod_options.insert(
-                        paragon_types::options::KEY_FPS_LIMIT.to_owned(),
-                        pacer.limit().to_choice().to_string(),
-                    );
-                }
+                launcher_option::commit::<FramePacer>(world.ecs_mut(), &mut t.mod_options, options_file);
+                launcher_option::commit::<FullScreenStyle>(world.ecs_mut(), &mut t.mod_options, options_file);
             }
             true
         }
@@ -117,17 +97,9 @@ pub(crate) fn message_with_options(
                     .set(crate::mods::gameplay_options::KEY_DISABLE_INTRO_MOVIES, "1");
             }
             if group == VIDEO_GROUP {
-                t.mod_options.insert(
-                    paragon_types::options::KEY_FPS_LIMIT.to_owned(),
-                    paragon_types::options::FpsLimit::Off.to_choice().to_string(),
-                );
-                if let Some(world) = world
-                    && let Some(mut pacer) = world
-                        .ecs_mut()
-                        .get_resource_mut::<crate::frame::fps_limit::FramePacer>()
-                {
-                    pacer.set_draft(paragon_types::options::FpsLimit::Off);
-                }
+                let mut ecs = world.map(paragon_core::world::World::ecs_mut);
+                launcher_option::restore::<FramePacer>(ecs.as_deref_mut(), &mut t.mod_options);
+                launcher_option::restore::<FullScreenStyle>(ecs, &mut t.mod_options);
             }
             t.mod_option_restores.push(group);
             if group == CONTROLS_GROUP {
@@ -141,21 +113,11 @@ pub(crate) fn message_with_options(
 
 /// The screen's show (`GUIOptions::OnShow` 0x0072EBE0): the live values taken as the backup that a close puts back.
 pub(crate) fn show(cx: &mut crate::ui::gui::dispatch::Cx) {
-    let fps_token = cx
-        .world
-        .ecs_mut()
-        .get_resource_mut::<crate::frame::fps_limit::FramePacer>()
-        .map(|mut pacer| {
-            pacer.clear_draft();
-            pacer.limit().to_choice().to_string()
-        });
     {
         let mut t = cx.tree.lock();
         t.options.backup();
-        if let Some(token) = fps_token {
-            t.mod_options
-                .insert(paragon_types::options::KEY_FPS_LIMIT.to_owned(), token);
-        }
+        launcher_option::discard::<FramePacer>(cx.world.ecs_mut(), &mut t.mod_options);
+        launcher_option::discard::<FullScreenStyle>(cx.world.ecs_mut(), &mut t.mod_options);
         t.key_edits.push(KeyEdit::Begin);
     }
     if let Some(mut registry) = cx
@@ -187,19 +149,11 @@ pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
             t.mod_options.insert(key, value);
         }
     }
-    if let Some(mut pacer) = cx
-        .world
-        .ecs_mut()
-        .get_resource_mut::<crate::frame::fps_limit::FramePacer>()
-    {
-        if pacer.draft().is_some_and(|draft| draft != pacer.limit()) {
-            changed += 1;
-        }
-        pacer.clear_draft();
-        t.mod_options.insert(
-            paragon_types::options::KEY_FPS_LIMIT.to_owned(),
-            pacer.limit().to_choice().to_string(),
-        );
+    for differed in [
+        launcher_option::discard::<FramePacer>(cx.world.ecs_mut(), &mut t.mod_options),
+        launcher_option::discard::<FullScreenStyle>(cx.world.ecs_mut(), &mut t.mod_options),
+    ] {
+        changed += usize::from(differed);
     }
     // Vanilla's RevertAll (0x005E5F60) reloads the file. Back up the live bindings on open
     // so Cancel works with missing slots and a failed OK can be retried without losing edits.
@@ -207,12 +161,13 @@ pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
     info!("gui: options closed, {changed} changed values put back");
 }
 
-/// Live mouse input resources and window cursor-clip state kept in sync by [`apply_options`].
+/// Live mouse input resources, window cursor-clip state and full-screen style kept in sync by [`apply_options`].
 #[derive(bevy::ecs::system::SystemParam)]
 struct LiveInputAndWindow<'w, 's> {
     mouse_buttons: Option<ResMut<'w, crate::input::controls::MouseButtons>>,
     mouse_options: Option<ResMut<'w, crate::input::controls::MouseOptions>>,
     platform: Option<ResMut<'w, crate::Platform>>,
+    full_screen: Option<ResMut<'w, FullScreenStyle>>,
     camera: Option<Res<'w, crate::camera::GameCamera>>,
     cursors: Query<'w, 's, &'static mut bevy::window::CursorOptions, With<bevy::window::PrimaryWindow>>,
 }
@@ -230,7 +185,7 @@ pub struct ApplyFrame<'w, 's> {
     shadows: ResMut<'w, crate::render::shadow::Quality>,
     windows: Query<'w, 's, &'static mut Window, With<bevy::window::PrimaryWindow>>,
     monitors: Query<'w, 's, &'static bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
-    pacer: Option<ResMut<'w, crate::frame::fps_limit::FramePacer>>,
+    pacer: Option<ResMut<'w, FramePacer>>,
     render_resolution: Option<ResMut<'w, crate::render::render_scale::RenderResolution>>,
     msaa: crate::render::render_path::GameMsaa<'w>,
     cameras: Query<'w, 's, &'static mut Msaa, With<crate::render::render_path::PathCamera>>,
@@ -387,10 +342,18 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
     {
         let fps_refresh_dirty = pacer
             .as_deref_mut()
-            .is_some_and(crate::frame::fps_limit::FramePacer::take_refresh_dirty);
-        let change = t.options.take_display_change().or_else(|| {
-            (fps_refresh_dirty && t.options.vsync() && !saved.display_mode().windowed).then_some(DisplayChange::Reset)
-        });
+            .is_some_and(|pacer| pacer.value_mut().take_changed());
+        let style_changed = live
+            .full_screen
+            .as_deref_mut()
+            .is_some_and(|style| style.value_mut().take_changed());
+        let kept = saved.display_mode();
+        let change = match t.options.take_display_change() {
+            // The window is made full screen again in the new style, which takes a Reset's vsync with it.
+            None | Some(DisplayChange::Reset) if style_changed && !kept.windowed => Some(DisplayChange::Mode(kept)),
+            None if fps_refresh_dirty && t.options.vsync() && !kept.windowed => Some(DisplayChange::Reset),
+            change => change,
+        };
         if let Some(change) = change {
             let samples = msaa.select(saved);
             for mut camera in &mut cameras {
@@ -424,14 +387,13 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
                     }
                 }
             }
-            let fps_limit = pacer
-                .as_deref()
-                .map_or_default(crate::frame::fps_limit::FramePacer::limit);
+            let fps_limit = pacer.as_deref().map_or_default(FramePacer::limit);
             apply_display_change(
                 &mut commands,
                 &mut primary,
                 change,
                 t.options.vsync(),
+                live.full_screen.as_deref().copied().unwrap_or_default().borderless(),
                 fps_limit,
                 monitor,
             );
@@ -479,6 +441,7 @@ fn apply_display_change(
     window: &mut Mut<Window>,
     change: DisplayChange,
     vsync: bool,
+    borderless: bool,
     fps_limit: paragon_types::options::FpsLimit,
     monitor: &bevy::window::Monitor,
 ) {
@@ -492,7 +455,7 @@ fn apply_display_change(
     }
     match change {
         DisplayChange::Mode(mode) => {
-            crate::apply_window_mode(commands, window, mode, fps_limit, monitor);
+            crate::apply_window_mode(commands, window, mode, borderless, fps_limit, monitor);
         }
         DisplayChange::Reset => {
             // If V-Sync changed in exclusive full screen with an FPS limit active, re-select the refresh rate
@@ -506,7 +469,7 @@ fn apply_display_change(
                     height: v.physical_size.y,
                     windowed: false,
                 };
-                crate::apply_window_mode(commands, window, mode, fps_limit, monitor);
+                crate::apply_window_mode(commands, window, mode, borderless, fps_limit, monitor);
             }
         }
     }
@@ -1272,6 +1235,7 @@ mod tests {
                     windowed: true,
                 }),
                 false,
+                true,
                 paragon_types::options::FpsLimit::Off,
                 &monitor,
             );
@@ -1447,9 +1411,61 @@ mod tests {
         );
     }
 
+    /// The Video tab's Borderless Full Screen waits for OK, is saved only where it is off, and Restore Defaults on the
+    /// Video tab alone turns it back on.
+    #[test]
+    fn options_menu_borderless_draft_commit_and_video_restore_defaults() {
+        let dir = std::env::temp_dir().join(format!("paragon-options-borderless-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let options_file = dir.join("options.ini");
+        let paragon_file = dir.join("paragon.ini");
+        std::fs::write(&paragon_file, "[Launcher]\nGameDir = /games/dao\n").unwrap();
+
+        let tree = SharedTree::default();
+        let mut world = paragon_core::world::World::default();
+        world.ecs_mut().insert_resource(FullScreenStyle::default());
+        let send = |world: &mut paragon_core::world::World, message: &str| {
+            assert!(message_with_options(message, &tree, Some(world), Some(&options_file)));
+            tree.lock().mod_options.get(FullScreenStyle::KEY).cloned()
+        };
+        let borderless = |world: &paragon_core::world::World| world.ecs().resource::<FullScreenStyle>().borderless();
+
+        let off = "ClientOptions.SetClientOptionMessage BorderlessFullScreen 0";
+        assert_eq!(send(&mut world, off).as_deref(), Some("0"));
+        assert!(borderless(&world), "an edit waits for OK");
+
+        assert_eq!(send(&mut world, "ClientOptions.CommitOptions").as_deref(), Some("0"));
+        assert!(!borderless(&world));
+        assert!(
+            world
+                .ecs_mut()
+                .resource_mut::<FullScreenStyle>()
+                .value_mut()
+                .take_changed()
+        );
+        let saved = std::fs::read_to_string(&paragon_file).unwrap();
+        assert!(saved.contains("BorderlessFullScreen = false"), "saved={saved}");
+
+        assert_eq!(
+            send(&mut world, "ClientOptions.RestoreDefaults 1").as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            send(&mut world, "ClientOptions.RestoreDefaults 4").as_deref(),
+            Some("1")
+        );
+        assert_eq!(send(&mut world, "ClientOptions.CommitOptions").as_deref(), Some("1"));
+        assert!(borderless(&world));
+        let saved = std::fs::read_to_string(&paragon_file).unwrap();
+        assert!(saved.contains("GameDir = /games/dao"), "saved={saved}");
+        assert!(!saved.contains(FullScreenStyle::KEY), "saved={saved}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn options_menu_fps_limit_draft_cancel_commit_and_video_restore_defaults() {
-        use crate::frame::fps_limit::FramePacer;
         use paragon_types::options::{FpsLimit, KEY_FPS_LIMIT};
         use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -1484,19 +1500,12 @@ mod tests {
             Some("4")
         );
         assert_eq!(world.ecs().resource::<FramePacer>().limit(), FpsLimit::Off);
-        assert_eq!(
-            world.ecs().resource::<FramePacer>().draft(),
-            Some(FpsLimit::Limited(60))
-        );
 
         // Cancel/close discards draft and restores token.
-        {
-            let mut pacer = world.ecs_mut().resource_mut::<FramePacer>();
-            pacer.clear_draft();
-            tree.lock()
-                .mod_options
-                .insert(KEY_FPS_LIMIT.to_owned(), pacer.limit().to_choice().to_string());
-        }
+        assert!(launcher_option::discard::<FramePacer>(
+            world.ecs_mut(),
+            &mut tree.lock().mod_options
+        ));
         assert_eq!(
             tree.lock().mod_options.get(KEY_FPS_LIMIT).map(String::as_str),
             Some("0")
@@ -1517,7 +1526,7 @@ mod tests {
             Some(&options_file),
         ));
         assert_eq!(world.ecs().resource::<FramePacer>().limit(), FpsLimit::Limited(72));
-        assert!(world.ecs_mut().resource_mut::<FramePacer>().take_refresh_dirty());
+        assert!(world.ecs_mut().resource_mut::<FramePacer>().value_mut().take_changed());
         let saved = std::fs::read_to_string(&paragon_file).unwrap();
         assert!(saved.contains("GameDir = /games/dao"), "saved={saved}");
         assert!(saved.contains("FpsLimit = 72"), "saved={saved}");
@@ -1529,7 +1538,6 @@ mod tests {
             Some(&mut world),
             Some(&options_file),
         ));
-        assert_eq!(world.ecs().resource::<FramePacer>().draft(), None);
         assert_eq!(
             tree.lock().mod_options.get(KEY_FPS_LIMIT).map(String::as_str),
             Some("5")

@@ -98,6 +98,15 @@ pub struct Choice {
     pub dropdown: bool,
 }
 
+/// The controls Paragon adds to the game's own Video tab, on both `optionsmenu` and `gp_optionsmenu`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoControls {
+    /// Placed directly beneath the game's full-screen checkbox.
+    pub under_full_screen: Toggle,
+    /// Placed directly beneath the game's V-Sync checkbox.
+    pub under_vsync: Choice,
+}
+
 /// A native action button in `optionsmenu` (styled like Restore Defaults).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Button {
@@ -416,77 +425,120 @@ pub fn add_sections(movie: &[u8], sections: &[Section]) -> Option<(Vec<u8>, Vec<
     Some((patched, shown))
 }
 
-/// Injects a single native stepped slider or dropdown directly beneath `OptVSync_mc` on the Video tab's
-/// `Screen` column (preserving the vanilla two-column Video layout).
+/// Injects [`VideoControls`] into the Video tab's `Screen` column, keeping the vanilla two-column layout: the toggle
+/// directly beneath `OptFullscreen_mc`, which moves up one row into the gap under `OptResolution_mc`, and the choice
+/// directly beneath `OptVSync_mc`.
 ///
-/// If a mod has already compacted `Detail` into the left column (`layout_video`), falls back to the first
-/// open slot in the Video tab's right column so nothing overlaps. Idempotent if the control already exists.
-pub fn add_video_screen_choice(movie: &[u8], choice: &Choice) -> Option<Vec<u8>> {
-    let instance_name = control_instance(&choice.option);
-    if patch::find_instance(movie, &instance_name).is_some() {
+/// If a mod has already compacted `Detail` into the left column (`layout_video`), both fall back to the first open
+/// slots in the Video tab's right column so nothing overlaps. Idempotent if the controls already exist.
+pub fn add_video_controls(movie: &[u8], controls: &VideoControls) -> Option<Vec<u8>> {
+    let movie = add_video_toggle(movie, &controls.under_full_screen)?;
+    add_video_choice(&movie, &controls.under_vsync)
+}
+
+/// Whether `layout_video` has moved `Detail` into the `Screen` column, which leaves no room there.
+fn video_is_compact(movie: &[u8]) -> Option<bool> {
+    let vsync = patch::find_instance(movie, VIDEO_SCREEN[3].name)?;
+    let fbfx = patch::find_instance(movie, VIDEO_DETAIL[3].name)?;
+    Some(fbfx.sprite == vsync.sprite)
+}
+
+/// The right column of a compacted Video tab and its first run of `rows` open slots.
+fn open_video_slot(movie: &[u8], rows: usize) -> Option<(Instance, Slot)> {
+    let [_, right] = video_columns(movie)?;
+    let slots = free_slots(movie, Tab::Video)?;
+    let first = first_run_in(&slots, rows, Some(1))?;
+    Some((right, slots[first]))
+}
+
+fn add_video_toggle(movie: &[u8], toggle: &Toggle) -> Option<Vec<u8>> {
+    let name = control_instance(&toggle.option);
+    if patch::find_instance(movie, &name).is_some() {
+        return Some(movie.to_vec());
+    }
+    let full_screen = patch::find_instance(movie, VIDEO_SCREEN[1].name)?;
+    let setup = toggle_setup(toggle);
+    let place = |x, y| Placement {
+        name,
+        character: full_screen.character,
+        depth: 0,
+        x,
+        y,
+    };
+    if video_is_compact(movie)? {
+        let (column, slot) = open_video_slot(movie, 1)?;
+        return place_video_control(movie, &column, place(slot.x, slot.y), &setup);
+    }
+    let raised = patch::remove_placed(movie, full_screen.sprite, full_screen.depth)?;
+    let raised = patch::place_in_sprite(
+        &raised,
+        full_screen.sprite,
+        &[Placement {
+            name: full_screen.name.clone(),
+            character: full_screen.character,
+            depth: full_screen.depth,
+            x: full_screen.x,
+            y: full_screen.y - ROW_PITCH,
+        }],
+    )?;
+    place_video_control(&raised, &full_screen, place(full_screen.x, full_screen.y), &setup)
+}
+
+fn add_video_choice(movie: &[u8], choice: &Choice) -> Option<Vec<u8>> {
+    let name = control_instance(&choice.option);
+    if patch::find_instance(movie, &name).is_some() {
         return Some(movie.to_vec());
     }
     let symbols = symbols_of(movie);
-    let symbol = if choice.dropdown {
-        symbols.picker?
+    let compact = video_is_compact(movie)?;
+    let layout = VIDEO_TAB[usize::from(compact)];
+    let (character, right, down, setup) = if choice.dropdown {
+        (
+            symbols.picker?,
+            layout.dropdown_right,
+            DROPDOWN_DOWN,
+            dropdown_setup(choice),
+        )
     } else {
-        symbols.slider?
+        (symbols.slider?, layout.slider_right, 0, slider_setup(choice))
     };
-    let vsync = patch::find_instance(movie, VIDEO_SCREEN[3].name)?;
-    let fbfx = patch::find_instance(movie, VIDEO_DETAIL[3].name)?;
-
-    let (sprite, deepest, x, y) = if fbfx.sprite == vsync.sprite {
-        let columns = video_columns(movie)?;
-        let slots = free_slots(movie, Tab::Video)?;
-        let first = first_run_in(&slots, 2, Some(1))?;
-        let slot = slots[first];
-        let layout = VIDEO_TAB[1];
-        let right = if choice.dropdown {
-            layout.dropdown_right
-        } else {
-            layout.slider_right
-        };
-        let down = if choice.dropdown { DROPDOWN_DOWN } else { 0 };
-        (columns[1].sprite, columns[1].deepest, slot.x + right, slot.y + down)
+    let (column, x, y) = if compact {
+        let (column, slot) = open_video_slot(movie, 2)?;
+        (column, slot.x, slot.y)
     } else {
-        let layout = VIDEO_TAB[0];
-        let right = if choice.dropdown {
-            layout.dropdown_right
-        } else {
-            layout.slider_right
-        };
-        let down = if choice.dropdown { DROPDOWN_DOWN } else { 0 };
-        (vsync.sprite, vsync.deepest, vsync.x + right, vsync.y + ROW_PITCH + down)
+        let vsync = patch::find_instance(movie, VIDEO_SCREEN[3].name)?;
+        let (x, y) = (vsync.x, vsync.y + ROW_PITCH);
+        (vsync, x, y)
     };
+    let placement = Placement {
+        name,
+        character,
+        depth: 0,
+        x: x + right,
+        y: y + down,
+    };
+    place_video_control(movie, &column, placement, &setup)
+}
 
-    let slider_depth = deepest.wrapping_add(DEPTH_STEP);
-    let mut placements = vec![Placement {
-        name: instance_name,
-        character: symbol,
-        depth: slider_depth,
-        x,
-        y,
-    }];
-    // Keep `OptResolution_mc` above our newly added control so its dropdown popup never renders behind FPS Limit.
+/// Places `control` over everything in `column`'s sprite but the Resolution dropdown, whose popup opens over it.
+fn place_video_control(movie: &[u8], column: &Instance, control: Placement, setup: &[u8]) -> Option<Vec<u8>> {
+    let sprite = column.sprite;
+    let depth = column.deepest.wrapping_add(DEPTH_STEP);
+    let mut placements = vec![Placement { depth, ..control }];
     let mut working = movie.to_vec();
     if let Some(res) = patch::find_instance(&working, VIDEO_SCREEN[0].name)
         && res.sprite == sprite
-        && res.depth < slider_depth
+        && res.depth < depth
     {
         working = patch::remove_placed(&working, res.sprite, res.depth)?;
         placements.push(Placement {
             name: res.name,
             character: res.character,
-            depth: slider_depth.wrapping_add(DEPTH_STEP),
+            depth: depth.wrapping_add(DEPTH_STEP),
             x: res.x,
             y: res.y,
         });
     }
-    let setup = if choice.dropdown {
-        dropdown_setup(choice)
-    } else {
-        slider_setup(choice)
-    };
     let patched = patch::place_in_sprite(&working, sprite, &placements)?;
     patch::insert_before(
         &patched,
@@ -494,7 +546,7 @@ pub fn add_video_screen_choice(movie: &[u8], choice: &Choice) -> Option<Vec<u8>>
             reg: SETUP_REGISTER,
             member: FIRST_SETUP.to_owned(),
         },
-        &setup,
+        setup,
     )
 }
 
@@ -1663,7 +1715,7 @@ mod tests {
 
     #[cfg(feature = "ruffle")]
     #[test]
-    fn ruffle_runs_fps_limit_slider_below_vsync_on_video_tab() {
+    fn ruffle_runs_borderless_toggle_and_fps_limit_slider_on_video_tab() {
         use crate::player::{ExternalValue, Gui, Host, Reply};
         use paragon_core::gui::tree::observer::Walk;
         use std::sync::{Arc, Mutex};
@@ -1715,11 +1767,36 @@ mod tests {
             .collect(),
             dropdown: false,
         };
-        let patched = add_video_screen_choice(&swf, &fps_choice).expect("add FPS Limit slider below V-Sync");
+        let full_screen = patch::find_instance(&swf, "OptFullscreen_mc").expect("OptFullscreen_mc");
+        let controls = VideoControls {
+            under_full_screen: Toggle {
+                option: "BorderlessFullScreen".to_owned(),
+                label: "Borderless Full Screen".to_owned(),
+                tooltip: "Cover the display with a borderless window.".to_owned(),
+            },
+            under_vsync: fps_choice,
+        };
+        let patched = add_video_controls(&swf, &controls).expect("add the Video controls");
         assert_eq!(
-            add_video_screen_choice(&patched, &fps_choice).expect("idempotent add"),
+            add_video_controls(&patched, &controls).expect("idempotent add"),
             patched,
-            "add_video_screen_choice must be idempotent"
+            "add_video_controls must be idempotent"
+        );
+        let raised = patch::find_instance(&patched, "OptFullscreen_mc").expect("OptFullscreen_mc kept");
+        let borderless = patch::find_instance(&patched, "OptBorderlessFullScreen_mc").expect("borderless placed");
+        let resolution = patch::find_instance(&patched, "OptResolution_mc").expect("OptResolution_mc kept");
+        assert_eq!(
+            (raised.x, raised.y, raised.depth),
+            (full_screen.x, full_screen.y - ROW_PITCH, full_screen.depth)
+        );
+        assert_eq!(
+            (borderless.sprite, borderless.character, borderless.x, borderless.y),
+            (full_screen.sprite, full_screen.character, full_screen.x, full_screen.y),
+            "the new checkbox takes the full-screen one's place"
+        );
+        assert!(
+            raised.y >= resolution.y + DROPDOWN_HEIGHT - CONTROL_HEIGHT / 2,
+            "the full-screen checkbox must stay clear of the Resolution dropdown"
         );
         let placed = patch::find_instance(&patched, "OptFpsLimit_mc").expect("OptFpsLimit_mc placed");
         assert_eq!(placed.sprite, vsync.sprite, "OptFpsLimit_mc must share V-Sync column");
@@ -1810,6 +1887,16 @@ mod tests {
         assert!(
             tokens.iter().any(|t| t == "ClientOptions.FpsLimit"),
             "ClientOptions.FpsLimit token observer must register on Video tab: {tokens:?}"
+        );
+        assert!(
+            tokens.iter().any(|t| t == "ClientOptions.BorderlessFullScreen"),
+            "ClientOptions.BorderlessFullScreen token observer must register on Video tab: {tokens:?}"
+        );
+        let depth = |name: &str| patch::find_instance(&patched, name).expect(name).depth;
+        assert!(
+            depth("OptResolution_mc") > depth("OptFpsLimit_mc")
+                && depth("OptResolution_mc") > depth("OptBorderlessFullScreen_mc"),
+            "the Resolution popup must open over the added controls"
         );
     }
 }

@@ -1,3 +1,4 @@
+use super::full_screen::FullScreenStyle;
 use crate::{camera, grab_mode};
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
@@ -11,11 +12,12 @@ pub(super) fn add_window_systems(
 ) {
     let mut platform = Platform::from_options(options);
     if background {
-        // A launch for automation stays a window whatever FullScreen says: exclusive full screen takes the display,
-        // and on Windows the focus with it (winit's `force_window_active`).
+        // A launch for automation stays a window whatever FullScreen says: full screen covers the display, and on
+        // Windows takes the focus (winit's `force_window_active`).
         platform.0.full_screen = false;
     }
     app.insert_resource(platform)
+        .init_resource::<FullScreenStyle>()
         .init_resource::<camera::projection::DesktopDisplaySize>()
         .insert_resource(camera::projection::AspectCorrectionOption {
             disabled: options.number("VideoOptions.DisableAspectRatioCorrection") != 0.0,
@@ -35,6 +37,11 @@ pub(super) fn add_window_systems(
             )
                 .chain(),
         );
+    #[cfg(target_os = "linux")]
+    app.add_systems(
+        Update,
+        super::full_screen::keep_wayland_borderless.before(start_device_window),
+    );
     #[cfg(windows)]
     app.add_systems(Update, apply_executable_window_icon);
 }
@@ -51,7 +58,7 @@ const MAIN_WINDOW_TITLE: &str = "Dragon Age";
 ///
 /// The window opens at the requested client size centered on the primary monitor, and remains resizable and
 /// maximizable so the player can drag to any size or maximize to fit in addition to choosing resolutions from
-/// Video Options. `FullScreen` takes it to exclusive full screen with the device ([`start_device_window`]).
+/// Video Options. `FullScreen` takes it to full screen with the device ([`start_device_window`]).
 ///
 /// Left to Bevy and winit, which make the window: the Win32 class registered once (+0x5C, 0x00416794-0x004167FC), the
 /// handle and the size kept on the platform (+0x48, +0x50, +0x54), and the false returned when the class or the window
@@ -221,10 +228,11 @@ fn apply_executable_window_icon(
 /// windowed unless FullScreen (+0x410, the option [`paragon_core::app::platform::Platform::full_screen`] holds), on the
 /// default adapter, the primary display. Core's `device_window` with the start's `WindowedSize::Kept` says which window
 /// that is ([`set_device_window`]): with FullScreen set, exclusive full screen at the display's mode nearest the size
-/// (#575). It waits for winit to have listed the displays, as the device waits for the window. It is the window's own,
-/// made whether or not the game's interface plays (it was the options screen's, which only the `gui` feature builds).
+/// (#575), or by default a borderless window over the display ([`FullScreenStyle`], #667). It waits for winit to have
+/// listed the displays, as the device waits for the window. It is the window's own, made whether or not the game's
+/// interface plays (it was the options screen's, which only the `gui` feature builds).
 ///
-/// Left to winit, which makes the full-screen window as Direct3D 9's exclusive swap chain does (the display switched to
+/// Left to winit, which makes the exclusive window as Direct3D 9's exclusive swap chain does (the display switched to
 /// the mode, `ChangeDisplaySettingsExW`, and the window over the whole display): the full-screen style
 /// `ApplyWindowStyle` (0x00869BD0) sets, WS_POPUP | WS_VISIBLE | WS_SYSMENU (0x90080000).
 fn start_device_window(
@@ -232,6 +240,7 @@ fn start_device_window(
     platform: Res<Platform>,
     startup_size: Res<StartupWindowSize>,
     pacer: Option<Res<crate::frame::fps_limit::FramePacer>>,
+    style: Res<FullScreenStyle>,
     mut primary: Query<&mut Window, With<PrimaryWindow>>,
     monitor: Query<&bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
 ) {
@@ -245,7 +254,14 @@ fn start_device_window(
         windowed: !platform.0.full_screen,
     };
     let fps_limit = pacer.map_or_default(|p| p.limit());
-    apply_window_mode(&mut commands, &mut window, asked, fps_limit, monitor);
+    apply_window_mode(
+        &mut commands,
+        &mut window,
+        asked,
+        style.borderless(),
+        fps_limit,
+        monitor,
+    );
 }
 
 /// Makes the first display listed the primary one where none is: Wayland has no primary display, and the window's size,
@@ -264,7 +280,8 @@ fn name_primary_monitor(
 
 /// Applies `mode` to the primary window via core's `device_window` (`WindowedSize::Kept`) and [`set_device_window`],
 /// scheduling [`PendingWindowCenter`] for windowed modes so [`position_primary_window`] centers the resized frame
-/// with `make_window_position`.
+/// with `make_window_position`. Full screen asked `borderless` is a window over the display in its own mode, which
+/// needs none of the listed ones: `render::render_scale` renders at the selected resolution and scales it up.
 ///
 /// Shared by both startup ([`start_device_window`]) and runtime Video Options / Alt+Enter changes
 /// (`ui::options_menu::apply_display_change`) so initial launch and live resolution switches follow the exact same
@@ -273,10 +290,16 @@ pub(crate) fn apply_window_mode(
     commands: &mut Commands,
     window: &mut Mut<Window>,
     mode: paragon_core::gui::panels::options::DisplayMode,
+    borderless: bool,
     fps_limit: paragon_types::options::FpsLimit,
     monitor: &bevy::window::Monitor,
 ) {
     use paragon_core::app::platform::{DeviceWindow, WindowedSize, device_window};
+    if borderless && !mode.windowed {
+        commands.remove_resource::<PendingWindowCenter>();
+        set_borderless(window);
+        return;
+    }
     let listed = listed_modes(monitor);
     let vsync = crate::frame::fps_limit::is_vsync_present_mode(window.present_mode);
     let target_refresh = crate::frame::fps_limit::preferred_fullscreen_refresh_mhz(
@@ -340,7 +363,7 @@ fn set_device_window(
                 "display: full screen {}x{} at {} mHz",
                 m.width, m.height, m.refresh_millihertz
             );
-            window.mode = fullscreen_window_mode(m);
+            window.mode = exclusive_window_mode(m);
         }
         None => warn!(
             "display: no full-screen mode of the format near {}x{}; the window kept",
@@ -349,26 +372,21 @@ fn set_device_window(
     }
 }
 
-/// Bevy's full-screen mode on the primary display.
+/// Bevy's borderless full screen on the primary display, given to the primary window.
 ///
-/// On macOS, `WindowMode::Fullscreen` (winit `Fullscreen::Exclusive`) calls `CGDisplayCapture`, which captures
-/// the display hardware behind a shielding window and blocks `Cmd+Tab`, Mission Control, and Space switching.
-/// Using `WindowMode::BorderlessFullscreen` (with Bevy's default `borderless_game = true`) enters winit's
-/// `simple_fullscreen` with `NSApplicationPresentationHideDock | NSApplicationPresentationHideMenuBar`, so the
-/// menu bar never pops down when the mouse hits the top edge while `Cmd+Tab` works immediately.
-///
-/// On Linux it is borderless too, at the desktop's own mode: winit ignores exclusive full screen on Wayland, and on X11
-/// it switches the display's mode without moving the other displays out of the way.
-fn fullscreen_window_mode(m: paragon_core::gui::panels::options::ListedMode) -> bevy::window::WindowMode {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    {
-        let _ = m;
-        bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Primary)
+/// On macOS a window that was not full screen enters winit's `simple_fullscreen` (Bevy's default `borderless_game`),
+/// whose menu bar never pops down when the mouse hits the top edge. One leaving exclusive full screen is in a Space
+/// already, which macOS animates away: it stays there in winit's own borderless mode, as `simple_fullscreen` cannot be
+/// entered until the Space is gone.
+fn set_borderless(window: &mut Mut<Window>) {
+    use bevy::window::{MonitorSelection, WindowMode};
+    let borderless = WindowMode::BorderlessFullscreen(MonitorSelection::Primary);
+    if window.mode == borderless {
+        return;
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
-        exclusive_window_mode(m)
-    }
+    info!("display: borderless full screen");
+    window.borderless_game = !matches!(window.mode, WindowMode::Fullscreen(..));
+    window.mode = borderless;
 }
 
 /// Bevy's exclusive full screen on the primary display at a listed mode.
@@ -715,6 +733,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(platform(true, false))
             .insert_resource(StartupWindowSize(configured))
+            .insert_resource(FullScreenStyle::new(false))
             .add_systems(Update, start_device_window.run_if(resource_exists::<StartupWindowSize>));
         let window_entity = app.world_mut().spawn((scaled, PrimaryWindow)).id();
         app.world_mut().spawn((
@@ -726,7 +745,7 @@ mod tests {
 
         assert_eq!(
             app.world().get::<Window>(window_entity).unwrap().mode,
-            fullscreen_window_mode(paragon_core::gui::panels::options::ListedMode {
+            exclusive_window_mode(paragon_core::gui::panels::options::ListedMode {
                 width: configured.x,
                 height: configured.y,
                 bits: 32,
@@ -753,6 +772,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(platform(true, false))
             .insert_resource(StartupWindowSize(UVec2::new(1920, 1080)))
+            .init_resource::<FullScreenStyle>()
             .add_systems(
                 Update,
                 (
@@ -796,6 +816,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(platform(false, false))
             .insert_resource(StartupWindowSize(configured))
+            .insert_resource(FullScreenStyle::new(false))
             .add_systems(Update, start_device_window.run_if(resource_exists::<StartupWindowSize>));
         let window_entity = app
             .world_mut()
@@ -824,6 +845,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(platform(true, false))
             .insert_resource(StartupWindowSize(configured))
+            .insert_resource(FullScreenStyle::new(false))
             .add_systems(Update, start_device_window.run_if(resource_exists::<StartupWindowSize>));
         let window_entity = app
             .world_mut()
@@ -845,7 +867,7 @@ mod tests {
         assert!(app.world().get_resource::<StartupWindowSize>().is_none());
         assert_eq!(
             app.world().get::<Window>(window_entity).unwrap().mode,
-            fullscreen_window_mode(paragon_core::gui::panels::options::ListedMode {
+            exclusive_window_mode(paragon_core::gui::panels::options::ListedMode {
                 width: configured.x,
                 height: configured.y,
                 bits: 32,
@@ -876,26 +898,55 @@ mod tests {
         }
     }
 
-    /// On macOS, full screen must use `WindowMode::BorderlessFullscreen` (native macOS Space without
-    /// `CGDisplayCapture`) so `Cmd+Tab` and Space switching work, and losing focus must leave the window
-    /// in borderless full screen rather than forcing it back to `Windowed`.
+    /// Full screen is a borderless window by default (#667), whatever modes the display lists, and exclusive at a listed
+    /// mode where the player asks for it. A change of style reaches a window already full screen.
     #[test]
-    fn borderless_fullscreen_survives_focus_loss_and_is_used_on_macos() {
-        let mode = paragon_core::gui::panels::options::ListedMode {
+    fn full_screen_is_borderless_unless_exclusive_is_asked_for() {
+        use bevy::window::{MonitorSelection, WindowMode};
+        let borderless = WindowMode::BorderlessFullscreen(MonitorSelection::Primary);
+        let full_screen = paragon_core::gui::panels::options::DisplayMode {
             width: 1920,
             height: 1080,
-            bits: 32,
-            refresh_millihertz: 60_000,
+            windowed: false,
         };
-        let chosen = fullscreen_window_mode(mode);
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        assert_eq!(
-            chosen,
-            bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Primary)
-        );
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        assert_eq!(chosen, exclusive_window_mode(mode));
+        let mut app = App::new();
+        let window = app.world_mut().spawn(Window::default()).id();
+        let mut give = |style: FullScreenStyle, monitor: bevy::window::Monitor| {
+            let system = move |mut commands: Commands, mut windows: Query<&mut Window>| {
+                apply_window_mode(
+                    &mut commands,
+                    &mut windows.single_mut().unwrap(),
+                    full_screen,
+                    style.borderless(),
+                    paragon_types::options::FpsLimit::Off,
+                    &monitor,
+                );
+            };
+            bevy::ecs::system::RunSystemOnce::run_system_once(app.world_mut(), system).unwrap();
+            let window = app.world().get::<Window>(window).unwrap();
+            (window.mode, window.borderless_game)
+        };
 
+        assert_eq!(
+            give(FullScreenStyle::default(), test_monitor(&[], 1.0)),
+            (borderless, true)
+        );
+        let listed = || test_monitor(&[(1920, 1080, 60)], 1.0);
+        let (exclusive, _) = give(FullScreenStyle::new(false), listed());
+        assert_eq!(
+            exclusive_mode(&exclusive).map(|m| (m.width, m.height, m.refresh_millihertz)),
+            Some((1920, 1080, 60_000))
+        );
+        assert_eq!(
+            give(FullScreenStyle::default(), listed()),
+            (borderless, false),
+            "the Space exclusive full screen made is kept"
+        );
+    }
+
+    /// Losing focus must leave a borderless window in full screen rather than forcing it back to `Windowed`.
+    #[test]
+    fn borderless_fullscreen_survives_focus_loss() {
         let mut app = App::new();
         app.add_message::<bevy::window::WindowFocused>()
             .add_systems(Update, on_activate_app);
@@ -930,7 +981,8 @@ mod tests {
         );
         let mut app = App::new();
         app.add_message::<bevy::window::WindowEvent>()
-            .add_message::<bevy::window::WindowFocused>();
+            .add_message::<bevy::window::WindowFocused>()
+            .insert_resource(FullScreenStyle::new(false));
         add_window_systems(&mut app, &options, configured, false);
         assert!(
             app.world()
@@ -954,17 +1006,13 @@ mod tests {
         );
 
         // Once in exclusive full screen, monitor reporting the switched mode must not overwrite DesktopDisplaySize.
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        {
-            let mut m = app.world_mut().get_mut::<bevy::window::Monitor>(mon).unwrap();
-            m.physical_width = 1024;
-            m.physical_height = 768;
-            app.update();
-            assert_eq!(
-                app.world().resource::<camera::projection::DesktopDisplaySize>().0,
-                UVec2::new(1920, 1080)
-            );
-        }
-        let _ = mon;
+        let mut m = app.world_mut().get_mut::<bevy::window::Monitor>(mon).unwrap();
+        m.physical_width = 1024;
+        m.physical_height = 768;
+        app.update();
+        assert_eq!(
+            app.world().resource::<camera::projection::DesktopDisplaySize>().0,
+            UVec2::new(1920, 1080)
+        );
     }
 }

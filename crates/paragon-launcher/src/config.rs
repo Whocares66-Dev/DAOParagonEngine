@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use paragon_types::options::{
-    AoMode, BindlessMode, BloomMode, FontScalePreset, FpsLimit, KEY_AO, KEY_BINDLESS, KEY_BLOOM,
+    AoMode, BindlessMode, BloomMode, FontScalePreset, FpsLimit, KEY_AO, KEY_BINDLESS, KEY_BLOOM, KEY_BORDERLESS,
     KEY_CONTROLLED_TACTICS, KEY_DETAILED_STATS, KEY_DISTANT_FOG, KEY_ENABLE_CONSOLE, KEY_FONT_SCALE, KEY_FPS_LIMIT,
     KEY_HDR_OUTPUT, KEY_LENS_FLARE, KEY_LOD_DISTANCE, KEY_REALTIME_SHADOWS, KEY_SHARPENING, KEY_SHOW_STATS, KEY_SMAA,
     KEY_TAP_TO_HIGHLIGHT, KEY_UI_SCALE, KEY_UPSCALING, LodDistanceMode, SECTION_DEBUG, SECTION_GAMEPLAY,
-    SECTION_GRAPHICS, SharpeningMode, SuperResolutionMode, UiScalePreset,
+    SECTION_GRAPHICS, SharpeningMode, SuperResolutionMode, UiScalePreset, borderless_from_ini, borderless_ini_value,
 };
 
 use crate::i18n::LocaleOption;
@@ -267,6 +267,8 @@ impl Default for OptionsConfig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParagonConfig {
     pub game_dir: PathBuf,
+    /// Full screen as a borderless window over the display (`true`), or exclusive.
+    pub borderless: bool,
     pub fps_limit: FpsLimit,
     pub bindless: BindlessMode,
     // Gameplay
@@ -301,6 +303,14 @@ impl ParagonConfig {
         }
     }
 
+    fn write_borderless(&self, doc: &mut IniDocument) {
+        if let Some(val) = borderless_ini_value(self.borderless) {
+            doc.set("Launcher", KEY_BORDERLESS, val, true);
+        } else {
+            doc.remove("Launcher", KEY_BORDERLESS);
+        }
+    }
+
     fn write_fps_limit(&self, doc: &mut IniDocument) {
         if let Some(val) = self.fps_limit.ini_value() {
             doc.set("Launcher", KEY_FPS_LIMIT, &val, true);
@@ -314,6 +324,7 @@ impl Default for ParagonConfig {
     fn default() -> Self {
         Self {
             game_dir: PathBuf::new(),
+            borderless: true,
             fps_limit: FpsLimit::Off,
             bindless: BindlessMode::Auto,
             controlled_tactics: false,
@@ -355,15 +366,19 @@ impl LauncherConfig {
         self.options.graphics_detail = defaults.graphics_detail;
         self.options.texture_detail = defaults.texture_detail;
         self.options.sound_enabled = defaults.sound_enabled;
-        self.paragon.fps_limit = FpsLimit::default();
+        let paragon = ParagonConfig::default();
+        self.paragon.borderless = paragon.borderless;
+        self.paragon.fps_limit = paragon.fps_limit;
     }
 
     /// Resets the **Paragon** tab options to defaults while preserving install path, language, and Display & Audio tab settings.
     pub fn reset_paragon_defaults(&mut self) {
         let game_dir = self.paragon.game_dir.clone();
+        let borderless = self.paragon.borderless;
         let fps_limit = self.paragon.fps_limit;
         self.paragon = ParagonConfig {
             game_dir,
+            borderless,
             fps_limit,
             ..ParagonConfig::default()
         };
@@ -444,6 +459,7 @@ impl LauncherConfig {
             if let Some(raw) = doc.get("Launcher", KEY_BINDLESS) {
                 config.paragon.bindless = BindlessMode::from_ini(raw);
             }
+            config.paragon.borderless = borderless_from_ini(doc.get("Launcher", KEY_BORDERLESS));
             if let Some(raw) = doc.get("Launcher", KEY_FPS_LIMIT)
                 && let Some(limit) = FpsLimit::from_ini(raw)
             {
@@ -638,6 +654,7 @@ impl LauncherConfig {
             doc.set("Launcher", "GameDir", trimmed_dir, true);
         }
         self.paragon.write_bindless(&mut doc);
+        self.paragon.write_borderless(&mut doc);
         self.paragon.write_fps_limit(&mut doc);
         doc.set(
             SECTION_GAMEPLAY,
@@ -803,6 +820,9 @@ impl LauncherConfig {
         }
         if self.paragon.bindless != baseline.bindless {
             self.paragon.write_bindless(&mut doc);
+        }
+        if self.paragon.borderless != baseline.borderless {
+            self.paragon.write_borderless(&mut doc);
         }
         if self.paragon.fps_limit != baseline.fps_limit {
             self.paragon.write_fps_limit(&mut doc);
@@ -1092,6 +1112,17 @@ KeepMe=yes
             assert_eq!(load(&ini).paragon.fps_limit, limit);
             assert_eq!(ini.matches("FpsLimit").count(), usize::from(limit != FpsLimit::Off));
         }
+
+        assert!(load("").paragon.borderless);
+        for borderless in [false, true] {
+            let mut config = load(&ini);
+            let baseline = config.paragon.clone();
+            config.paragon.borderless = borderless;
+            ini = config.apply_paragon_changes(&baseline, false, Some(&ini)).unwrap();
+            assert_eq!(load(&ini).paragon.borderless, borderless);
+            assert_eq!(ini.contains("BorderlessFullScreen = false"), !borderless);
+            assert_eq!(ini.matches(KEY_BORDERLESS).count(), usize::from(!borderless));
+        }
     }
 
     #[test]
@@ -1105,6 +1136,7 @@ CustomFlag = enabled
             options: OptionsConfig::default(),
             paragon: ParagonConfig {
                 game_dir: PathBuf::from("/Games/Dragon Age Origins"),
+                borderless: false,
                 fps_limit: FpsLimit::Limited(75),
                 bindless: BindlessMode::Enabled,
                 controlled_tactics: true,
@@ -1131,6 +1163,7 @@ CustomFlag = enabled
         assert!(rendered.contains("# Top comment\n"));
         assert!(rendered.contains("[ThirdPartyMod]\nCustomFlag = enabled\n"));
         assert!(rendered.contains("GameDir = /Games/Dragon Age Origins\n"));
+        assert!(rendered.contains("BorderlessFullScreen = false\n"));
         assert!(rendered.contains("FpsLimit = 75\n"));
         assert!(rendered.contains("ControlledCharacterTactics = true\n"));
         assert!(rendered.contains("TapToHighlight = true\n"));
@@ -1169,6 +1202,7 @@ CustomFlag = enabled
             },
             paragon: ParagonConfig {
                 game_dir: PathBuf::from("/Games/DAO"),
+                borderless: false,
                 fps_limit: FpsLimit::Limited(60),
                 bindless: BindlessMode::Disabled,
                 controlled_tactics: true,
@@ -1200,16 +1234,19 @@ CustomFlag = enabled
         assert_eq!(cfg.options.graphics_detail, GraphicsDetail::VeryHigh);
         assert_eq!(cfg.options.texture_detail, TextureDetail::Medium);
         assert!(cfg.options.sound_enabled);
+        assert!(cfg.paragon.borderless);
         assert_eq!(cfg.paragon.fps_limit, FpsLimit::Off);
         // Paragon tab settings untouched:
         assert!(!cfg.options.skip_intro_movies);
         assert!(cfg.paragon.controlled_tactics);
         assert_eq!(cfg.paragon.game_dir, PathBuf::from("/Games/DAO"));
 
+        cfg.paragon.borderless = false;
         cfg.paragon.fps_limit = FpsLimit::Limited(90);
         cfg.reset_paragon_defaults();
         assert_eq!(cfg.options.locale, LocaleOption::RuRu);
         assert_eq!(cfg.paragon.game_dir, PathBuf::from("/Games/DAO"));
+        assert!(!cfg.paragon.borderless);
         assert_eq!(cfg.paragon.fps_limit, FpsLimit::Limited(90));
         assert!(cfg.options.skip_intro_movies);
         assert!(!cfg.paragon.controlled_tactics);

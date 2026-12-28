@@ -80,6 +80,8 @@ pub const KEY_UPSCALING: &str = "Upscaling";
 pub const KEY_BINDLESS: &str = "Bindless";
 /// Startup option key for frame-rate cap (`[Launcher]`).
 pub const KEY_FPS_LIMIT: &str = "FpsLimit";
+/// Option key for how full screen covers the display (`[Launcher]`): borderless, or exclusive when `false`.
+pub const KEY_BORDERLESS: &str = "BorderlessFullScreen";
 
 // ---------------------------------------------------------------------------
 // Canonical option labels & tooltips (English keys into `crate::i18n`)
@@ -205,6 +207,10 @@ pub const META_RESOLUTION: OptionMeta = OptionMeta {
 pub const META_FULL_SCREEN: OptionMeta = OptionMeta {
     label: "Full Screen",
     tooltip: "Run the game in full screen mode instead of a window.",
+};
+pub const META_BORDERLESS: OptionMeta = OptionMeta {
+    label: "Borderless Full Screen",
+    tooltip: "Cover the display with a borderless window. Turn off for exclusive full screen.",
 };
 pub const META_VSYNC: OptionMeta = OptionMeta {
     label: "V-Sync",
@@ -722,6 +728,16 @@ impl BindlessMode {
 pub const MIN_FPS_LIMIT: u32 = 30;
 /// Maximum user-selectable FPS limit.
 pub const MAX_FPS_LIMIT: u32 = 120;
+
+/// Reads `[Launcher] BorderlessFullScreen` (`paragon.ini`). Full screen is borderless unless the value says off.
+pub fn borderless_from_ini(raw: Option<&str>) -> bool {
+    !raw.is_some_and(|raw| matches!(raw.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
+}
+
+/// The value `[Launcher] BorderlessFullScreen` is saved with, or `None` (the key removed) for the default.
+pub const fn borderless_ini_value(borderless: bool) -> Option<&'static str> {
+    if borderless { None } else { Some("false") }
+}
 
 /// User-configurable frame rate cap persisted in `[Launcher] FpsLimit` (`paragon.ini`).
 ///
