@@ -102,6 +102,17 @@ fn largest_device_local_heap(heaps: impl IntoIterator<Item = (bool, u64)>) -> Op
         .max()
 }
 
+/// Selects `(process_used, budget, total)` from the primary (largest) `DEVICE_LOCAL` heap so
+/// non-ReBAR GPUs do not inflate reported VRAM budget/total by adding the 256 MiB PCIe BAR heap.
+#[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
+fn primary_device_local_budget(heaps: impl IntoIterator<Item = (bool, u64, u64, u64)>) -> Option<(u64, u64, u64)> {
+    heaps
+        .into_iter()
+        .filter(|&(device_local, _, _, size)| device_local && size > 0)
+        .max_by_key(|&(_, _, _, size)| size)
+        .map(|(_, used, budget, size)| (used, budget, size))
+}
+
 /// Queries dedicated or unified GPU memory for the active `wgpu` adapter/device (`#675`).
 pub(crate) fn query_active_gpu_memory(
     render_device: Option<&RenderDevice>,
@@ -316,18 +327,16 @@ fn vulkan_vram_budget(render_device: &RenderDevice) -> Option<VulkanVramBudget> 
     let memory = mem_props.memory_properties;
 
     let heap_count = (memory.memory_heap_count as usize).min(vk::MAX_MEMORY_HEAPS);
-    let mut process_used = 0u64;
-    let mut budget = 0u64;
-    let mut total = 0u64;
-    for i in 0..heap_count {
+    let (process_used, budget, total) = primary_device_local_budget((0..heap_count).map(|i| {
         let heap = memory.memory_heaps[i];
-        if heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL) {
-            process_used = process_used.saturating_add(budget_props.heap_usage[i]);
-            budget = budget.saturating_add(budget_props.heap_budget[i]);
-            total = total.saturating_add(heap.size);
-        }
-    }
-    (total > 0).then_some(VulkanVramBudget {
+        (
+            heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL),
+            budget_props.heap_usage[i],
+            budget_props.heap_budget[i],
+            heap.size,
+        )
+    }))?;
+    Some(VulkanVramBudget {
         process_used,
         budget,
         total,
@@ -1733,5 +1742,15 @@ mod tests {
             Some(8 * GIB)
         );
         assert_eq!(largest_device_local_heap([(false, 16 * GIB), (true, 0)]), None);
+
+        assert_eq!(
+            primary_device_local_budget([
+                (true, 5 * GIB, 7 * GIB, 8 * GIB),
+                (false, 2 * GIB, 14 * GIB, 16 * GIB),
+                (true, 100 * MIB, 200 * MIB, 214 * MIB),
+            ]),
+            Some((5 * GIB, 7 * GIB, 8 * GIB))
+        );
+        assert_eq!(primary_device_local_budget([(false, 1, 2, 16 * GIB)]), None);
     }
 }

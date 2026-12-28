@@ -996,7 +996,7 @@ pub(crate) fn despawn_level(world: &mut World) {
             |world, mut pictures: Mut<crate::world::level::pictures::PictureStats>| {
                 let device = world.get_resource::<bevy::render::renderer::RenderDevice>();
                 let adapter = world.get_resource::<bevy::render::renderer::RenderAdapter>();
-                pictures.evict_under_pressure(device, adapter);
+                pictures.evict_for_level_teardown(device, adapter);
             },
         );
     }

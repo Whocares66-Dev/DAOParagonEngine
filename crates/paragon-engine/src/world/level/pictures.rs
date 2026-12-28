@@ -47,16 +47,35 @@ const MAX_TEXTURE_CACHE_BYTES: usize = 8 * 1024 * 1024 * 1024;
 /// Dedicated GPUs at or below 4 GiB disable cross-load texture retention so previous-area textures
 /// never compete with the active area or shadow maps for scarce VRAM (`#657`, `#658`).
 const MIN_DEDICATED_VRAM_FOR_CACHE: u64 = 4 * 1024 * 1024 * 1024;
+/// Dedicated GPUs up to 8 GiB (where Windows 11 DWM + background apps typically leave ~5.5–6.5 GiB
+/// usable) use a conservative 12.5% cross-load cache (`<= 1 GiB`) instead of 25% (`2 GiB`) so stale
+/// previous-area textures do not pin Vulkan slabs during heavy transitions like Denerim (`#657`).
+const MID_DEDICATED_VRAM_CAP: u64 = 8 * 1024 * 1024 * 1024;
 /// Unified-memory systems at or below 8 GiB total RAM likewise disable cross-load texture retention.
 const MIN_UNIFIED_RAM_FOR_CACHE: u64 = 8 * 1024 * 1024 * 1024;
+/// Unified-memory threshold above which uncompressed baked faces allow up to 2048px.
+const HIGH_UNIFIED_RAM_FOR_2K_FACES: u64 = 16 * 1024 * 1024 * 1024;
+
+/// Maximum side for uncompressed `Rgba8Unorm` baked character faces on `<= 8 GiB` dedicated /
+/// `<= 16 GiB` unified GPUs (`1024×1024` ≈ 5.3 MiB, leaving vanilla `512×512` faces untouched while
+/// reducing 2K/4K face mods by 4×–16×).
+const MAX_BAKED_FACE_SIDE_STANDARD: u32 = 1024;
+/// Maximum side for uncompressed baked faces on higher-VRAM GPUs (preserves 2K face mods while
+/// capping 85 MiB 4K uncompressed bakes).
+const MAX_BAKED_FACE_SIDE_HIGH_VRAM: u32 = 2048;
 
 /// VRAM usage thresholds (percentage of OS/driver budget) for proactive cross-load cache eviction.
-const VRAM_PRESSURE_TRIM_PCT: u128 = 75;
-const VRAM_PRESSURE_CLEAR_PCT: u128 = 85;
+/// At area teardown (`despawn_level`), a full clear above `65%` releases entire `gpu-allocator`
+/// slabs before the next area loads; during live streaming, `70%` halves and `80%` clears with
+/// headroom for `wgpu`'s 1–2 frame deferred destruction lag.
+const VRAM_PRESSURE_TEARDOWN_CLEAR_PCT: u128 = 65;
+const VRAM_PRESSURE_TRIM_PCT: u128 = 70;
+const VRAM_PRESSURE_CLEAR_PCT: u128 = 80;
 
 /// Computes the GPU texture cache budget from detected GPU memory:
 /// - Dedicated VRAM `<= 4 GiB`: `0` (disabled — active area materials still own their handles).
-/// - Dedicated VRAM `> 4 GiB`: `25%` (`vram / 4`), e.g. 6 GiB → 1.5 GiB, 8 GiB → 2 GiB, 24 GiB → 6 GiB, 32+ GiB → 8 GiB.
+/// - Dedicated VRAM `<= 8 GiB`: `12.5%` (`vram / 8`), e.g. 6 GiB → 768 MiB, 8 GiB → 1 GiB.
+/// - Dedicated VRAM `> 8 GiB`: `25%` (`vram / 4`), e.g. 12 GiB → 3 GiB, 24 GiB → 6 GiB, 32+ GiB → 8 GiB.
 /// - Unified RAM `<= 8 GiB`: `0` (disabled).
 /// - Unified RAM `> 8 GiB`: `12.5%` (`ram / 8`), e.g. 16 GiB → 2 GiB, 64 GiB → 8 GiB.
 ///
@@ -64,6 +83,7 @@ const VRAM_PRESSURE_CLEAR_PCT: u128 = 85;
 fn budget_for_gpu_memory(memory: Option<GpuMemory>) -> usize {
     let (bytes, divisor) = match memory {
         Some(GpuMemory::Dedicated(v)) if v <= MIN_DEDICATED_VRAM_FOR_CACHE => return 0,
+        Some(GpuMemory::Dedicated(v)) if v <= MID_DEDICATED_VRAM_CAP => (Some(v), 8),
         Some(GpuMemory::Unified(v)) if v <= MIN_UNIFIED_RAM_FOR_CACHE => return 0,
         Some(GpuMemory::Dedicated(v)) => (Some(v), 4),
         Some(GpuMemory::Unified(v)) => (Some(v), 8),
@@ -78,9 +98,18 @@ fn budget_for_gpu_memory(memory: Option<GpuMemory>) -> usize {
     )
 }
 
+/// Maximum side for uncompressed `Rgba8Unorm` baked character faces for the active GPU's memory.
+fn max_baked_face_side_for_gpu(memory: Option<GpuMemory>) -> u32 {
+    match memory {
+        Some(GpuMemory::Dedicated(v)) if v > MID_DEDICATED_VRAM_CAP => MAX_BAKED_FACE_SIDE_HIGH_VRAM,
+        Some(GpuMemory::Unified(v)) if v > HIGH_UNIFIED_RAM_FOR_2K_FACES => MAX_BAKED_FACE_SIDE_HIGH_VRAM,
+        _ => MAX_BAKED_FACE_SIDE_STANDARD,
+    }
+}
+
 /// Target cross-load cache byte size under live VRAM pressure (`None` when VRAM is healthy):
-/// - `>= 85%` of budget: evict all (`Some(0)`), dropping unused previous-area textures immediately.
-/// - `>= 75%` of budget: trim oldest half (`Some(cache_bytes / 2)`).
+/// - `>= 80%` of budget: evict all (`Some(0)`), dropping unused previous-area textures immediately.
+/// - `>= 70%` of budget: trim oldest half (`Some(cache_bytes / 2)`).
 fn pressure_target_bytes(used_vram: u64, budget_vram: u64, cache_bytes: usize) -> Option<usize> {
     if budget_vram == 0 || cache_bytes == 0 {
         return None;
@@ -94,6 +123,16 @@ fn pressure_target_bytes(used_vram: u64, budget_vram: u64, cache_bytes: usize) -
     } else {
         None
     }
+}
+
+/// Whether area teardown (`despawn_level`) should clear the entire cross-load cache before loading
+/// the next area (`>= 65%` of OS/driver budget) so whole `gpu-allocator` slabs can be freed back
+/// to Vulkan rather than remaining pinned by partially evicted entries.
+fn teardown_should_clear(used_vram: u64, budget_vram: u64, cache_bytes: usize) -> bool {
+    if budget_vram == 0 || cache_bytes == 0 {
+        return false;
+    }
+    u128::from(used_vram) * 100 >= u128::from(budget_vram) * VRAM_PRESSURE_TEARDOWN_CLEAR_PCT
 }
 /// Cache key for immutable level/figure textures retained across area loads.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -120,6 +159,7 @@ pub struct PictureStats {
     made: (usize, u64),
     load_sync: bool,
     budget_override: bool,
+    max_baked_face_side: u32,
     cache: paragon_assets::cache::LruCache<TextureKey, Handle<Image>>,
 }
 
@@ -145,12 +185,15 @@ impl PictureStats {
             made: (0, 0),
             load_sync,
             budget_override,
+            max_baked_face_side: MAX_BAKED_FACE_SIDE_STANDARD,
             cache: paragon_assets::cache::LruCache::with_budget(usize::MAX, budget),
         }
     }
 
-    /// Sizes the cross-load texture cache budget for `memory` unless an explicit override was set.
+    /// Sizes the cross-load texture cache budget and baked-face cap for `memory`.
+    /// Returns the applied cache budget, or `None` when an explicit `texture_cache_mb` override is active.
     fn apply_gpu_memory_budget(&mut self, memory: Option<GpuMemory>) -> Option<usize> {
+        self.max_baked_face_side = max_baked_face_side_for_gpu(memory);
         if self.budget_override {
             return None;
         }
@@ -216,8 +259,8 @@ impl PictureStats {
         self.cache.trim_to(target_bytes)
     }
 
-    /// Queries live OS/driver VRAM budget and evicts stale cached textures if usage is high (`>= 75%`
-    /// halves the cache; `>= 85%` clears it completely). Returns the number of cached bytes evicted.
+    /// Queries live OS/driver VRAM budget and evicts stale cached textures if usage is high (`>= 70%`
+    /// halves the cache; `>= 80%` clears it completely). Returns the number of cached bytes evicted.
     pub(crate) fn evict_under_pressure(
         &mut self,
         render_device: Option<&bevy::render::renderer::RenderDevice>,
@@ -237,6 +280,36 @@ impl PictureStats {
             const MIB: u64 = 1024 * 1024;
             info!(
                 "evicted {} MiB from texture cache under VRAM pressure ({} / {} MiB)",
+                evicted / (MIB as usize),
+                used / MIB,
+                budget / MIB,
+            );
+        }
+        evicted
+    }
+
+    /// Clears the cross-load texture cache during level teardown (`despawn_level`) whenever live
+    /// OS/driver VRAM usage is `>= 65%` of budget so whole `gpu-allocator` slabs can go empty and
+    /// return to Vulkan before the incoming area uploads (`#657`).
+    pub(crate) fn evict_for_level_teardown(
+        &mut self,
+        render_device: Option<&bevy::render::renderer::RenderDevice>,
+        render_adapter: Option<&bevy::render::renderer::RenderAdapter>,
+    ) -> usize {
+        if self.cache.is_empty() {
+            return 0;
+        }
+        let Some((used, budget)) = crate::ui::stats_overlay::query_vram_budget(render_device, render_adapter) else {
+            return 0;
+        };
+        if !teardown_should_clear(used, budget, self.cache.bytes()) {
+            return 0;
+        }
+        let evicted = self.trim_to(0);
+        if evicted > 0 {
+            const MIB: u64 = 1024 * 1024;
+            info!(
+                "cleared {} MiB texture cache on area teardown under VRAM pressure ({} / {} MiB)",
                 evicted / (MIB as usize),
                 used / MIB,
                 budget / MIB,
@@ -324,7 +397,13 @@ impl FaceBake {
 }
 
 /// A figure's tinted bake (convert.rs), in sRGB.
-fn baked(install: &Index, face: FaceBake, look: &convert::FaceLook, mip_skip: u32) -> Result<Image, String> {
+fn baked(
+    install: &Index,
+    face: FaceBake,
+    look: &convert::FaceLook,
+    mip_skip: u32,
+    max_side: u32,
+) -> Result<Image, String> {
     let _phase = paragon_assets::profile::phase("tinted bake (pool)");
     let read = |file: &str| install.read(file).map_err(|e| e.to_string());
     let optional = |f: Option<String>| f.and_then(|f| read(&f).ok());
@@ -342,6 +421,7 @@ fn baked(install: &Index, face: FaceBake, look: &convert::FaceLook, mip_skip: u3
         },
         look,
         mip_skip,
+        max_side,
     )
     .map_err(|e| e.to_string())
 }
@@ -660,12 +740,15 @@ impl Loader<'_> {
     /// A tinted sRGB bake made on the pool and retained in the bounded cross-load texture cache under `cache_key`.
     pub(super) fn bake(&mut self, cache_key: String, face: FaceBake, look: &convert::FaceLook) -> Handle<Image> {
         let mip_skip = paragon_assets::mip_skip();
+        let max_side = self.picture_stats.max_baked_face_side;
         let key = TextureKey::Bake(cache_key, mip_skip);
         if let Some(hit) = self.picture_stats.get_cached(&key) {
             return hit;
         }
         let look = look.clone();
-        self.later(Some(key), move |install| baked(install, face, &look, mip_skip))
+        self.later(Some(key), move |install| {
+            baked(install, face, &look, mip_skip, max_side)
+        })
     }
 }
 
@@ -987,19 +1070,26 @@ mod tests {
 
     #[test]
     fn texture_cache_budget_scales_with_vram_and_clamps() {
-        use super::{GpuMemory, budget_for_gpu_memory};
+        use super::{GpuMemory, budget_for_gpu_memory, max_baked_face_side_for_gpu};
         const MIB: usize = 1024 * 1024;
         const GIB: u64 = 1024 * 1024 * 1024;
         assert_eq!(budget_for_gpu_memory(None), 1024 * MIB);
         assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(GIB))), 0);
         assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(4 * GIB))), 0);
-        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(6 * GIB))), 1536 * MIB);
-        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(8 * GIB))), 2048 * MIB);
+        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(6 * GIB))), 768 * MIB);
+        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(8 * GIB))), 1024 * MIB);
+        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(12 * GIB))), 3072 * MIB);
         assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(24 * GIB))), 6144 * MIB);
         assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(48 * GIB))), 8192 * MIB);
         assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Unified(8 * GIB))), 0);
         assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Unified(16 * GIB))), 2048 * MIB);
         assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Unified(64 * GIB))), 8192 * MIB);
+
+        assert_eq!(max_baked_face_side_for_gpu(None), 1024);
+        assert_eq!(max_baked_face_side_for_gpu(Some(GpuMemory::Dedicated(8 * GIB))), 1024);
+        assert_eq!(max_baked_face_side_for_gpu(Some(GpuMemory::Dedicated(12 * GIB))), 2048);
+        assert_eq!(max_baked_face_side_for_gpu(Some(GpuMemory::Unified(16 * GIB))), 1024);
+        assert_eq!(max_baked_face_side_for_gpu(Some(GpuMemory::Unified(32 * GIB))), 2048);
     }
 
     #[test]
@@ -1012,9 +1102,16 @@ mod tests {
         assert_eq!(auto.cache_usage().1, 1024 * MIB);
         assert_eq!(
             auto.apply_gpu_memory_budget(Some(GpuMemory::Dedicated(8 * GIB))),
-            Some(2048 * MIB)
+            Some(1024 * MIB)
         );
-        assert_eq!(auto.cache_usage().1, 2048 * MIB);
+        assert_eq!(auto.cache_usage().1, 1024 * MIB);
+        assert_eq!(auto.max_baked_face_side, 1024);
+        assert_eq!(
+            auto.apply_gpu_memory_budget(Some(GpuMemory::Dedicated(16 * GIB))),
+            Some(4096 * MIB)
+        );
+        assert_eq!(auto.cache_usage().1, 4096 * MIB);
+        assert_eq!(auto.max_baked_face_side, 2048);
         assert_eq!(
             auto.apply_gpu_memory_budget(Some(GpuMemory::Unified(16 * GIB))),
             Some(2048 * MIB)
@@ -1032,6 +1129,7 @@ mod tests {
             None
         );
         assert_eq!(overridden.cache_usage().1, 384 * MIB);
+        assert_eq!(overridden.max_baked_face_side, 2048);
 
         let mut disabled = PictureStats::new(Some(0), true);
         assert_eq!(disabled.cache_usage().1, 0);
@@ -1067,17 +1165,23 @@ mod tests {
     }
 
     #[test]
-    fn vram_pressure_thresholds_trim_half_at_75_pct_and_clear_at_85_pct() {
-        use super::pressure_target_bytes;
+    fn vram_pressure_thresholds_trim_half_at_70_pct_clear_at_80_pct_and_teardown_clears_at_65_pct() {
+        use super::{pressure_target_bytes, teardown_should_clear};
         const GIB: u64 = 1024 * 1024 * 1024;
         let cache = 1000;
         assert_eq!(pressure_target_bytes(0, 0, cache), None);
         assert_eq!(pressure_target_bytes(8 * GIB, 8 * GIB, 0), None);
-        assert_eq!(pressure_target_bytes(74, 100, cache), None);
-        assert_eq!(pressure_target_bytes(75, 100, cache), Some(500));
-        assert_eq!(pressure_target_bytes(84, 100, cache), Some(500));
-        assert_eq!(pressure_target_bytes(85, 100, cache), Some(0));
+        assert_eq!(pressure_target_bytes(69, 100, cache), None);
+        assert_eq!(pressure_target_bytes(70, 100, cache), Some(500));
+        assert_eq!(pressure_target_bytes(79, 100, cache), Some(500));
+        assert_eq!(pressure_target_bytes(80, 100, cache), Some(0));
         assert_eq!(pressure_target_bytes(100, 100, cache), Some(0));
+
+        assert!(!teardown_should_clear(0, 0, cache));
+        assert!(!teardown_should_clear(8 * GIB, 8 * GIB, 0));
+        assert!(!teardown_should_clear(64, 100, cache));
+        assert!(teardown_should_clear(65, 100, cache));
+        assert!(teardown_should_clear(90, 100, cache));
     }
 
     #[test]

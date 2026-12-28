@@ -150,14 +150,30 @@ pub fn with_mips_skipped(
     )
 }
 
-fn baked_face_image(picture: Picture, mip_skip: u32) -> Image {
+/// Extra mip levels to drop so an uncompressed texture's longest side does not exceed `max_side`
+/// (while respecting the [`MIN_MIP_SKIP_SIDE`] floor). `max_side == 0` disables the cap.
+fn extra_mip_skip_for_max_side(width: u32, height: u32, max_side: u32) -> u32 {
+    if max_side == 0 {
+        return 0;
+    }
+    let mut side = width.max(height);
+    let mut extra = 0;
+    while side > max_side && side / 2 >= MIN_MIP_SKIP_SIDE {
+        side /= 2;
+        extra += 1;
+    }
+    extra
+}
+
+fn baked_face_image(picture: Picture, mip_skip: u32, max_side: u32) -> Image {
+    let effective_skip = mip_skip.max(extra_mip_skip_for_max_side(picture.width, picture.height, max_side));
     mip_image_skipped(
         picture.width,
         picture.height,
         Cow::Owned(picture.rgba),
         TextureFormat::Rgba8Unorm,
         true,
-        mip_skip,
+        effective_skip,
         |_| {},
     )
 }
@@ -339,15 +355,17 @@ pub struct FaceTextures<'a> {
 /// weighed by the mask's red, green and blue times the diffuse opacity, by their sum. The alpha is the highlight's
 /// strength: the age-blended diffuse's alpha less the facial hair's share (`mad r1.x, r4.x, -r2.w, r2.w`).
 pub fn tinted_face(textures: &FaceTextures, look: &FaceLook) -> paragon_assets::Result<Image> {
-    tinted_face_with_mip_skip(textures, look, 0)
+    tinted_face_with_mip_skip(textures, look, 0, 0)
 }
 
-/// Like [`tinted_face`], dropping up to `mip_skip` top mip levels (Medium = 1, Low = 2) before
-/// uploading so lower Texture Detail settings reduce baked face VRAM by 4× / 16×.
+/// Like [`tinted_face`], dropping up to `mip_skip` top mip levels (Medium = 1, Low = 2) and capping
+/// the uploaded uncompressed `Rgba8Unorm` face side to `max_side` (`0` = uncapped) so 2K/4K face
+/// mods do not exhaust VRAM on 8 GiB GPUs (`#657`).
 pub fn tinted_face_with_mip_skip(
     textures: &FaceTextures,
     look: &FaceLook,
     mip_skip: u32,
+    max_side: u32,
 ) -> paragon_assets::Result<Image> {
     let mut picture = Picture::decode(textures.diffuse, false)?;
     let mask = Picture::decode(textures.mask, false)?;
@@ -366,7 +384,7 @@ pub fn tinted_face_with_mip_skip(
     };
     bake_face(&mut picture, &layers, look);
     drop(layers);
-    Ok(baked_face_image(picture, mip_skip))
+    Ok(baked_face_image(picture, mip_skip, max_side))
 }
 
 struct FaceLayers {
@@ -886,7 +904,7 @@ mod tests {
                     "{side}x{side} {format:?} linear_mips={linear_mips}"
                 );
             }
-            let baked = baked_face_image(picture.clone(), 0);
+            let baked = baked_face_image(picture.clone(), 0, 0);
             assert_eq!(baked.texture_descriptor.format, TextureFormat::Rgba8Unorm);
             assert_eq!(&baked.data.unwrap()[picture.rgba.len()..], &srgb);
         }
@@ -923,13 +941,21 @@ mod tests {
         assert_eq!(skip2.data, skip3.data);
         assert_eq!(skip2.data.as_deref().unwrap(), &full_data[(16 * 16 + 8 * 8) * 4..]);
 
-        // Baked face respects mip_skip identically.
-        let baked_full = baked_face_image(pic.clone(), 0);
-        let baked_skip1 = baked_face_image(pic, 1);
+        // Baked face respects mip_skip and max_side cap identically.
+        let baked_full = baked_face_image(pic.clone(), 0, 0);
+        let baked_skip1 = baked_face_image(pic.clone(), 1, 0);
         assert_eq!(baked_skip1.texture_descriptor.size.width, 8);
         assert_eq!(
             baked_skip1.data.as_deref().unwrap(),
             &baked_full.data.as_deref().unwrap()[16 * 16 * 4..]
         );
+
+        let baked_capped = baked_face_image(pic, 0, 8);
+        assert_eq!(baked_capped.texture_descriptor.size.width, 8);
+        assert_eq!(baked_capped.data, baked_skip1.data);
+        assert_eq!(extra_mip_skip_for_max_side(512, 512, 1024), 0);
+        assert_eq!(extra_mip_skip_for_max_side(2048, 2048, 1024), 1);
+        assert_eq!(extra_mip_skip_for_max_side(4096, 4096, 1024), 2);
+        assert_eq!(extra_mip_skip_for_max_side(4096, 4096, 2048), 1);
     }
 }

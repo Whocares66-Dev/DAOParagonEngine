@@ -52,11 +52,18 @@ impl PollLimits {
     }
 }
 
+/// Frames to yield on a loading screen after `despawn_level` (`advance_generation`) before inserting
+/// incoming textures into `Assets<Image>`. Background threads keep decoding on the CPU at full speed
+/// while Bevy's render world processes `AssetEvent::Removed` and `wgpu` retires outgoing GPU memory
+/// so outgoing and incoming areas do not overlap in VRAM (`#657`).
+const TEARDOWN_COOLDOWN_FRAMES: u8 = 2;
+
 /// In-flight background asset builds owned by the world across frames.
 #[derive(Resource, Default)]
 pub(crate) struct PendingAssets {
     pictures: Vec<Pending>,
     clips: Vec<(Handle<AnimationClip>, Waiting<AnimationClip>)>,
+    teardown_cooldown: u8,
 }
 
 impl PendingAssets {
@@ -73,10 +80,27 @@ impl PendingAssets {
         self.clips.extend(items);
     }
 
-    /// Drop all pending handles when the level is torn down.
+    /// Drop all pending handles when the level is torn down and arm a brief loading-screen cooldown
+    /// so outgoing GPU textures can be freed before incoming uploads start.
     pub(crate) fn advance_generation(&mut self) {
         self.pictures.clear();
         self.clips.clear();
+        self.teardown_cooldown = TEARDOWN_COOLDOWN_FRAMES;
+    }
+
+    /// Consumes one teardown cooldown frame during a loading screen, returning `true` while uploads
+    /// should still yield so the render world can finish retiring outgoing area textures.
+    fn take_teardown_cooldown(&mut self, loading_in_progress: bool) -> bool {
+        if !loading_in_progress {
+            self.teardown_cooldown = 0;
+            return false;
+        }
+        if self.teardown_cooldown > 0 {
+            self.teardown_cooldown -= 1;
+            true
+        } else {
+            false
+        }
     }
 
     /// True when no textures, bakes, cubes, or animation clips are still pending.
@@ -190,6 +214,10 @@ pub(crate) fn poll_pending_assets(
     render_adapter: Option<Res<bevy::render::renderer::RenderAdapter>>,
     mut bytes_since_pressure_check: Local<usize>,
 ) {
+    let loading = screen.is_some_and(|s| s.loading_in_progress());
+    if pending.take_teardown_cooldown(loading) {
+        return;
+    }
     if pending.is_empty() {
         return;
     }
@@ -203,7 +231,7 @@ pub(crate) fn poll_pending_assets(
     // Behind an active loading cover, drain ready textures and clips aggressively so large areas do not
     // artificially trickle 48 images per frame across dozens of VSync intervals while still keeping `load_town`
     // responsive; during live gameplay, keep the tight 5 ms / 48-image cap to prevent streaming hitches.
-    let limits = if screen.is_some_and(|s| s.loading_in_progress()) {
+    let limits = if loading {
         PollLimits::for_load(time.delta())
     } else {
         PollLimits::GAMEPLAY
@@ -336,5 +364,21 @@ mod tests {
         pending.poll(&mut images, &mut stats, &mut clips, limits);
         assert!(pending.is_empty());
         assert!(images.get(&huge).is_some());
+    }
+
+    #[test]
+    fn advance_generation_arms_loading_screen_teardown_cooldown_only() {
+        let mut pending = PendingAssets::default();
+        assert!(!pending.take_teardown_cooldown(true));
+
+        pending.advance_generation();
+        assert!(pending.take_teardown_cooldown(true));
+        assert!(pending.take_teardown_cooldown(true));
+        assert!(!pending.take_teardown_cooldown(true));
+
+        // Outside a loading screen, cooldown clears immediately without delaying streaming.
+        pending.advance_generation();
+        assert!(!pending.take_teardown_cooldown(false));
+        assert!(!pending.take_teardown_cooldown(true));
     }
 }
