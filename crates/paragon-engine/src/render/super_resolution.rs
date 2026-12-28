@@ -549,9 +549,10 @@ fn prepare_super_resolution() {}
 #[cfg(target_os = "macos")]
 mod metalfx {
     use super::*;
+    use objc2::Message as _;
     use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
-    use objc2_metal::{MTLCreateSystemDefaultDevice, MTLDevice, MTLPixelFormat};
+    use objc2_metal::{MTLCreateSystemDefaultDevice, MTLDevice, MTLPixelFormat, MTLTexture};
     use objc2_metal_fx::{MTLFXTemporalScaler, MTLFXTemporalScalerBase, MTLFXTemporalScalerDescriptor};
 
     /// Wraps an Objective-C `MTLFXTemporalScaler` for storage inside Bevy's render-world `Mutex`.
@@ -667,6 +668,14 @@ mod metalfx {
         Some(SendScaler(scaler))
     }
 
+    /// The texture's own `MTLTexture`, retained rather than borrowed from the guard `as_hal` answers: each guard
+    /// read-locks the device's one snatch lock, which a thread must not hold twice (#672).
+    pub(super) fn metal_texture(texture: &wgpu::Texture) -> Option<Retained<ProtocolObject<dyn MTLTexture>>> {
+        // SAFETY: the texture is only read or written by the GPU here, never destroyed.
+        let hal_texture = unsafe { texture.as_hal::<wgpu_hal::api::Metal>() }?;
+        Some(hal_texture.raw_handle().retain())
+    }
+
     pub(super) fn upscale(
         view: ViewQuery<(
             &ExtractedSuperResolution,
@@ -779,13 +788,13 @@ mod metalfx {
             return;
         };
 
-        let (Some(hal_color), Some(hal_depth), Some(hal_mv), Some(hal_output)) = (
-            unsafe { color_tex.as_hal::<wgpu_hal::api::Metal>() },
-            unsafe { depth_tex.as_hal::<wgpu_hal::api::Metal>() },
-            unsafe { mv_tex.as_hal::<wgpu_hal::api::Metal>() },
-            unsafe { mfx_output.as_hal::<wgpu_hal::api::Metal>() },
+        let (Some(mtl_color), Some(mtl_depth), Some(mtl_mv), Some(mtl_output)) = (
+            metal_texture(color_tex),
+            metal_texture(depth_tex),
+            metal_texture(mv_tex),
+            metal_texture(mfx_output),
         ) else {
-            warn_once!("super_resolution: could not acquire Metal HAL texture handles; skipping dispatch");
+            warn_once!("super_resolution: could not acquire Metal textures; skipping dispatch");
             return;
         };
 
@@ -805,10 +814,10 @@ mod metalfx {
                 };
                 scaler.setInputContentWidth(render_size.x as usize);
                 scaler.setInputContentHeight(render_size.y as usize);
-                scaler.setColorTexture(Some(hal_color.raw_handle()));
-                scaler.setDepthTexture(Some(hal_depth.raw_handle()));
-                scaler.setMotionTexture(Some(hal_mv.raw_handle()));
-                scaler.setOutputTexture(Some(hal_output.raw_handle()));
+                scaler.setColorTexture(Some(&mtl_color));
+                scaler.setDepthTexture(Some(&mtl_depth));
+                scaler.setMotionTexture(Some(&mtl_mv));
+                scaler.setOutputTexture(Some(&mtl_output));
                 scaler.setDepthReversed(true);
                 scaler.setPreExposure(1.0);
                 // Matches Bevy's `TemporalJitter::jitter_projection` sign convention (see `dlss/node.rs`).
@@ -1159,5 +1168,33 @@ mod tests {
             scaler.is_some(),
             "MTLFXTemporalScaler must initialize for Bevy's RGBA16Float + Depth32Float + RG16Float targets"
         );
+    }
+
+    /// The upscaler holds four textures of one device at once, which wgpu's debug build refuses of its own guards (#672).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn metal_textures_of_one_device_are_held_together() {
+        use objc2_metal::MTLTexture as _;
+
+        let Some(gpu) = crate::render::test_gpu::resources() else {
+            return;
+        };
+        let textures = [1, 2, 3, 4].map(|width| {
+            gpu.0.wgpu_device().create_texture(&wgpu::TextureDescriptor {
+                label: Some("metal_texture_test"),
+                size: wgpu::Extent3d {
+                    width,
+                    ..Default::default()
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        });
+        let held = textures.each_ref().map(metalfx::metal_texture);
+        assert_eq!(held.map(|texture| texture.map(|t| t.width())), [1, 2, 3, 4].map(Some));
     }
 }
