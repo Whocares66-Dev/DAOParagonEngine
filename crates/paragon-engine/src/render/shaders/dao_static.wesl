@@ -241,7 +241,9 @@ fn load_dynamic_light(slot: u32, at: u32) -> SceneLight {
 }
 
 fn sample_decal_bias(slot: u32, uv: vec2<f32>, bias: f32) -> vec4<f32> {
-    let total_bias = bias + view.mip_bias;
+    // Match the depth pass on cutouts. Do not stack the full FSR bias
+    // with the original half-mip sharpening on opaque surfaces.
+    let total_bias = bias;
     @if(BINDLESS) {
         let b = material_indices[slot];
         return textureSampleBias(bindless_textures_2d[b.decal_texture], bindless_samplers_filtering[b.decal_sampler], uv, total_bias);
@@ -304,20 +306,20 @@ fn sample_lightmap_grad(slot: u32, uv: vec2<f32>, ddx_lm: vec2<f32>, ddy_lm: vec
 fn sample_normal(slot: u32, uv: vec2<f32>) -> vec4<f32> {
     @if(BINDLESS) {
         let b = material_indices[slot];
-        return textureSampleBias(bindless_textures_2d[b.normal_texture], bindless_samplers_filtering[b.normal_sampler], uv, view.mip_bias);
+        return textureSampleBias(bindless_textures_2d[b.normal_texture], bindless_samplers_filtering[b.normal_sampler], uv, max(view.mip_bias,-0.65));
     }
     @else {
-        return textureSampleBias(normal_texture, normal_sampler, uv, view.mip_bias);
+        return textureSampleBias(normal_texture, normal_sampler, uv, max(view.mip_bias,-0.65));
     }
 }
 
 fn sample_specular(slot: u32, uv: vec2<f32>) -> vec4<f32> {
     @if(BINDLESS) {
         let b = material_indices[slot];
-        return textureSampleBias(bindless_textures_2d[b.specular_texture], bindless_samplers_filtering[b.specular_sampler], uv, view.mip_bias);
+        return textureSampleBias(bindless_textures_2d[b.specular_texture], bindless_samplers_filtering[b.specular_sampler], uv, max(view.mip_bias,-0.65));
     }
     @else {
-        return textureSampleBias(specular_texture, specular_sampler, uv, view.mip_bias);
+        return textureSampleBias(specular_texture, specular_sampler, uv, max(view.mip_bias,-0.65));
     }
 }
 
@@ -976,7 +978,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // The diffuse half a mip sharper than the rest: the game sets smpDecal's MIPMAPLODBIAS to -0.5 (the normal map's 0;
     // elgara-agent's capture of the unmodified game's static draws, capture.frieze.jsonl, 2026-10-20; issue #105).
-    let decal_raw = sample_decal_bias(slot, uv, -0.5);
+    let cutout = variant == 2u || variant == 6u || variant == 9u || material.alpha_test.z > 0.5;
+    let decal_raw = sample_decal_bias(slot, uv, select(max(-0.5 + view.mip_bias,-0.85),-0.5,cutout));
     @if(DAO_PBR)
     let use_pbr = material.variant.w > 0.5;
     var base = decal_raw.rgb;
@@ -1014,6 +1017,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let fast = model == 1u;
     let ambient_authored = material.ambient.rgb;
     let sun_authored = material.sun_color.rgb;
+    let relight = load_scene_fog(slot, material.fog_scene.x).params.w > 0.5;
     let inst_lm_scale = instance_lightmap_offset_scale(slot, idx);
     let inst_tint_factors = instance_tint_factors(slot, idx);
     if (variant == 8u || variant == 9u) {
@@ -1034,7 +1038,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 + lm_raw.a * lamp_sum.linear,
             vec3<f32>(0.0),
         );
-        var lit = irradiance * decal.rgb;
+        var lit = select(irradiance * decal.rgb, decal.rgb, relight);
         lit = mix_toward_authored(lit, material.tint.rgb, material.tint.a);
         lit = tint_divide(lit, inst_tint_factors);
         let out_alpha = select(material.misc.x, alpha, variant == 9u);
@@ -1075,7 +1079,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
         let cube_authored = sample_reflection_bias(slot, r_game, 8.49435329 - log2(power)).rgb * material.misc.y * 1.5;
         let cube = srgb_to_linear_extended(cube_authored * rim_sm2);
-        let colour_sm2 = lit * decal.rgb + emissive + mask.rgb * cube;
+        let colour_sm2 = select(lit * decal.rgb + mask.rgb * cube, decal.rgb, relight) + emissive;
         let sm2_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u);
         return finish(slot, material, colour_sm2, to_eye, sm2_alpha, alpha_blended, inst_tint_factors, a2c_cov, out_fw);
     }
@@ -1323,6 +1327,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             colour = max(diffuse + reflected + retained, vec3<f32>(0.0));
         }
     }
+    if relight { colour = decal.rgb; }
     if (prop) {
         colour += srgb_to_linear_extended(sample_emissive(slot, uv).rgb);
     }

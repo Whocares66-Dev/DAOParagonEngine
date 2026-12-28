@@ -68,6 +68,8 @@ pub struct DaoWaterBindings {
     #[texture(5, visibility(fragment))]
     #[sampler(6, visibility(fragment))]
     ssr_scene: Handle<Image>,
+    #[storage_texture(11, image_format = Rgba16Float, access = WriteOnly, visibility(fragment))]
+    water_surface: Handle<Image>,
     #[storage(40, read_only, visibility(fragment))]
     scene_fog: Handle<ShaderBuffer>,
 }
@@ -77,6 +79,7 @@ delegate_draw_bindings!(DaoWater, DaoWaterBindings, |m| DaoWaterBindings {
     normal_map: m.normal_map.clone(),
     reflection: m.reflection.clone(),
     ssr_scene: WATER_SSR_SCENE_IMAGE.clone(),
+    water_surface: crate::render::ssr::WATER_SURFACE.clone(),
     scene_fog: SCENE_FOG,
 });
 
@@ -155,6 +158,8 @@ pub struct DaoFlowingWaterBindings {
     #[texture(9, visibility(fragment))]
     #[sampler(10, visibility(fragment))]
     ssr_scene: Handle<Image>,
+    #[storage_texture(11, image_format = Rgba16Float, access = WriteOnly, visibility(fragment))]
+    water_surface: Handle<Image>,
     #[storage(40, read_only, visibility(fragment))]
     scene_fog: Handle<ShaderBuffer>,
 }
@@ -166,6 +171,7 @@ delegate_draw_bindings!(DaoFlowingWater, DaoFlowingWaterBindings, |m| DaoFlowing
     decal: m.decal.clone(),
     water_mask: m.water_mask.clone(),
     ssr_scene: WATER_SSR_SCENE_IMAGE.clone(),
+    water_surface: crate::render::ssr::WATER_SURFACE.clone(),
     scene_fog: SCENE_FOG,
 });
 

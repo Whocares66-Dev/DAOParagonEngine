@@ -62,6 +62,7 @@ fn screenshot_and_quit(
     time: Res<Time<Real>>,
     settings: Res<Settings>,
     mut taken: Local<Option<f32>>,
+    mut sequence: Local<Option<(u32, u32)>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some((path, delay)) = &settings.startup.screenshot else {
@@ -70,10 +71,29 @@ fn screenshot_and_quit(
     let now = time.elapsed_secs();
     match *taken {
         None if now >= *delay => {
+            // Optional short burst for detecting temporal artifacts. Keep
+            // single-frame captures and their filenames unchanged by default.
+            let (index, count) = sequence.get_or_insert_with(|| {
+                let count = std::env::var("PARAGON_SCREENSHOT_FRAMES")
+                    .ok()
+                    .and_then(|n| n.parse::<u32>().ok())
+                    .unwrap_or(1)
+                    .clamp(1, 32);
+                (0, count)
+            });
+            let mut output = std::path::PathBuf::from(path);
+            if *index > 0 {
+                let stem = output.file_stem().unwrap_or_default().to_string_lossy();
+                let ext = output.extension().unwrap_or_default().to_string_lossy();
+                output.set_file_name(format!("{stem}-{index:02}.{ext}"));
+            }
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(path.clone()));
-            *taken = Some(now);
+                .observe(save_to_disk(output));
+            *index += 1;
+            if *index == *count {
+                *taken = Some(now);
+            }
         }
         Some(at) if now >= at + 1.0 => {
             exit.write(AppExit::Success);

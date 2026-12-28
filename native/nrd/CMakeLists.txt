@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.24)
+project(ParagonNRD LANGUAGES CXX)
+add_library(ParagonNRD SHARED bridge.cpp)
+target_compile_features(ParagonNRD PRIVATE cxx_std_17)
+target_include_directories(ParagonNRD PRIVATE "${SDK}/Include" "${SDK}/Integration" "${BUILD}/_deps/nri-src/Include")
+target_link_libraries(ParagonNRD PRIVATE "${SDK}/_Bin/Release/NRD.lib" "${SDK}/_Bin/Release/NRI.lib")

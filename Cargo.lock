@@ -5921,6 +5921,7 @@ dependencies = [
  "half",
  "image",
  "indexmap",
+ "libloading",
  "naga",
  "objc2 0.6.5",
  "objc2-core-graphics",

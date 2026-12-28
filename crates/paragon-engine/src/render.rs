@@ -21,10 +21,14 @@ pub mod hdr_output;
 pub mod lights;
 pub mod material;
 pub(crate) mod material_fade;
+#[cfg(windows)]
+mod nrd;
 pub mod occlusion;
 pub mod pillarbox;
 pub mod practical_lights;
 pub(crate) mod pre_render;
+mod ray_dynamic;
+mod ray_scene;
 pub mod render_path;
 pub mod render_scale;
 pub mod screenshot;

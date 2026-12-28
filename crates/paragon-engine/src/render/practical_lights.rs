@@ -26,6 +26,8 @@ pub(crate) struct PracticalLight {
     pub(crate) position: Vec3,
     /// Authored reach radius (metres).
     pub(crate) reach: f32,
+    /// Stop shadow rays at the near edge of this emitter (metres).
+    pub(crate) source_radius: f32,
     /// Linear HDR RGB radiance (clamped non-negative).
     pub(crate) color: Vec3,
 }
@@ -33,6 +35,7 @@ pub(crate) struct PracticalLight {
 #[derive(Resource, Default)]
 pub(crate) struct ExtractedPracticalLights {
     pub(crate) lights: Vec<PracticalLight>,
+    pub(crate) ray_lights: Vec<PracticalLight>,
 }
 
 /// Decodes a practical light's chromaticity into linear HDR and soft-compresses its total
@@ -72,6 +75,7 @@ fn extract_node_light(
     Some(PracticalLight {
         position: root.transform_point(node.place.glam()),
         reach: point.radius,
+        source_radius: 0.02,
         color,
     })
 }
@@ -112,16 +116,163 @@ pub(crate) fn collect_practical_lights(
     }
 }
 
+/// The raster contact-shadow list deliberately drops steady lamps and large fills.
+/// For ray queries keep all visible point emitters, including character effects.
+/// Static figure-only fills are authored for skin, not physical room emitters.
+fn collect_ray_lights(
+    manager: &paragon_core::rendering::lights::manager::LightManager,
+    root: &GlobalTransform,
+    out: &mut Vec<PracticalLight>,
+) {
+    let mut dynamic = 0;
+    let mut figures = 0;
+    for kind in [ListKind::LevelStatic, ListKind::LevelDynamic, ListKind::FigureDynamic] {
+        if matches!(kind, ListKind::LevelDynamic) {
+            dynamic = out.len();
+        }
+        if matches!(kind, ListKind::FigureDynamic) {
+            figures = out.len();
+        }
+        for &id in manager.list(kind) {
+            let Some(node) = manager.light(id).filter(|node| node.shown) else {
+                continue;
+            };
+            let Some(point) = node.point() else { continue };
+            let Some(color) = practical_light_color(
+                Vec4::from_array(node.colour()).truncate(),
+                point.flicker * point.intensity,
+            ) else {
+                continue;
+            };
+            let position = root.transform_point(node.place.glam());
+            if !position.is_finite() || !color.is_finite() || !point.radius.is_finite() || point.radius <= 0.0 {
+                continue;
+            }
+            // Adjacent outdoor chunks can reference the same static lamp.
+            if matches!(kind, ListKind::LevelStatic)
+                && out.iter().any(|l| {
+                    l.position.abs_diff_eq(position, 0.001)
+                        && l.color.abs_diff_eq(color, 0.001)
+                        && l.reach == point.radius
+                })
+            {
+                continue;
+            }
+            if matches!(kind, ListKind::FigureDynamic)
+                && out[dynamic..figures].iter().any(|l| {
+                    l.position.distance_squared(position) < DUAL_DOMAIN_DEDUP_DIST_SQ
+                        && l.color.abs_diff_eq(color, 0.001)
+                })
+            {
+                continue;
+            }
+            out.push(PracticalLight {
+                position,
+                color,
+                reach: point.radius,
+                source_radius: if manager.is_flickering(id) {
+                    (0.02 * point.radius).clamp(0.02, 0.12)
+                } else {
+                    0.02
+                },
+            });
+        }
+    }
+}
+
+/// Depth-first light BVH. Each node occupies two vec4s. Internal nodes store
+/// bounds and a negative skip offset, leaves store a sphere and its colour.
+pub(super) fn pack_lights(lights: &mut [PracticalLight], rows: &mut Vec<[f32; 4]>) {
+    if lights.is_empty() {
+        return;
+    }
+    if let [l] = lights {
+        rows.push(l.position.extend(l.reach).to_array());
+        rows.push(l.color.extend(l.source_radius).to_array());
+        return;
+    }
+    let mut lo = Vec3::splat(f32::INFINITY);
+    let mut hi = Vec3::splat(f32::NEG_INFINITY);
+    for l in lights.iter() {
+        lo = lo.min(l.position - Vec3::splat(l.reach));
+        hi = hi.max(l.position + Vec3::splat(l.reach));
+    }
+    let extent = hi - lo;
+    let axis = if extent.x >= extent.y && extent.x >= extent.z {
+        0
+    } else if extent.y >= extent.z {
+        1
+    } else {
+        2
+    };
+    let mid = lights.len() / 2;
+    lights.select_nth_unstable_by(mid, |a, b| a.position[axis].total_cmp(&b.position[axis]));
+    let skip = 2 * lights.len() - 1;
+    rows.push(lo.extend(-(skip as f32)).to_array());
+    rows.push(hi.extend(0.).to_array());
+    let (left, right) = lights.split_at_mut(mid);
+    pack_lights(left, rows);
+    pack_lights(right, rows);
+}
+
+// Room VFX can describe the flame without shipping a runtime light at
+// the fixture. Treat these as approximate emitters, never as unshadowed
+// fill. Keep real lamps when available and merge coincident LOD copies.
+fn add_flame(lights: &mut Vec<PracticalLight>, fx: &super::vfx::RoomEffect, at: Vec3) {
+    let (height, radius, power) = match fx.model.as_str() {
+        "fxe_fire_small_p" => (0.16, 4.5, 1.65),
+        "fxe_fire_cnd_p" => (0.04, 1.6, 0.65),
+        _ => return,
+    };
+    let tint = fx
+        .params
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("fire"))
+        .map_or(Vec4::ONE, |(_, v)| Vec4::from_array(*v));
+    if !at.is_finite() || !fx.scale.is_finite() || fx.scale <= 0. || !tint.is_finite() {
+        return;
+    }
+    let scale = fx.scale.clamp(0.25, 2.5);
+    let position = at + Vec3::Y * (height * scale);
+    let color = Vec3::new(1., 0.32, 0.075)
+        * tint.truncate().clamp(Vec3::ZERO, Vec3::splat(4.))
+        * (power * tint.w.clamp(0., 1.));
+    if color.max_element() <= 0. || lights.iter().any(|l| l.position.distance_squared(position) < 0.64) {
+        return;
+    }
+    lights.push(PracticalLight {
+        position,
+        color,
+        reach: radius * scale,
+        source_radius: (0.02 * radius * scale).clamp(0.02, 0.12),
+    });
+}
+
+// Use the same simulation as the flame sprites. A particle contributes
+// most in mid-life, tapering continuously at birth and death. The animation
+// clock keeps off-camera flames alive when sprite simulation is culled.
+fn flame_gain(at: Vec3, seconds: f32, energy: f32) -> f32 {
+    let phase = at.dot(Vec3::new(1.73, 2.17, 0.89));
+    let flutter = 0.09 * (seconds * 13.7 + phase).sin()
+        + 0.055 * (seconds * 23.1 - phase).sin()
+        + 0.035 * (seconds * 37.3 + 2.1 * phase).sin();
+    0.94 + flutter + 0.14 * energy / (energy + 3.0)
+}
+
 fn extract_practical_lights(
     enhancements: Extract<Option<Res<crate::render::enhancements::GraphicsEnhancements>>>,
     lights: Extract<Option<Res<LevelLights>>>,
     roots: Extract<Query<&GlobalTransform, With<LevelRoot>>>,
+    effects: Extract<Query<(Entity, &super::vfx::RoomEffect, &GlobalTransform, &InheritedVisibility)>>,
+    visuals: Extract<Query<&super::vfx::playing::VisualEffect>>,
+    animation: Extract<Option<Res<Time<crate::frame::Animation>>>>,
     mut out: ResMut<ExtractedPracticalLights>,
 ) {
     out.lights.clear();
+    out.ray_lights.clear();
     if enhancements
         .as_deref()
-        .is_some_and(|e| e.ao == crate::render::enhancements::AoMode::Off)
+        .is_some_and(|e| e.effective_ao() == crate::render::enhancements::AoMode::Off)
     {
         return;
     }
@@ -129,6 +280,35 @@ fn extract_practical_lights(
         return;
     };
     collect_practical_lights(&lights.scene.manager, root, &mut out.lights);
+    if enhancements.as_deref().is_some_and(|e| e.ray_ao) {
+        collect_ray_lights(&lights.scene.manager, root, &mut out.ray_lights);
+        let seconds = animation.as_ref().map_or(0., |t| t.elapsed_secs());
+        let mut energy = std::collections::HashMap::<Entity, f32>::new();
+        for effect in &visuals {
+            if effects.get(effect.owner).is_err() {
+                continue;
+            }
+            for emitter in &effect.emitters {
+                for particle in emitter.sim.particles() {
+                    let age = (particle.age * particle.inv_life).clamp(0., 1.);
+                    if age.is_finite() && age > 0. && age < 1. {
+                        *energy.entry(effect.owner).or_default() += 4. * age * (1. - age);
+                    }
+                }
+            }
+        }
+        for (owner, fx, transform, visible) in &effects {
+            if visible.get() {
+                let at = transform.translation();
+                let start = out.ray_lights.len();
+                add_flame(&mut out.ray_lights, fx, at);
+                // Authored lamps already receive the light manager's flicker.
+                if let Some(lamp) = out.ray_lights.get_mut(start) {
+                    lamp.color *= flame_gain(at, seconds, energy.get(&owner).copied().unwrap_or_default());
+                }
+            }
+        }
+    }
 }
 
 /// Registers render-world extraction of active practical lights for GTAO contact shadows.
@@ -203,6 +383,31 @@ mod tests {
     }
 
     #[test]
+    fn room_flames_fill_missing_emitters_once() {
+        let fx = super::super::vfx::RoomEffect {
+            model: "fxe_fire_small_p".into(),
+            scale: 1.,
+            params: vec![],
+            cut_away: false,
+        };
+        let mut lamps = vec![PracticalLight {
+            position: Vec3::ZERO,
+            color: Vec3::ONE,
+            reach: 5.,
+            source_radius: 0.02,
+        }];
+        add_flame(&mut lamps, &fx, Vec3::ZERO);
+        add_flame(&mut lamps, &fx, Vec3::X * 4.);
+        add_flame(&mut lamps, &fx, Vec3::X * 4.);
+        assert_eq!(lamps.len(), 2);
+        assert_eq!(lamps[0].color, Vec3::ONE);
+        assert!(lamps[1].color.x > lamps[1].color.z);
+        let mut rows = Vec::new();
+        pack_lights(&mut lamps, &mut rows);
+        assert!((rows[5][3] - 0.09).abs() < 1e-5);
+    }
+
+    #[test]
     fn extract_practical_lights_populates_when_ao_enabled_and_clears_when_off() {
         use crate::render::enhancements::{AoMode, GraphicsEnhancements};
         use bevy::ecs::system::RunSystemOnce;
@@ -247,6 +452,12 @@ mod tests {
             .ao = AoMode::Off;
         render.run_system_once(extract_practical_lights).unwrap();
         assert!(render.resource::<ExtractedPracticalLights>().lights.is_empty());
+        render
+            .resource_mut::<bevy::render::MainWorld>()
+            .resource_mut::<GraphicsEnhancements>()
+            .ray_ao = true;
+        render.run_system_once(extract_practical_lights).unwrap();
+        assert_eq!(render.resource::<ExtractedPracticalLights>().ray_lights.len(), 1);
 
         // Without GraphicsEnhancements resource -> falls back to extracting.
         render

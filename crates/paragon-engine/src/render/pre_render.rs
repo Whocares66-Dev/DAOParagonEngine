@@ -71,7 +71,7 @@ pub(super) fn lens_proj(clip_from_view: Mat4) -> Vec4 {
 
 /// Single-sample 2D scratch render target used by post-processing passes.
 pub(super) struct ScratchTarget {
-    _texture: Texture,
+    pub(super) _texture: Texture,
     pub(super) view: TextureView,
 }
 
