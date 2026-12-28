@@ -204,6 +204,33 @@ pub(crate) struct GtaoUniform {
     /// Current view to prior view, previous jitter and valid-history flag.
     previous_view: Mat4,
     pub(super) history: Vec4,
+    // Count, aperture samples, shaft integration steps, scattering strength.
+    window_params: Vec4,
+    // Alternating world position/scale and direction/radiance.
+    windows: [Vec4; 32],
+}
+
+fn set_windows(params: &mut GtaoUniform, windows: &[(Vec3, Vec3, f32)], rays: u32) {
+    // Calibrated in linear HDR with the level fog and exposure still active.
+    const SCATTERING: f32 = 0.30;
+    const RADIANCE: f32 = 0.50;
+    let mut sources = windows.to_vec();
+    let eye = params.world_from_gtao.w_axis.truncate();
+    if sources.len() > 16 {
+        sources.sort_by(|a, b| a.0.distance_squared(eye).total_cmp(&b.0.distance_squared(eye)));
+        sources.truncate(16);
+    }
+    // Inherit the existing RT quality. No separate daylight settings.
+    params.window_params = Vec4::new(
+        sources.len() as f32,
+        (rays / 2).max(1) as f32,
+        rays.max(3) as f32,
+        SCATTERING,
+    );
+    for (rows, (pos, axis, scale)) in params.windows.chunks_exact_mut(2).zip(sources) {
+        rows[0] = pos.extend(scale);
+        rows[1] = axis.extend(RADIANCE);
+    }
 }
 
 /// Computes `dao_gtao.wesl`'s projection, sun direction, fog, and quality uniform from the camera and [`GtaoQuality`].
@@ -263,6 +290,8 @@ pub(crate) fn gtao_uniform_with_lights(
         jitter_uv: Vec4::ZERO,
         previous_view: Mat4::IDENTITY,
         history: Vec4::ZERO,
+        window_params: Vec4::ZERO,
+        windows: [Vec4::ZERO; 32],
 
         world_from_gtao: world_from_view * Mat4::from_scale(Vec3::new(1., 1., -1.)),
     }
@@ -767,7 +796,7 @@ fn prepare_relighting(
     mut scratch: ResMut<GtaoScratch>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
-    mut previous: Local<bool>,
+    mut previous: Local<Option<bool>>,
     mut last_frame: Local<Option<(TextureViewId, GtaoUniform)>>,
     water: Option<Res<super::ssr::WaterSsrTarget>>,
 ) {
@@ -800,20 +829,40 @@ fn prepare_relighting(
         ] {
             cache.get_render_pipeline(id)?;
         }
+        if scratch.uniform.get().path.x >= 1.5 && !e.disable_baked_lighting {
+            // Never send packed alpha to a target that cannot resolve it.
+            if target.main_texture_format() != GTAO_FORMAT { return None; }
+            cache.get_render_pipeline(pipelines.ray.as_ref()?.2)?;
+        }
         Some(())
     };
     let tracing = ready().is_some();
+    // Keep the composite neutral when ray queries are unavailable or still compiling.
+    if !tracing && scratch.uniform.get().window_params.x > 0. {
+        let mut params = *scratch.uniform.get();
+        params.window_params = Vec4::ZERO;
+        scratch.uniform.set(params);
+        scratch.uniform.write_buffer(&device, &queue);
+    }
     let active = tracing
         && enhancements
             .as_deref()
             .is_some_and(|e| e.disable_baked_lighting && e.path_tracing)
         && scratch.uniform.get().path.x >= 1.5;
-    if active || *previous {
-        queue.write_buffer(
-            &gpu.buffer,
-            SceneFogRow::LEVEL_RELIGHT_OFFSET,
-            &f32::from(active).to_le_bytes(),
-        );
+    // Negative selects UV refinement only in the baked + RT shader path.
+    // Restore zero on the first frame without a ready ray pipeline.
+    let mode = if active {
+        1.0_f32
+    } else if tracing && scratch.uniform.get().path.x >= 1.5 {
+        // Opaque HDR fragments can pass material data to the reflection resolve.
+        -2.0
+    } else if tracing {
+        -1.0
+    } else {
+        0.0
+    };
+    if tracing || previous.is_some() {
+        queue.write_buffer(&gpu.buffer, SceneFogRow::LEVEL_RELIGHT_OFFSET, &mode.to_le_bytes());
     }
     if tracing && let Some((color, _)) = scratch.history.as_ref() {
         let id = color.view.id();
@@ -829,6 +878,8 @@ fn prepare_relighting(
             && params.lens_proj == old.lens_proj
             && params.gi.x == old.gi.x
             && params.gi.w == old.gi.w
+            && params.window_params == old.window_params
+            && params.windows == old.windows
             && params.jitter_uv.w == old.jitter_uv.w
             && params.path.x == old.path.x
             && params.lighting == old.lighting
@@ -845,10 +896,10 @@ fn prepare_relighting(
     } else {
         *last_frame = None;
     }
-    if *previous != active {
+    if previous.unwrap_or(false) != active {
         info!("PARAGON_RT: baked lighting disabled={active}");
-        *previous = active;
     }
+    *previous = tracing.then_some(active);
 }
 
 fn prepare_gtao_resources(
@@ -939,6 +990,11 @@ fn prepare_gtao_resources(
         params.gi.x = e.gi_samples() as f32;
     }
     if enhancements.as_ref().is_some_and(|e| e.ray_ao) {
+        if let Some(p) = practicals.as_deref()
+            && !p.windows.is_empty()
+        {
+            set_windows(&mut params, &p.windows, quality.rays);
+        }
         if let Some(light) = sun.as_deref().filter(|_| to_sun_world.is_some()) {
             params.path = Vec4::new(params.path.x, light.sun_color.x, light.sun_color.y, light.sun_color.z);
         }
@@ -1135,9 +1191,11 @@ pub(crate) fn gtao_pass(
                     )),
                 )
             };
-            let reflection_pass = surface
-                .filter(|_| target.main_texture_format() == GTAO_FORMAT)
-                .and_then(|_| cache.get_render_pipeline(*reflection))
+            let params = scratch.uniform.get();
+            let materials = params.path.x >= 1.5 && params.gi.w < 0.5;
+            let reflection_pass = (target.main_texture_format() == GTAO_FORMAT && (materials || surface.is_some()))
+                .then(|| cache.get_render_pipeline(*reflection))
+                .flatten()
                 .map(|pipe| (pipe, bind(post.destination)));
             Some((pipeline, bind(&bounce.view), reflection_pass))
         });
@@ -1452,7 +1510,7 @@ pub(crate) fn gtao_pass(
     // Resolve after diffuse lighting so reflected characters carry their
     // final lighting, including when baked lighting has been disabled.
     if let Some((_, _, Some((pipeline, group)))) = &ray {
-        bevy::log::info_once!("PARAGON_RT: tracing water reflections");
+        bevy::log::info_once!("PARAGON_RT: resolving material and water reflections");
         let output = target.post_process_write();
         draw_fullscreen_scissored_timed(
             encoder,
@@ -1493,6 +1551,18 @@ mod tests {
         height: 720,
         depth_or_array_layers: 1,
     };
+
+    #[test]
+    fn window_sources_inherit_quality_and_keep_the_nearest_sixteen() {
+        let sources: Vec<_> = (1..=20).rev().map(|i| (Vec3::X * i as f32, Vec3::NEG_Y, 1.)).collect();
+        for (mode, samples, steps) in [(AoMode::Low, 1., 3.), (AoMode::Medium, 2., 4.), (AoMode::High, 4., 8.)] {
+            let mut params = GtaoUniform::default();
+            set_windows(&mut params, &sources, gtao_quality(mode).unwrap().rays);
+            assert_eq!(params.window_params, Vec4::new(16., samples, steps, 0.30));
+            assert_eq!(params.windows[0].x, 1.);
+            assert_eq!(params.windows[30].x, 16.);
+        }
+    }
 
     #[test]
     fn gtao_uniform_reconstructs_exact_view_depth() {

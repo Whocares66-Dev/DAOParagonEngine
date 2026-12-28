@@ -11,7 +11,7 @@ use crate::world::level::lights::{
 use crate::world::level::loader::{read_rooms_with, room_id, room_ids};
 use crate::world::level::model_tree::{Assembly, spawn_model_tree};
 use crate::world::level::prepared::{ModelChunkFlags, PreparedBatch, prepare_model_batch};
-use crate::world::level::{Install, LevelBounds, LevelName, LevelRoot, MaterialDefinitions};
+use crate::world::level::{Install, LevelBounds, LevelName, LevelRoot, MaterialDefinitions, quat};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -301,9 +301,81 @@ pub fn spawn_level(
     }
     // Every room's lamps and ambient light first: an object near a room's edge is lit by the next
     // room's lamps as well. A room whose layout has no ambient light takes the level's commonest.
+    let mut windows = crate::render::practical_lights::WindowSources::default();
+    let mut masks = crate::render::mask_lights::MaskLights::default();
+    let mut emissive_models = HashMap::new();
     let mut fills = Vec::new();
     let mut room_ambients = Vec::with_capacity(rooms.len());
     for (((_, room), placed), &id) in rooms.iter().zip(&room_models).zip(&ids) {
+        let (at, turn) = room.transform();
+        let room_to_level = Mat4::from_rotation_translation(quat(turn), Vec3::from_array(at));
+        for entry in &placed.models {
+            let beam = &entry.placed;
+            // Some fixtures are embedded in architecture with generic names.
+            // Cache even empty results and require positive emissive evidence.
+            let name = beam.file.to_ascii_lowercase();
+            let sources = emissive_models.entry(name.clone()).or_insert_with(|| {
+                if name.starts_with("fxe_") {
+                    Vec::new()
+                } else {
+                    crate::render::mask_lights::model_lights(&install.0, &name).unwrap_or_default()
+                }
+            });
+            for mut light in sources.iter().copied() {
+                let local = Vec3::from_array(beam.at) + quat(beam.turn) * (light.position * beam.scale);
+                light.position = room_to_level.transform_point3(local);
+                let scale = beam.scale.abs().clamp(0.25, 2.);
+                light.reach *= scale;
+                light.source_radius *= scale;
+                if light.position.is_finite() && scale.is_finite() {
+                    masks.0.push(light);
+                }
+            }
+            if !beam
+                .file
+                .as_bytes()
+                .get(..b"fxe_sunbeam_".len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(b"fxe_sunbeam_"))
+            {
+                continue;
+            }
+            // Sunbeam particle pivots are near (sometimes below) the floor. Recover
+            // the aperture from the model's tilted local Z and authored scale.
+            let up = room_to_level.transform_vector3(quat(beam.turn) * Vec3::Z);
+            let pivot = room_to_level.transform_point3(Vec3::from_array(beam.at));
+            // A vertical effect has no reliable wall orientation.
+            if up.truncate().length_squared() < 1e-8 {
+                continue;
+            }
+            let Some(outward) = up.with_z(0.).try_normalize() else {
+                continue;
+            };
+            let scale = beam.scale.clamp(0.25, 3.);
+            let mut source = pivot + up * (8.6 * scale);
+            let mut inward = -outward;
+            // Prefer the actual stained glass plane where it is placed separately.
+            if let Some((window, normal)) = placed
+                .models
+                .iter()
+                .filter_map(|entry| {
+                    let m = &entry.placed;
+                    if !m.file.eq_ignore_ascii_case("chi_chawindow") {
+                        return None;
+                    }
+                    let pos = room_to_level.transform_point3(Vec3::from_array(m.at));
+                    let normal = room_to_level.transform_vector3(quat(m.turn) * Vec3::Y);
+                    (pos.distance_squared(source) < 16.).then_some((pos, normal))
+                })
+                .min_by(|a, b| a.0.distance_squared(source).total_cmp(&b.0.distance_squared(source)))
+            {
+                source = window - normal * 0.65 + Vec3::Z * 1.1;
+                inward = -normal;
+            }
+            let axis = (inward * 0.8 - outward * 0.35 - Vec3::Z).normalize();
+            if source.is_finite() && axis.is_finite() && scale.is_finite() {
+                windows.0.push((source, axis, scale));
+            }
+        }
         if let Some(ambient) = room_lights(
             &install.0,
             room.transform(),
@@ -316,6 +388,9 @@ pub fn spawn_level(
             room_ambients.push((ambient, id));
         }
     }
+    info!("RT window emitters in {}: {}", level.0, windows.0.len());
+    info!("RT mask emitters in {}: {}", level.0, masks.0.len());
+    commands.entity(world).insert((windows, masks));
     let mut counted: HashMap<[u32; 3], (usize, Vec3)> = HashMap::default();
     for &(ambient, _) in &room_ambients {
         counted

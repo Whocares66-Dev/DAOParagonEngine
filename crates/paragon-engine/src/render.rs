@@ -19,6 +19,7 @@ pub mod grade;
 pub mod gtao;
 pub mod hdr_output;
 pub mod lights;
+pub(crate) mod mask_lights;
 pub mod material;
 pub(crate) mod material_fade;
 #[cfg(windows)]

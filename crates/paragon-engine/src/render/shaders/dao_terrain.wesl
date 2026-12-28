@@ -47,7 +47,7 @@
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of
 // field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, HEIGHT_DEPTH, PbrSurface, metallic_roughness, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_reflection_share, pbr_normal_texel, apply_scene_fog, fog_authored, SceneFog, SceneLight, DynamicLights, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, dao_terrain_detail, dao_sample_lightmap, srgb_to_linear_extended, authored_relief, lamp_falloff_dist, blinn_phong_light};
+import paragon_engine::render::shaders::dao_common::{hybrid_alpha, native_profile, hybrid_profile, game_axes, HEIGHT_DEPTH, PbrSurface, metallic_roughness, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_reflection_share, pbr_normal_texel, apply_scene_fog, fog_authored, SceneFog, SceneLight, DynamicLights, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, dao_terrain_detail, dao_sample_lightmap, srgb_to_linear_extended, authored_relief, lamp_falloff_dist, blinn_phong_light};
 import bevy_pbr::render::forward_io::{Vertex, decompress_vertex};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
@@ -471,7 +471,7 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
         scene_fog[material.fog_scene.x],
     );
     let colour = srgb_to_linear_extended(colour_authored);
-    return vec4<f32>(colour, 1.0);
+    return vec4<f32>(colour, select(1.,hybrid_alpha(n,0u),scene_fog[material.fog_scene.x].params.w < -1.5));
 }
 
 @fragment
@@ -655,6 +655,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         + material.ambient.rgb
         + dynamic_diffuse;
     let diffuse_authored = irradiance_authored * albedo_authored;
+    let fade = 1.0 - saturate((eye_dist - 32.0) * 0.03125); // Terrain2.vsh's o8.w
+    var receiver = 1.;
+    if scene_fog[material.fog_scene.x].params.w < -1.5 {
+        var profile = native_profile(s.rgb*albedo.a*detail.w,power);
+        @if(DAO_PBR) {
+            if use_pbr { profile = hybrid_profile(surface.roughness,1.,orm.b); }
+        }
+        receiver = hybrid_alpha(n,profile);
+    }
 
     let half_vector = normalize(to_eye_unit - material.sun_direction.xyz);
     let n_dot_l = dot(n, -material.sun_direction.xyz);
@@ -664,7 +673,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let reflected = 2.0 * dot(n, to_eye_unit) * n - to_eye_unit;
     let cube_lod = 9.0 * (1.0 - authored_power / 255.0);
     let cube_authored = textureSampleLevel(reflection_texture, reflection_sampler, game_axes(reflected), cube_lod).rgb;
-    let fade = 1.0 - saturate((eye_dist - 32.0) * 0.03125); // Terrain2.vsh's o8.w
     // Terrain1.psh scales specular by `s.rgb * albedo.a * fade` and adds it to diffuse in authored
     // space before the framebuffer transfer; keeping `albedo.a * fade` linear outside `^2.2` blew
     // out glossy rock layers (`s = 1`, low `albedo.a`) by 4x-13x in linear light.
@@ -689,7 +697,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 highlight += pbr_specular(n, to_eye_unit, -material.sun_direction.xyz, pbr_incident(sun_authored * sun_diffuse_shadow, false), surface);
             }
             let lit_ground = max(direct * surface.diffuse + indirect + highlight * fade, vec3<f32>(0.0));
-            return vec4<f32>(apply_scene_fog(lit_ground, view.world_position - p, scene_fog[material.fog_scene.x]), 1.0);
+            return vec4<f32>(apply_scene_fog(lit_ground, view.world_position - p, scene_fog[material.fog_scene.x]), receiver);
         }
     }
     let colour_authored = fog_authored(
@@ -698,5 +706,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         scene_fog[material.fog_scene.x],
     );
     let colour = srgb_to_linear_extended(colour_authored);
-    return vec4<f32>(colour, 1.0);
+    return vec4<f32>(colour, receiver);
 }

@@ -21,6 +21,30 @@ fn blinn_phong_light(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, colour: vec3<f32>
     return out;
 }
 
+// Hybrid material palette shared with dao_ray_lighting. Five roughness
+// levels per reflectance family (muted, dielectric, conductor), plus cloth
+// and skin. Legacy highlight intensity controls reflectance, never metalness.
+fn hybrid_profile(roughness: f32, strength: f32, metal: f32) -> u32 {
+    let family = select(select(0u,5u,strength>=0.18),10u,metal>=0.5);
+    return family + u32(round(4.*saturate((1.-roughness)/0.82)));
+}
+
+fn native_profile(mask: vec3<f32>, exponent: f32) -> u32 {
+    let strength = saturate(dot(mask,vec3<f32>(0.299,0.587,0.114)));
+    let roughness = pow(2./(max(exponent,1.)+2.),0.25);
+    return hybrid_profile(mix(1.,roughness,saturate(6.*strength)),strength,0.);
+}
+
+// 17 * 29^2 codes fit in normal negative FP16 alpha between -1 and
+// zero. No HDR colour bits are borrowed. Preserve cardinal normals.
+fn hybrid_alpha(n: vec3<f32>, profile: u32) -> f32 {
+    let p = n / max(dot(abs(n),vec3<f32>(1.)),1e-6);
+    let fold = (1.-abs(p.yx))*select(vec2<f32>(-1.),vec2<f32>(1.),p.xy>=vec2<f32>(0.));
+    let xy = vec2<u32>(round((select(p.xy,fold,p.z<0.)+1.)*14.));
+    let code = xy.x + 29u*xy.y + 841u*profile;
+    return -unpack2x16float(1024u+code).x;
+}
+
 struct PbrSurface {
     diffuse: vec3<f32>,
     f0: vec3<f32>,

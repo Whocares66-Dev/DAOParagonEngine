@@ -27,15 +27,21 @@ pub(crate) struct PracticalLight {
     /// Authored reach radius (metres).
     pub(crate) reach: f32,
     /// Stop shadow rays at the near edge of this emitter (metres).
+    /// Negative for fixed patches that already sample an extended source spatially.
     pub(crate) source_radius: f32,
     /// Linear HDR RGB radiance (clamped non-negative).
     pub(crate) color: Vec3,
 }
 
+/// Authored beam apertures in level space, owned by the level root.
+#[derive(Component, Default)]
+pub(crate) struct WindowSources(pub Vec<(Vec3, Vec3, f32)>);
+
 #[derive(Resource, Default)]
 pub(crate) struct ExtractedPracticalLights {
     pub(crate) lights: Vec<PracticalLight>,
     pub(crate) ray_lights: Vec<PracticalLight>,
+    pub(crate) windows: Vec<(Vec3, Vec3, f32)>,
 }
 
 /// Decodes a practical light's chromaticity into linear HDR and soft-compresses its total
@@ -220,8 +226,19 @@ pub(super) fn pack_lights(lights: &mut [PracticalLight], rows: &mut Vec<[f32; 4]
 // fill. Keep real lamps when available and merge coincident LOD copies.
 fn add_flame(lights: &mut Vec<PracticalLight>, fx: &super::vfx::RoomEffect, at: Vec3) {
     let (height, radius, power) = match fx.model.as_str() {
+        // Drips originate above the molten stream. Keep their proxy just
+        // below the lip. Smoke, ash and transient sparks are not lights.
+        "fxe_lava_drip_large" => (-0.65, 6.0, 1.55),
+        "fxe_lava_burble" | "fxe_lava_spray" => (0.28, 3.5, 0.95),
         "fxe_fire_small_p" => (0.16, 4.5, 1.65),
         "fxe_fire_cnd_p" => (0.04, 1.6, 0.65),
+        // Use the burning effect rather than its prop: unlit torches and
+        // empty braziers share geometry with their lit counterparts.
+        "fxe_fire_trch_ost_p" => (0.22, 4.8, 1.75),
+        "fxe_fire_wall_p" => (0.30, 5.0, 1.85),
+        "fxe_fire_kc_p" => (0.20, 4.0, 1.45),
+        "fxe_fire_med_p" | "fxe_fire_medium_p" | "fxe_fire_m_ns_p" => (0.45, 6.8, 2.25),
+        "fxe_fire_lrg_p" | "fxe_fire_large_p" | "fxe_fire_l_ns_p" => (0.72, 8.5, 2.85),
         _ => return,
     };
     let tint = fx
@@ -234,10 +251,20 @@ fn add_flame(lights: &mut Vec<PracticalLight>, fx: &super::vfx::RoomEffect, at: 
     }
     let scale = fx.scale.clamp(0.25, 2.5);
     let position = at + Vec3::Y * (height * scale);
-    let color = Vec3::new(1., 0.32, 0.075)
+    let spectrum = if fx.model.starts_with("fxe_lava_") {
+        Vec3::new(1., 0.18, 0.025)
+    } else {
+        Vec3::new(1., 0.32, 0.075)
+    };
+    let color = spectrum
         * tint.truncate().clamp(Vec3::ZERO, Vec3::splat(4.))
         * (power * tint.w.clamp(0., 1.));
-    if color.max_element() <= 0. || lights.iter().any(|l| l.position.distance_squared(position) < 0.64) {
+    if color.max_element() <= 0.
+        || lights.iter().any(|l| {
+            // A matching lamp can sit at the fuel bed or higher in the flame.
+            l.position.distance_squared(position) < 0.64 || l.position.distance_squared(at) < 0.64
+        })
+    {
         return;
     }
     lights.push(PracticalLight {
@@ -262,7 +289,16 @@ fn flame_gain(at: Vec3, seconds: f32, energy: f32) -> f32 {
 fn extract_practical_lights(
     enhancements: Extract<Option<Res<crate::render::enhancements::GraphicsEnhancements>>>,
     lights: Extract<Option<Res<LevelLights>>>,
-    roots: Extract<Query<&GlobalTransform, With<LevelRoot>>>,
+    roots: Extract<
+        Query<
+            (
+                &GlobalTransform,
+                Option<&WindowSources>,
+                Option<&super::mask_lights::MaskLights>,
+            ),
+            With<LevelRoot>,
+        >,
+    >,
     effects: Extract<Query<(Entity, &super::vfx::RoomEffect, &GlobalTransform, &InheritedVisibility)>>,
     visuals: Extract<Query<&super::vfx::playing::VisualEffect>>,
     animation: Extract<Option<Res<Time<crate::frame::Animation>>>>,
@@ -270,17 +306,24 @@ fn extract_practical_lights(
 ) {
     out.lights.clear();
     out.ray_lights.clear();
+    out.windows.clear();
     if enhancements
         .as_deref()
         .is_some_and(|e| e.effective_ao() == crate::render::enhancements::AoMode::Off)
     {
         return;
     }
-    let (Some(lights), Ok(root)) = (lights.as_ref(), roots.single()) else {
+    let (Some(lights), Ok((root, windows, masks))) = (lights.as_ref(), roots.single()) else {
         return;
     };
     collect_practical_lights(&lights.scene.manager, root, &mut out.lights);
     if enhancements.as_deref().is_some_and(|e| e.ray_ao) {
+        if let Some(windows) = windows {
+            for &(at, dir, scale) in &windows.0 {
+                out.windows
+                    .push((root.transform_point(at), root.rotation() * dir, scale));
+            }
+        }
         collect_ray_lights(&lights.scene.manager, root, &mut out.ray_lights);
         let seconds = animation.as_ref().map_or(0., |t| t.elapsed_secs());
         let mut energy = std::collections::HashMap::<Entity, f32>::new();
@@ -303,9 +346,37 @@ fn extract_practical_lights(
                 let start = out.ray_lights.len();
                 add_flame(&mut out.ray_lights, fx, at);
                 // Authored lamps already receive the light manager's flicker.
-                if let Some(lamp) = out.ray_lights.get_mut(start) {
+                if let Some(lamp) = out.ray_lights.get_mut(start)
+                    && !fx.model.starts_with("fxe_lava_")
+                {
                     lamp.color *= flame_gain(at, seconds, energy.get(&owner).copied().unwrap_or_default());
                 }
+            }
+        }
+        if let Some(masks) = masks {
+            for source in &masks.0 {
+                let mut light = *source;
+                light.position = root.transform_point(light.position);
+                // Preserve authored and animated sources, including coincident LOD copies.
+                if out
+                    .ray_lights
+                    .iter()
+                    .any(|l| l.position.distance_squared(light.position) < 0.81)
+                {
+                    continue;
+                }
+                // Where an authored sunbeam already supplies the window's key
+                // light only add a small coloured spill from the glass.
+                if out
+                    .windows
+                    .iter()
+                    .any(|(p, _, _)| p.distance_squared(light.position) < 9.)
+                {
+                    light.color *= 0.22;
+                }
+                // Encode the single-sample flag only on the RT upload path.
+                light.source_radius = -light.source_radius.abs();
+                out.ray_lights.push(light);
             }
         }
     }
@@ -324,6 +395,22 @@ pub(crate) fn register(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn molten_streams_emit_once_and_smoke_does_not() {
+        let mut lights = Vec::new();
+        for name in ["fxe_lava_ash", "fxe_lava_spark", "fxe_lava_smoke", "fxe_lava_drip_large", "fxe_lava_drip_large"] {
+            let fx = super::super::vfx::RoomEffect {
+                model: name.into(),
+                scale: 1.,
+                params: Default::default(),
+                cut_away: false,
+            };
+            add_flame(&mut lights, &fx, Vec3::ZERO);
+        }
+        assert_eq!(lights.len(), 1);
+        assert!(lights[0].position.y < 0. && lights[0].color.x > lights[0].color.y);
+    }
 
     #[test]
     fn practical_light_color_compresses_baked_intensity_and_preserves_chromaticity() {
@@ -380,6 +467,38 @@ mod tests {
         assert_eq!(collected.len(), 3);
         let xs: Vec<f32> = collected.iter().map(|l| l.position.x).collect();
         assert_eq!(xs, [0.0, 3.0, 6.0]);
+    }
+
+    #[test]
+    fn room_fire_variants_respect_fixtures_and_tint() {
+        for model in [
+            "fxe_fire_trch_ost_p",
+            "fxe_fire_wall_p",
+            "fxe_fire_kc_p",
+            "fxe_fire_med_p",
+            "fxe_fire_medium_p",
+            "fxe_fire_m_ns_p",
+            "fxe_fire_lrg_p",
+            "fxe_fire_large_p",
+            "fxe_fire_l_ns_p",
+        ] {
+            let mut fx = super::super::vfx::RoomEffect {
+                model: model.into(),
+                scale: 2.,
+                params: vec![("Fire".into(), [0., 1., 1., 1.])],
+                cut_away: false,
+            };
+            let mut lights = Vec::new();
+            add_flame(&mut lights, &fx, Vec3::ZERO);
+            add_flame(&mut lights, &fx, Vec3::ZERO);
+            assert_eq!(lights.len(), 1);
+            assert!(lights[0].position.y > 0. && lights[0].color.x == 0. && lights[0].color.y > 0.);
+            lights[0].position = Vec3::ZERO;
+            add_flame(&mut lights, &fx, Vec3::ZERO);
+            fx.model = "prp_torch_01_0".into();
+            add_flame(&mut lights, &fx, Vec3::X * 5.);
+            assert_eq!(lights.len(), 1);
+        }
     }
 
     #[test]

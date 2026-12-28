@@ -1557,6 +1557,29 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
     }
 }
 
+const RAY_SHADER: &str = "dao_ray_lighting.wesl";
+
+// Vulkan ray queries use capabilities outside the portable Metal suite.
+// Link both variants against the real GTAO declarations and validate the
+// reflection entry point even in areas without a water surface.
+#[test]
+fn hybrid_material_and_water_resolve_validate_with_and_without_vertex_fetch() {
+    let mut harness = LinkedShaderCache::new();
+    harness.register_shader("dao_gtao.wesl", include_str!("shaders/dao_gtao.wesl"));
+    let id = harness.register_shader(RAY_SHADER, include_str!("shaders/dao_ray_lighting.wesl"));
+    for fetch in [false, true] {
+        let defs = [
+            ShaderDefVal::Bool("GTAO_MSAA".into(), false),
+            ShaderDefVal::Bool("RAY_FETCH".into(), fetch),
+        ];
+        let source = harness.link(id, &defs, RAY_SHADER);
+        let shader = LinkedModule::from_wgsl(RAY_SHADER, &source, Capabilities::all());
+        let (resolve, _) = shader.func("water_reflection");
+        assert_eq!(resolve.arguments.len(), 1);
+        assert!(shader.calls_anywhere("material_light"));
+    }
+}
+
 #[test]
 fn every_shader_file_is_covered_by_naga_validation() {
     let mut covered: BTreeSet<String> = wgsl_compute_shaders()
@@ -1564,6 +1587,7 @@ fn every_shader_file_is_covered_by_naga_validation() {
         .chain(standalone_wesl_shaders())
         .map(|p| p.file_name().expect("shader filename").to_string_lossy().into_owned())
         .collect();
+    covered.insert(RAY_SHADER.to_owned());
     let entry_tables = [
         FULLSCREEN_POSTPROCESS_SHADERS,
         ENVIRONMENT_SHADERS,

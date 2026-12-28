@@ -69,7 +69,7 @@
 // light in [9]/[11] (g_bShaderControlBooleans[0]),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, PbrSurface, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_normal_texel, PI, Lit, blinn_phong_light, dao_specular_light_linear, dao_env_fresnel_boost, apply_scene_fog, mix_toward_authored, SceneFog, SceneLight, lamp_falloff_dist, authored_or_linear_output, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, linear_to_srgb_extended, srgb_to_linear_extended, authored_relief, dao_relief_factor, dao_calmed_exponent, dao_skin_subsurface, dao_gore_wet_sheen};
+import paragon_engine::render::shaders::dao_common::{hybrid_alpha, native_profile, hybrid_profile, game_axes, PbrSurface, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_normal_texel, PI, Lit, blinn_phong_light, dao_specular_light_linear, dao_env_fresnel_boost, apply_scene_fog, mix_toward_authored, SceneFog, SceneLight, lamp_falloff_dist, authored_or_linear_output, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, linear_to_srgb_extended, srgb_to_linear_extended, authored_relief, dao_relief_factor, dao_calmed_exponent, dao_skin_subsurface, dao_gore_wet_sheen};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
@@ -661,6 +661,7 @@ fn hair(in: VertexOutput) -> vec4<f32> {
 // blend identically to vanilla DX9).
 // Keep the authored figure lamps and the probe/rim fill separate from
 // traced sun and dynamic lamps. Alpha is available only on opaque HDR draws.
+var<private> figure_receiver: f32;
 var<private> figure_fill: vec3<f32>;
 fn character_output(colour: vec3<f32>, alpha: f32) -> vec4<f32> {
     @if(VFX_AUTHORED) {
@@ -668,6 +669,11 @@ fn character_output(colour: vec3<f32>, alpha: f32) -> vec4<f32> {
     }
     @else {
         @if(NO_DISCARD) {
+            @if(!ALPHA_TO_COVERAGE) {
+                if load_scene_fog(mat_fog_scene().x).params.w < -1.5 && figure_receiver < 0. {
+                    return vec4<f32>(colour,figure_receiver);
+                }
+            }
             if load_scene_fog(mat_fog_scene().x).params.w > 0.5 {
                 let fill = srgb_to_linear_extended(max(figure_fill,vec3<f32>(0.)));
                 return vec4<f32>(colour,-dot(fill,vec3<f32>(0.2126,0.7152,0.0722)));
@@ -808,6 +814,7 @@ fn eye(in: VertexOutput) -> vec4<f32> {
         figure_fill = diffuse_authored + probe_ambient_authored(geometric);
         colour = srgb_to_linear_extended(albedo_authored);
     }
+    figure_receiver = hybrid_alpha(n,8u);
     return character_output(remote(colour, geometric, v, in.uv), mat_misc().x);
 }
 
@@ -1467,6 +1474,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (gore.w > 0.01) {
             active_irradiance = max(srgb_to_linear_extended(ambient_authored + diffuse_authored) + diffuse_linear, vec3<f32>(0.0));
         }
+    }
+
+    if load_scene_fog(mat_fog_scene().x).params.w < -1.5 {
+        var profile = native_profile(highlight_authored,direct_exponent);
+        @if(DAO_PBR) {
+            if use_pbr { profile = hybrid_profile(surface.roughness,1.,orm.b); }
+        }
+        if cloth { profile = 15u; }
+        if face { profile = 16u; }
+        if gore.w>0.5 { profile = 8u; }
+        figure_receiver = hybrid_alpha(n,profile);
     }
 
     // Gore (see the head): the lit colour times the blood's factor, plus wet clearcoat sheen, before the remote material.

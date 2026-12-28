@@ -52,6 +52,8 @@ struct GtaoUniform {
     jitter_uv: vec4<f32>,
     previous_view: mat4x4<f32>,
     history: vec4<f32>,
+    window_params: vec4<f32>,
+    windows: array<vec4<f32>,32>,
 
 };
 
@@ -617,8 +619,62 @@ fn apply_ao_and_bounce(rgb: vec3<f32>, blurred: vec4<f32>, bounce_gain: f32) -> 
     if u.gi.w>0.5 { return base*blurred.rgb; }
     let luma = dot(base, vec3<f32>(0.2126, 0.7152, 0.0722));
     let protect = 1.0 / (1.0 + luma * 2.0);
-    let factor = mix(1.0, blurred.a, protect);
-    return rgb * factor + blurred.rgb * receiving_albedo(base) * (bounce_gain * protect);
+    let extra = blurred.rgb * receiving_albedo(base) * (bounce_gain * protect);
+    if u.path.x > 0.5 || u.gi.z > 0.5 {
+        // The original lightmaps already contain soft shadows and indirect
+        // light. Keep contact detail, then roll off additional irradiance
+        // relative to the surface, using a single gain to preserve hue.
+        let factor = mix(1., blurred.a, 0.96*protect);
+        let energy = dot(extra, vec3<f32>(0.2126,0.7152,0.0722));
+        // Preserve the authored black point. Strong local irradiance can
+        // colour the receiver more than ordinary diffuse interreflection.
+        let local = smoothstep(0.15,0.76,max(blurred.r,max(blurred.g,blurred.b))*bounce_gain);
+        let budget = mix(0.12,1.05,local)*luma;
+        let hue = base / max(luma,0.00001);
+        let power = mix(0.52,1.15,local);
+        let gain = power*budget / max(0.00001,budget + power*max(energy,0.));
+        return rgb*factor + mix(extra,energy*hue,mix(0.52,0.32,local)) * gain;
+    }
+    return rgb * mix(1.0, blurred.a, protect) + extra;
+}
+
+// Integrate only the camera segment inside each finite beam, clipped to
+// opaque depth. Scattering is additive in linear space, never tinted by albedo.
+fn window_mist(pixel:vec2<i32>, size:vec2<i32>, depth:f32) -> vec3<f32> {
+    let steps = i32(u.window_params.z);
+    if steps==0 || u.window_params.w<=0. || depth<=0. { return vec3<f32>(0.); }
+    let uv = ((vec2<f32>(pixel)+0.5)/vec2<f32>(size)-u.viewport.xy)/u.viewport.zw;
+    let ray = (u.world_from_gtao*vec4<f32>(view_point_from_uv(uv,depth),0.)).xyz;
+    let dir = normalize(ray);
+    var density = 0.;
+    for(var i=0;i<i32(u.window_params.x);i++) {
+        let src = u.windows[2*i];
+        let axis = u.windows[2*i+1].xyz;
+        let rel = u.world_from_gtao[3].xyz-src.xyz;
+        let axial = dot(rel,axis);
+        let slope = dot(dir,axis);
+        let offset = rel-axis*axial;
+        let tangent = dir-axis*slope;
+        let a = max(dot(tangent,tangent),0.000001);
+        let b = dot(offset,tangent);
+        let radius = 2.3*src.w;
+        let disc = b*b-a*(dot(offset,offset)-radius*radius);
+        if disc<=0. {continue;}
+        let h = sqrt(disc);
+        let span = 16.*src.w;
+        let lo = max(0.,(-b-h)/a);
+        let hi = min(min(length(ray),length(rel)+span+radius),(-b+h)/a);
+        if hi<=lo {continue;}
+        let stride = (hi-lo)/f32(steps);
+        for(var j=0;j<steps;j++) {
+            let t = lo+(f32(j)+0.5)*stride;
+            let z = (axial+t*slope)/span;
+            let radial = length(offset+t*tangent)/src.w;
+            density += stride*smoothstep(0.,0.07,z)*(1.-smoothstep(0.1,1.,z))*
+                (1.-smoothstep(0.22,1.35+0.9*saturate(z),radial));
+        }
+    }
+    return vec3<f32>(1.,0.84,0.57)*(1.-exp(-0.036*density*u.window_params.w));
 }
 
 @fragment
@@ -634,6 +690,8 @@ fn gtao_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let z = textureLoad(composite_water,full_px,0).w;
         if z>0. && z<=center_depth+0.015+0.003*z { return scene; }
     }
+    // Authored shafts remain visible when the original lightmaps are on.
+    let mist = window_mist(full_px,depth_size,center_depth) * select(0.09,1.,u.gi.w>0.5);
     var blurred = sample_ao_upsampled(full_px, center_depth, ao_size, depth_size);
     var color = scene;
     // Opaque figures carry their own diffuse fill in signed HDR alpha.
@@ -670,8 +728,8 @@ fn gtao_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let surf_srgb = (c_srgb - actual_veil) / kept;
         let surf_lin = srgb_to_linear_extended(surf_srgb);
         let lit_surf_srgb = linear_to_srgb_extended(apply_ao_and_bounce(surf_lin, blurred, u.lighting.z * kept));
-        return vec4<f32>(srgb_to_linear_extended(actual_veil + kept * lit_surf_srgb), color.a);
+        return vec4<f32>(mist + srgb_to_linear_extended(actual_veil + kept * lit_surf_srgb), color.a);
     }
 
-    return vec4<f32>(apply_ao_and_bounce(color.rgb, blurred, u.lighting.z), color.a);
+    return vec4<f32>(mist + apply_ao_and_bounce(color.rgb, blurred, u.lighting.z), color.a);
 }

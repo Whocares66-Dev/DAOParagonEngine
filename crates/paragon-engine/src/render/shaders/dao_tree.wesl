@@ -34,7 +34,7 @@
 // The hardware depth buffer supplies cutscene DoF depth instead of vanilla's oC1; `speedtreert.dll`
 // populates g_amBBNormals/Tangents/Binormals with the same flat camera-facing basis built here per quad.
 
-import paragon_engine::render::shaders::dao_common::{bevy_axes, game_axes, fog_authored, SceneFog, SceneLight, DynamicLights, alpha_test_discard, frame_colour, prepass_motion_vector, srgb_to_linear_extended, lamp_falloff_dist, dao_foliage_translucency, sharpen_cutout_alpha};
+import paragon_engine::render::shaders::dao_common::{hybrid_alpha, bevy_axes, game_axes, fog_authored, SceneFog, SceneLight, DynamicLights, alpha_test_discard, frame_colour, prepass_motion_vector, srgb_to_linear_extended, lamp_falloff_dist, dao_foliage_translucency, sharpen_cutout_alpha};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, get_previous_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 @if(PREPASS_PIPELINE)
 import bevy_render::{view::View, globals::Globals};
@@ -719,6 +719,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(colour, a2c_alpha);
     }
     @else {
+        if fog_row.params.w < -1.5 && decal.a >= 0.999 {
+            return vec4<f32>(colour,hybrid_alpha(geometric,15u));
+        }
         return vec4<f32>(colour, decal.a);
     }
 }

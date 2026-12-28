@@ -101,6 +101,52 @@ fn hit_radiance(hit: vec3<f32>) -> vec3<f32> {
     return path_colour(hit).rgb;
 }
 
+// Project a receiver back along the sunlight direction onto a finite
+// aperture. A fixed disk pattern keeps penumbrae stable as the camera moves.
+fn window_light(origin:vec3<f32>, n:vec3<f32>, eye:vec3<f32>, profile:u32) -> vec3<f32> {
+    let count = i32(u.window_params.y);
+    var energy = 0.;
+    if count==0 {return vec3<f32>(0.);}
+    for(var i=0;i<i32(u.window_params.x);i++) {
+        let src = u.windows[2*i];
+        let beam = u.windows[2*i+1];
+        let delta = src.xyz-origin;
+        let travel = -dot(delta,beam.xyz);
+        let cosine = -dot(n,beam.xyz);
+        if travel<=0.02 || travel>=16.*src.w || cosine<=0. || beam.w<=0. {continue;}
+        let radial = delta+travel*beam.xyz;
+        let width = src.w*1.35+0.055*travel;
+        let weight = (1.-smoothstep(0.45*width,width,length(radial)))*
+            (1.-smoothstep(10.*src.w,16.*src.w,travel));
+        if weight<=0. {continue;}
+        let x = normalize(cross(beam.xyz,vec3<f32>(0.,1.,0.)));
+        let y = cross(x,beam.xyz);
+        var visible = 0.;
+        for(var j=0;j<count;j++) {
+            let angle = 2.399963*f32(j);
+            let radius = 0.28*src.w*sqrt(f32(j)/f32(count));
+            let d = delta+radius*(x*cos(angle)+y*sin(angle));
+            let stop = length(d)-0.03;
+            if stop<=0.002 {continue;}
+            @if(RAY_FETCH)
+            var q: ray_query<vertex_return>;
+            @else
+            var q: ray_query;
+            rayQueryInitialize(&q,world,RayDesc(4u,255u,0.002,stop,origin,normalize(d)));
+            while rayQueryProceed(&q) {
+                if covered(rayQueryGetCandidateIntersection(&q)) {rayQueryConfirmIntersection(&q);}
+            }
+            if rayQueryGetCommittedIntersection(&q).kind==0u {visible+=1.;}
+        }
+        var response = cosine;
+        if profile<17u {
+            response = finish_lobe(n,eye,-beam.xyz,receiver_material(profile));
+        }
+        energy += beam.w*weight*response*visible/f32(count);
+    }
+    return vec3<f32>(3.6,3.04,2.23)*energy;
+}
+
 // RGB is unblocked local irradiance. Alpha is the fraction blocked,
 // weighted by incident power so an occluded candle cannot shadow a brighter lamp.
 fn local_lighting(origin: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
@@ -129,8 +175,10 @@ fn local_lighting(origin: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
         total += power;
         // Sample the luminous volume around a flame. A single ray to
         // its centre projects the end of the holder across the entire floor.
-        let radius = node.color.w;
-        let count = select(1,4,radius>0.035);
+        // A fixed emissive patch is already one sample of a larger mesh.
+        // Its signed radius still provides the near edge for the ray.
+        let radius = abs(node.color.w);
+        let count = select(1,4,node.color.w>0.035);
         var visible = 0.;
         for (var j=0; j<count; j++) {
             var target_delta = delta;
@@ -155,7 +203,7 @@ fn local_lighting(origin: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
         rgb += visible*contribution;
         blocked += (1.-visible)*power;
     }
-    return vec4<f32>(rgb,blocked/(0.18+total));
+    return vec4<f32>(rgb+window_light(origin,n,vec3<f32>(0.),17u),blocked/(0.18+total));
 }
 
 fn light_visibility(origin: vec3<f32>, p: vec3<f32>, n: vec3<f32>, blocked: f32) -> f32 {
@@ -183,7 +231,10 @@ fn path_light(start: vec3<f32>, first_dir: vec3<f32>, seed: vec2<f32>) -> vec4<f
     var radiance = vec3<f32>(0.0);
     let basis = mat3x3<f32>(u.world_from_gtao[0].xyz,u.world_from_gtao[1].xyz,u.world_from_gtao[2].xyz);
     let intensity = clamp(u.path.yzw, vec3<f32>(0.), vec3<f32>(4.));
-    for (var bounce=0; bounce<i32(u.path.x); bounce++) {
+    // Baked surfaces already carry indirect irradiance. Keep the second
+    // bounce for full relighting, including off-screen hits there.
+    let limit = select(1,i32(u.path.x),u.gi.w>0.5);
+    for (var bounce=0; bounce<limit; bounce++) {
         let origin = (u.world_from_gtao * vec4<f32>(p,1.)).xyz;
         var q: ray_query<vertex_return>;
         rayQueryInitialize(&q, world, RayDesc(0u,255u,0.002,24.,origin,to_world(dir)));
@@ -234,7 +285,7 @@ fn path_light(start: vec3<f32>, first_dir: vec3<f32>, seed: vec2<f32>) -> vec4<f
         // Cosine-weighted sampling cancels the Lambertian 1/pi. Local
         // lights already use the same diffuse units as the primary surface.
         radiance += throughput * local.rgb;
-        if bounce+1 >= i32(u.path.x) { break; }
+        if bounce+1 >= limit { break; }
         let axis = select(vec3<f32>(0.,0.,1.),vec3<f32>(1.,0.,0.),abs(n.z)>0.95);
         let t = normalize(cross(axis,n));
         let angle = 6.28318531*seed.x;
@@ -381,7 +432,8 @@ fn ray_lighting(in: FullscreenVertexOutput) -> RayLightingOutput {
     let fade = 1.0 - smoothstep(BOUNCE_FADE_START, BOUNCE_FADE_END, here.z);
     // Retain the baked base and supplement it with a small visible direct
     // component, strongest near the emitting surface.
-    let direct = local.rgb / (vec3<f32>(1.)+local.rgb) * (0.19/u.lighting.z);
+    // Unsaturated highlights should remain confined to the source's pool.
+    let direct = local.rgb / (vec3<f32>(1.)+local.rgb) * (0.78/u.lighting.z);
     // FP16 stores integers through 2048 exactly. Separate AO (6 bits)
     // from contact visibility (5 bits) without adding a third target.
     let packed_vis = round(saturate(ao)*63.) + 64.*round(saturate(max(CONTACT_VIS_FLOOR,contact))*31.);
@@ -390,24 +442,139 @@ fn ray_lighting(in: FullscreenVertexOutput) -> RayLightingOutput {
 }
 
 
+// Resolve material highlights after diffuse denoising. Moving highlights
+// must not enter the temporal diffuse history or inherit a neighbour's gloss.
+// Companion to hybrid_profile. Keep the original diffuse result and
+// add a bounded, visibility-tested BRDF correction in linear HDR.
+struct HybridMaterial {
+    roughness: f32,
+    f0: f32,
+    metallic: f32,
+    wrap: f32,
+    sheen: f32,
+}
+
+fn receiver_material(id: u32) -> HybridMaterial {
+    if id==15u { return HybridMaterial(0.91,0.018,0.,0.06,0.15); }
+    if id==16u { return HybridMaterial(0.56,0.028,0.,0.23,0.); }
+    let roughness = 1.-0.205*f32(id%5u);
+    let metal = id>=10u;
+    return HybridMaterial(roughness,select(select(0.012,0.04,id>=5u),0.62,metal),select(0.,1.,metal),0.,0.);
+}
+
+fn finish_lobe(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, m: HybridMaterial) -> f32 {
+    let nl = saturate(dot(n,l));
+    let nv = saturate(dot(n,v));
+    let h = (v+l)*inverseSqrt(max(1e-6,dot(v+l,v+l)));
+    let nh = saturate(dot(n,h));
+    let vh = saturate(dot(v,h));
+    let a = max(0.075,m.roughness*m.roughness);
+    let denom = 1.+(a*a-1.)*nh*nh;
+    let distribution = a*a/(3.141593*denom*denom);
+    let visibility = 0.5/max(0.001,mix(2.*nl*nv,nl+nv,a));
+    let fresnel = m.f0+(1.-m.f0)*pow(1.-vh,5.);
+    let spec = distribution*visibility*fresnel;
+    let diffuse = (0.082+0.038*m.roughness)*(1.-m.metallic)*(nl+m.wrap)/(1.+m.wrap);
+    let rim = m.sheen*pow(1.-nv,3.);
+    return diffuse+nl*(rim+spec/(1.+0.4*spec));
+}
+
+fn material_light(base: vec4<f32>, incident: vec3<f32>, depth: f32, dims: vec2<f32>, work: vec2<f32>) -> vec4<f32> {
+    if base.a>=0. || u.gi.w>0.5 || u.path.x<1.5 { return base; }
+    let clean = vec4<f32>(base.rgb,1.);
+    if depth<=0. || depth>=40. { return clean; }
+    let bits = pack2x16float(vec2<f32>(-base.a,0.)) & 65535u;
+    if bits<1024u || bits>=15321u { return clean; }
+    let code = bits-1024u;
+    let xy = vec2<f32>(f32(code%29u),f32((code/29u)%29u))/14.-1.;
+    let z = 1.-abs(xy.x)-abs(xy.y);
+    let fold = (1.-abs(xy.yx))*select(vec2<f32>(-1.),vec2<f32>(1.),xy>=vec2<f32>(0.));
+    let n = normalize(vec3<f32>(select(xy,fold,z<0.),z));
+    let mat = receiver_material(code/841u);
+    let gloss = 1.-mat.roughness;
+    let v = -normalize(incident);
+    if dot(n,v)<=0. { return clean; }
+    let origin = u.world_from_gtao[3].xyz + incident*depth + n*0.012 + v*0.004;
+    let basis = mat3x3<f32>(u.world_from_gtao[0].xyz,u.world_from_gtao[1].xyz,u.world_from_gtao[2].xyz);
+    var energy = vec3<f32>(0.);
+    var i = 0u;
+    while i<u32(u.gi.y) {
+        let node = lamps[i];
+        let reach = node.sphere.w;
+        if reach<0. {
+            let outside = any(origin<node.sphere.xyz) || any(origin>node.color.xyz);
+            i += select(1u,u32(-reach),outside);
+            continue;
+        }
+        i += 1u;
+        let d = node.sphere.xyz-origin;
+        let dist = length(d);
+        if dist>=reach || dist<0.04 { continue; }
+        let l = d/dist;
+        let w = finish_lobe(n,v,l,mat)*(1.-smoothstep(0.,reach,dist));
+        if w<0.0008 { continue; }
+        let stop = dist-min(max(0.02,abs(node.color.w)),0.5*dist);
+        if trace_distance(origin,transpose(basis)*l,stop,4u)>=stop { energy+=node.color.rgb*w; }
+    }
+    if u.sun_view_dir.w>0. {
+        let w = finish_lobe(n,v,to_world(u.sun_view_dir.xyz),mat);
+        if w>0.001 && trace_distance(origin,u.sun_view_dir.xyz,100.,4u)>=100. {
+            energy += u.path.yzw*w*0.45;
+        }
+    }
+    if u.window_params.x>0. {
+        energy += window_light(origin,n,v,code/841u);
+    }
+    // One deterministic mirror query on polished receivers. Blend only
+    // depth-matched radiance, retaining native probes on a miss.
+    if mat.roughness<0.5 && depth<18. {
+        let dir = reflect(-v,n);
+        let t = trace_distance(origin,transpose(basis)*dir,24.,0u);
+        if t>0.04 && t<24. {
+            let hit = transpose(basis)*(origin+dir*t-u.world_from_gtao[3].xyz);
+            let uv = 0.5-u.jitter_uv.xy+vec2<f32>(hit.x,-hit.y)/(u.lens_proj.xy*max(hit.z,0.001));
+            let coord = u.viewport.xy+uv*u.viewport.zw;
+            if hit.z>0. && all(uv>vec2<f32>(0.)) && all(uv<vec2<f32>(1.)) {
+                let delta = abs(textureLoad(linear_depth_tex,vec2<i32>(coord*work),0).r-hit.z);
+                let border = min(uv,1.-uv);
+                let weight = smoothstep(0.,0.06,min(border.x,border.y))*(1.-smoothstep(0.01,0.04+0.008*hit.z,delta));
+                let reflected = textureLoad(scene_tex,vec2<i32>(coord*dims),0).rgb;
+                energy += max(reflected-base.rgb,vec3<f32>(0.))*weight*smoothstep(0.5,0.85,gloss)*(0.22+0.45*mat.metallic+0.30*pow(1.-saturate(dot(n,v)),5.))*(1.-smoothstep(12.,18.,depth));
+            }
+        }
+    }
+    let y = max(0.,dot(base.rgb,vec3<f32>(0.2126,0.7152,0.0722)));
+    let tint = clamp(base.rgb/(y+0.003),vec3<f32>(0.),vec3<f32>(1.6));
+    let response = mix(tint,vec3<f32>(1.),(0.16+0.68*gloss)*(1.-mat.metallic));
+    let limit = 0.010+1.05*y+0.10*gloss*gloss;
+    let peak = max(energy.r,max(energy.g,energy.b));
+    let fog = max(exp(-dot(incident,incident)*depth*depth*u.fog_colour.w),u.fog_params.x);
+    let gain = (1.-smoothstep(22.,40.,depth))*select(1.,saturate(fog),u.fog_params.y>0.);
+    return vec4<f32>(base.rgb+energy*response*(gain*limit/((limit+peak)*(1.+3.*y))),1.);
+}
+
 // One specular ray per covered water pixel. A miss retains the material's
 // sky/probe/SSR result. Use resolved HDR for depth-matched visible surfaces.
 @fragment
 fn water_reflection(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.position.xy);
     let base = textureLoad(scene_tex,px,0);
-    let surface = textureLoad(water_surface,px,0);
+    var surface = vec4<f32>(0.);
+    if u.jitter_uv.z>0.5 { surface = textureLoad(water_surface,px,0); }
     let weight = length(surface.xyz);
-    if surface.w<=0. || weight<0.002 {return base;}
+    let water = u.jitter_uv.z>0.5 && surface.w>0. && weight>=0.002;
     let dims = vec2<f32>(textureDimensions(scene_tex));
     let uv = (in.position.xy/dims-u.viewport.xy)/u.viewport.zw;
     if any(uv<vec2<f32>(0.)) || any(uv>=vec2<f32>(1.)) {return base;}
     let work = vec2<f32>(textureDimensions(linear_depth_tex));
     let depth = textureLoad(linear_depth_tex,vec2<i32>(in.position.xy*work/dims),0).r;
-    if surface.w>depth+0.015+0.003*surface.w {return base;}
+
     let jitter = u.jitter_uv.xy - select(vec2<f32>(0.),vec2<f32>(0.5),dims==2.*work)/(dims*u.viewport.zw);
     let ndc = (uv+jitter-0.5)*vec2<f32>(u.lens_proj.x,-u.lens_proj.y);
     let incident = to_world(vec3<f32>(ndc,1.));
+    if !water || surface.w>depth+0.015+0.003*surface.w {
+        return material_light(base,incident,depth,dims,work);
+    }
     let n = surface.xyz/weight;
     let start = u.world_from_gtao[3].xyz + incident*surface.w + n*0.018;
     let dir = reflect(normalize(incident),n);

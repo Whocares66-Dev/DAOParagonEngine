@@ -45,7 +45,7 @@
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, HEIGHT_DEPTH, PbrSurface, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_reflection_share, pbr_normal_texel, metallic_roughness, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, dao_bicubic_lightmap_taps, dao_sample_lightmap, dao_sample_lightmap_grad, apply_scene_fog, mix_toward_authored, SceneFog, SceneLight, DynamicLights, lamp_falloff_dist, rim_falloff, authored_or_linear_output, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, srgb_to_linear_extended, authored_relief};
+import paragon_engine::render::shaders::dao_common::{hybrid_alpha, native_profile, hybrid_profile, game_axes, HEIGHT_DEPTH, PbrSurface, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_reflection_share, pbr_normal_texel, metallic_roughness, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, dao_bicubic_lightmap_taps, dao_sample_lightmap, dao_sample_lightmap_grad, apply_scene_fog, mix_toward_authored, SceneFog, SceneLight, DynamicLights, lamp_falloff_dist, rim_falloff, authored_or_linear_output, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, srgb_to_linear_extended, authored_relief};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
@@ -303,6 +303,33 @@ fn sample_lightmap_grad(slot: u32, uv: vec2<f32>, ddx_lm: vec2<f32>, ddy_lm: vec
     }
 }
 
+// Rebuild the RGB gradient at the receiver resolution. Use the original
+// low frequencies as fill and reject depth/visibility edges in the atlas.
+fn refine_chart(slot:u32,uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>,rect:vec4<f32>,size:vec2<f32>,base:vec4<f32>) -> vec4<f32> {
+    let span = abs(rect.zw)*size;
+    let side = min(span.x,span.y);
+    let footprint = max(length(dx*size),length(dy*size));
+    let amount = (1.-smoothstep(32.,96.,side))*(1.-smoothstep(0.45,1.2,footprint));
+    if amount<=0. || side<4. {return base;}
+    let lo = min(rect.xy,rect.xy+rect.zw)+0.5/size;
+    let hi = max(rect.xy,rect.xy+rect.zw)-0.5/size;
+    if any(uv<lo) || any(uv>hi) {return base;}
+    var mean = base.rgb;
+    var count = 1.;
+    for (var k=0; k<4; k++) {
+        let step_uv = select(vec2<f32>(1.,0.),vec2<f32>(0.,1.),k>=2)*select(-1.,1.,k%2==0)/size;
+        let other = sample_lightmap_grad(slot,clamp(uv+step_uv,lo,hi),dx,dy,rect);
+        let weight = (1.-smoothstep(0.015,0.08,abs(other.a-base.a))) *
+            (1.-smoothstep(0.12,0.32,length(other.rgb-base.rgb)));
+        mean += other.rgb*weight;
+        count += weight;
+    }
+    let y = vec3<f32>(0.2126,0.7152,0.0722);
+    let contrast = dot(base.rgb-mean/count,y)/max(dot(base.rgb,y),0.04);
+    return vec4<f32>(base.rgb*(1.+amount*clamp(0.55*contrast,-0.09,0.09)),base.a);
+}
+
+
 fn sample_normal(slot: u32, uv: vec2<f32>) -> vec4<f32> {
     @if(BINDLESS) {
         let b = material_indices[slot];
@@ -470,6 +497,8 @@ fn prop_shadow_floor(p: vec3<f32>) -> f32 {
     return select(0.0, PROP_NEAR_SHADOW_FLOOR, in_near);
 }
 
+var<private> receiver_alpha: f32;
+
 // Applies scene fog, alpha-test/A2C cutout coverage, and linear/authored output encoding.
 fn finish_fog_and_output(
     slot: u32,
@@ -499,6 +528,9 @@ fn finish_fog_and_output(
             if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
                 discard;
             }
+        }
+        @if(!VFX_AUTHORED) {
+            if !alpha_blended && receiver_alpha < 0. { return vec4<f32>(colour,receiver_alpha); }
         }
         return authored_or_linear_output(colour, out_alpha);
     }
@@ -1017,7 +1049,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let fast = model == 1u;
     let ambient_authored = material.ambient.rgb;
     let sun_authored = material.sun_color.rgb;
-    let relight = load_scene_fog(slot, material.fog_scene.x).params.w > 0.5;
+    let lighting_mode = load_scene_fog(slot, material.fog_scene.x).params.w;
+    let relight = lighting_mode > 0.5;
+    if lighting_mode < -1.5 { receiver_alpha = hybrid_alpha(geometric,0u); }
     let inst_lm_scale = instance_lightmap_offset_scale(slot, idx);
     let inst_tint_factors = instance_tint_factors(slot, idx);
     if (variant == 8u || variant == 9u) {
@@ -1050,6 +1084,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let mask_raw = sample_specular(slot, uv);
         let mask = vec4<f32>(srgb_to_linear_extended(mask_raw.rgb), mask_raw.a);
         let power = mask.a * 255.0 + 1.0;
+        if lighting_mode < -1.5 { receiver_alpha = hybrid_alpha(geometric,native_profile(mask_raw.rgb,power)); }
         let lamp_sum = geometric_lamps(slot, light_slice, p, geometric, true);
         var lights = lamp_sum.authored;
         if (material.sun_direction.w > 0.0) {
@@ -1172,6 +1207,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var lm_raw = vec4<f32>(0.0, 0.0, 0.0, 1.0);
     if (!prop) {
         lm_raw = sample_lightmap_grad(slot, lightmap_uv, ddx_lm, ddy_lm, inst_lm_scale);
+    }
+    // Reconstruct only magnified small charts. Limit taps to this
+    // placement and keep the baked visibility channel exactly as sampled.
+    if lighting_mode < -0.5 && !prop {
+        @if(BINDLESS) {
+            let lm_size = vec2<f32>(textureDimensions(bindless_textures_2d[material_indices[slot].lightmap_texture]));
+            lm_raw = refine_chart(slot, lightmap_uv, ddx_lm, ddy_lm, inst_lm_scale, lm_size, lm_raw);
+        }
+        @else {
+            let lm_size = vec2<f32>(textureDimensions(lightmap_texture));
+            lm_raw = refine_chart(slot, lightmap_uv, ddx_lm, ddy_lm, inst_lm_scale, lm_size, lm_raw);
+        }
     }
     let lm_srgb = select(lm_raw.rgb, vec3<f32>(0.0), prop);
 
@@ -1325,6 +1372,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let retained = max(total_specular * mask.rgb - reflected, vec3<f32>(0.0)) * weights.b;
             let diffuse = mix(direct_irradiance, total_diffuse * ao, weights.g) * surface.diffuse;
             colour = max(diffuse + reflected + retained, vec3<f32>(0.0));
+        }
+    }
+    if lighting_mode < -1.5 {
+        var profile = native_profile(highlight.rgb,exponent);
+        @if(DAO_PBR) {
+            if use_pbr { profile = hybrid_profile(surface.roughness,1.,mask_raw.b); }
+        }
+        receiver_alpha = hybrid_alpha(n,profile);
+        // A transparent pane must keep its blend alpha. Strengthen only
+        // the existing, view-dependent probe at grazing angles.
+        if alpha_blended {
+            let gloss = f32(profile%5u)*0.25;
+            colour += mask.rgb*srgb_to_linear_extended(reflection_authored)*gloss*pow(1.-saturate(dot(n,v)),3.);
         }
     }
     if relight { colour = decal.rgb; }
