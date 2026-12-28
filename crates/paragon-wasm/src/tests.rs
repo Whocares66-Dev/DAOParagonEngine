@@ -97,7 +97,9 @@ fn ensure_built_wasm_mod(mod_folder: &str, wasm_name: &str) -> PathBuf {
     let status = std::process::Command::new(&cargo)
         .args(["build", "--manifest-path"])
         .arg(&manifest)
-        .args(["--target", "wasm32-wasip2", "--release"])
+        .args(["--target", "wasm32-wasip2", "--release", "--target-dir"])
+        // The mod's own folder, where the component is read from below, whatever CARGO_TARGET_DIR the tests run under.
+        .arg(mod_dir.join("target"))
         .status()
         .expect("failed to invoke cargo for WASM mod build");
     assert!(status.success(), "cargo build failed for {}", manifest.display());

@@ -885,6 +885,12 @@ mod tests {
             return;
         };
         let (swf, _) = gfx::to_swf(&raw, &mut |_| None).expect("convert gp_optionsmenu.gfx");
+        if !patch::is_ferelden_on_the_couch(&swf) {
+            eprintln!(
+                "skipped: the installed gp_optionsmenu.gfx is not Ferelden on the Couch's, which the patch is for"
+            );
+            return;
+        }
 
         let sections = vec![
             Section {

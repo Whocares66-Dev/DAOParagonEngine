@@ -1347,6 +1347,12 @@ mod tests {
             return;
         };
         let (swf, _) = gfx::to_swf(&raw, &mut |_| None).expect("convert gp_prccontentmanager.gfx");
+        if !patch::is_ferelden_on_the_couch(&swf) {
+            eprintln!(
+                "skipped: the installed gp_prccontentmanager.gfx is not Ferelden on the Couch's, which the patch is for"
+            );
+            return;
+        }
         let patched = patch_console_content_manager(&swf).expect("patch gp_prccontentmanager.gfx");
         assert_eq!(
             patch_console_content_manager(&patched).as_deref(),

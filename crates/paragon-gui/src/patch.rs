@@ -2400,6 +2400,13 @@ fn append_cstr(out: &mut Vec<u8>, text: &str) {
     out.push(0);
 }
 
+/// Whether `movie` is a console screen as Ferelden on the Couch edits it, by the name of the function its screens read
+/// the game's values through. The console patches are written for those files; the Xbox 360's own have no such name.
+#[cfg(all(test, feature = "ruffle"))]
+pub(crate) fn is_ferelden_on_the_couch(movie: &[u8]) -> bool {
+    movie.windows(10).any(|w| w == b"DAOGP_Get\0")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
