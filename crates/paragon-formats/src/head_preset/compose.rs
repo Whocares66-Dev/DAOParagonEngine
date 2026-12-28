@@ -10,6 +10,9 @@ struct MeshKind {
     prefixes: [&'static str; 2],
 }
 
+/// The eyes' mesh node.
+const EYES: &str = "EyesM1";
+
 const MESHES: [MeshKind; 3] = [
     MeshKind {
         part: 0,
@@ -19,7 +22,7 @@ const MESHES: [MeshKind; 3] = [
     },
     MeshKind {
         part: 1,
-        node: "EyesM1",
+        node: EYES,
         base: "uh_uem_basa_0",
         prefixes: ["ue_", "uem_"],
     },
@@ -59,6 +62,11 @@ impl ByUv {
         (u64::from(uv[0].to_bits()) << 32) | u64::from(uv[1].to_bits())
     }
 
+    /// Whether a vertex has this UV.
+    fn has(&self, uv: [f32; 2]) -> bool {
+        self.index.binary_search_by_key(&Self::key(uv), |&(k, _)| k).is_ok()
+    }
+
     /// Returns the position of the vertex with this UV nearest to `near`; `None` if no vertex shares this UV.
     fn nearest(&self, uv: [f32; 2], near: [f32; 3]) -> Option<[f32; 3]> {
         let key = Self::key(uv);
@@ -84,6 +92,69 @@ impl ByUv {
         }
         Some(self.mesh.positions[best])
     }
+}
+
+/// One eye's bounds: its centre and its size.
+struct EyeBounds {
+    centre: [f32; 3],
+    size: [f32; 3],
+}
+
+/// Whether a vertex of an eyes mesh is the eye's on the +x side: the two eyes stand either side of x = 0.
+fn is_positive_side(at: [f32; 3]) -> bool {
+    at[0] > 0.0
+}
+
+/// The bounds of the -x and the +x eye of an eyes mesh; `None` for an eye with no vertices.
+fn eye_bounds(positions: &[[f32; 3]]) -> [Option<EyeBounds>; 2] {
+    [false, true].map(|positive| {
+        let mut of_eye = positions.iter().copied().filter(|&at| is_positive_side(at) == positive);
+        let first = of_eye.next()?;
+        let (low, high) = of_eye.fold((first, first), |(low, high), at| {
+            (
+                std::array::from_fn(|i| low[i].min(at[i])),
+                std::array::from_fn(|i| high[i].max(at[i])),
+            )
+        });
+        Some(EyeBounds {
+            centre: std::array::from_fn(|i| f32::midpoint(low[i], high[i])),
+            size: std::array::from_fn(|i| high[i] - low[i]),
+        })
+    })
+}
+
+/// Moves and sizes each eye as the targets move and size the base's, for a part that shares no UV with the base.
+///
+/// The player's eyes (`??_uem_basa_0`) are such parts, all six of them: 373 vertices, none with a UV of
+/// `uh_uem_basa_0`'s 294. Each eye target is its base eye moved and scaled, so its bounds say all it does. Inferred
+/// from the shipped heads: the `.mor` the game has for a `.mop` has its eyes where this puts them, all but
+/// `df_pcc_b04`'s.
+fn place_eyes(part: &[[f32; 3]], base: &[[f32; 3]], targets: &[(f32, ByUv)]) -> Vec<[f32; 4]> {
+    let part_eyes = eye_bounds(part);
+    let base_eyes = eye_bounds(base);
+    let mut moves = [[0.0_f32; 3]; 2];
+    let mut scales = [[1.0_f32; 3]; 2];
+    for (weight, target) in targets {
+        for (eye, bounds) in eye_bounds(&target.mesh.positions).iter().enumerate() {
+            let (Some(to), Some(from)) = (bounds, &base_eyes[eye]) else {
+                continue;
+            };
+            for i in 0..3 {
+                moves[eye][i] += weight * (to.centre[i] - from.centre[i]);
+                if from.size[i] > 0.0 {
+                    scales[eye][i] += weight * (to.size[i] / from.size[i] - 1.0);
+                }
+            }
+        }
+    }
+    part.iter()
+        .map(|&at| {
+            let eye = usize::from(is_positive_side(at));
+            let centre = part_eyes[eye].as_ref().map_or(at, |bounds| bounds.centre);
+            let [x, y, z] = std::array::from_fn(|i| centre[i] + moves[eye][i] + (at[i] - centre[i]) * scales[eye][i]);
+            [x, y, z, 1.0]
+        })
+        .collect()
 }
 
 fn targets_of(
@@ -120,6 +191,12 @@ fn places(preset: &Preset, kind: &MeshKind, mesh_of: &mut impl FnMut(&str) -> Op
         Vec::new()
     };
     let count = part.positions.len().min(part.uvs.len());
+    if kind.node == EYES
+        && let Some(base) = &base
+        && !part.uvs[..count].iter().any(|&uv| base.has(uv))
+    {
+        return place_eyes(&part.positions[..count], &base.mesh.positions, &targets);
+    }
     let mut out = Vec::with_capacity(count);
     for (&at, &uv) in part.positions.iter().zip(&part.uvs) {
         let mut place = [at[0], at[1], at[2], 1.0];

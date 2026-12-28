@@ -106,6 +106,46 @@ fn a_made_head_written_as_a_morph_file_reads_back_the_same() {
     );
 }
 
+/// The centre and the size of one eye of a head's eyes mesh: the one on the +x side or the other.
+fn eye_bounds(head: &paragon_assets::Morph, positive: bool) -> ([f32; 3], [f32; 3]) {
+    let (_, places) = head.meshes.iter().find(|(n, _)| n == "EyesM1").expect("eyes");
+    let of_eye = || places.iter().filter(move |p| (p[0] > 0.0) == positive);
+    let low: [f32; 3] = std::array::from_fn(|i| of_eye().map(|p| p[i]).fold(f32::MAX, f32::min));
+    let high: [f32; 3] = std::array::from_fn(|i| of_eye().map(|p| p[i]).fold(f32::MIN, f32::max));
+    (
+        std::array::from_fn(|i| f32::midpoint(low[i], high[i])),
+        std::array::from_fn(|i| high[i] - low[i]),
+    )
+}
+
+#[test]
+fn a_made_heads_eyes_are_where_the_shipped_heads_are() {
+    let Some(index) = index() else { return };
+
+    // Heads the game has both as a recipe and finished. Unmoved, their eyes are up to 3.8 mm off.
+    for name in [
+        "hf_pcc_b02",
+        "hm_pcc_b03",
+        "ef_pcc_b04",
+        "em_pcc_b02",
+        "df_pcc_b03",
+        "dm_pcc_b04",
+    ] {
+        let preset =
+            paragon_assets::HeadPreset::parse(&index.read(&format!("{name}.mop")).expect("mop")).expect("preset");
+        let shipped = index.read(&format!("{name}.mor")).expect("mor");
+        let (made, _) = preset.compose_file(index, &shipped, "Head_Morph").expect("composed");
+        let shipped = paragon_assets::Morph::parse(&shipped).expect("morph");
+        for positive in [false, true] {
+            let (made, shipped) = (eye_bounds(&made, positive), eye_bounds(&shipped, positive));
+            for i in 0..3 {
+                let off = (made.0[i] - shipped.0[i]).abs();
+                assert!(off < 1e-4, "{name}: an eye {off} m off on axis {i}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_swords_weapon_trail() {
     let Some(index) = index() else { return };

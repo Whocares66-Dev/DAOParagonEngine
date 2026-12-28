@@ -297,3 +297,62 @@ fn compose_head_blends_vertices_and_assembles_materials() {
         }]
     );
 }
+
+/// Two eyes, each the corners of a box about its centre, all with one UV.
+fn eyes(centre: [f32; 3], half: f32, uv: [f32; 2]) -> MeshVertices {
+    let positions: Vec<[f32; 3]> = [-1.0_f32, 1.0]
+        .into_iter()
+        .flat_map(|side| [-half, half].map(|d| [side * centre[0] + d, centre[1] + d, centre[2] + d]))
+        .collect();
+    let uvs = vec![uv; positions.len()];
+    MeshVertices { positions, uvs }
+}
+
+/// The eyes' places from a part with `part_uv` over a base and a target whose UV is [0.5, 0.5]: the target moves
+/// each eye outwards by 2, back by 4 and up by 6, and doubles it.
+fn placed_eyes(part_uv: [f32; 2], weight: f32) -> Vec<[f32; 4]> {
+    let preset = Preset {
+        parts: vec![String::new(), "HF_UEM_BASa_0".to_owned()],
+        models: vec![ModelWeight {
+            model: "UEM_EYE_03a_0".to_owned(),
+            weight,
+        }],
+        ..Preset::default()
+    };
+    let head = compose_head(&preset, |name| match name {
+        "HF_UEM_BASa_0" => Some(eyes([30.0, 1.0, 2.0], 1.0, part_uv)),
+        "uh_uem_basa_0" => Some(eyes([32.0, 0.0, 0.0], 2.0, [0.5, 0.5])),
+        "UEM_EYE_03a_0" => Some(eyes([34.0, -4.0, 6.0], 4.0, [0.5, 0.5])),
+        _ => None,
+    });
+    head.nodes.into_iter().find(|n| n.name == "EyesM1").unwrap().places
+}
+
+/// Eyes that share no UV with the base shall move and grow with the targets by weight, each eye about its own centre.
+#[test]
+fn eyes_that_share_no_uv_with_the_base_follow_the_targets() {
+    // At half weight each eye moves (1 outwards, -2, 3) and is 1.5 times its size.
+    let expected = [
+        [-32.5_f32, -2.5, 3.5, 1.0],
+        [-29.5, 0.5, 6.5, 1.0],
+        [29.5, -2.5, 3.5, 1.0],
+        [32.5, 0.5, 6.5, 1.0],
+    ];
+    let got = placed_eyes([0.1, 0.1], 0.5);
+    assert_eq!(got.len(), expected.len());
+    for (got, want) in got.iter().zip(&expected) {
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() < 1e-5, "got {got:?}, expected {want:?}");
+        }
+    }
+    // No weight: the part as it is.
+    assert_eq!(placed_eyes([0.1, 0.1], 0.0)[3], [31.0, 2.0, 3.0, 1.0]);
+}
+
+/// Eyes that do share the base's UVs shall still be matched vertex by vertex.
+#[test]
+fn eyes_that_share_the_bases_uvs_are_matched_by_uv() {
+    // The nearest base vertex to [31, 2, 3] is [34, 2, 2], and the nearest target vertex to that [38, 0, 10].
+    let got = placed_eyes([0.5, 0.5], 1.0)[3];
+    assert_eq!(got, [35.0, 0.0, 11.0, 1.0]);
+}
