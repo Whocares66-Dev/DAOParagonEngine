@@ -47,7 +47,7 @@
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of
 // field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{hybrid_alpha, native_profile, hybrid_profile, game_axes, HEIGHT_DEPTH, PbrSurface, metallic_roughness, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_reflection_share, pbr_normal_texel, apply_scene_fog, fog_authored, SceneFog, SceneLight, DynamicLights, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, dao_terrain_detail, dao_sample_lightmap, srgb_to_linear_extended, authored_relief, lamp_falloff_dist, blinn_phong_light};
+import paragon_engine::render::shaders::dao_common::{linear_to_srgb_extended, hybrid_alpha, native_profile, hybrid_profile, game_axes, HEIGHT_DEPTH, PbrSurface, metallic_roughness, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_reflection_share, pbr_normal_texel, apply_scene_fog, fog_authored, SceneFog, SceneLight, DynamicLights, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, dao_terrain_detail, dao_sample_lightmap, srgb_to_linear_extended, authored_relief, lamp_falloff_dist, blinn_phong_light};
 import bevy_pbr::render::forward_io::{Vertex, decompress_vertex};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
@@ -446,6 +446,9 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
         let fall = lamp_falloff_dist(d, reach) * point_light_shadow_at(p, n, light.pos_reach.xyz, in.position.xy);
         dynamic_diffuse += brightness * fall * light.color.rgb;
     }
+    if (u32(max(0.,-scene_fog[material.fog_scene.x].params.w-2.))&15u)>=8u {
+        return vec4<f32>(srgb_to_linear_extended(albedo*authored_relief(detail.z)),hybrid_alpha(n,17u));
+    }
     // Match Terrain1 when the ray pass supplies all lighting, including
     // when distant terrain switches to an older material permutation.
     if scene_fog[material.fog_scene.x].params.w > 0.5 {
@@ -574,6 +577,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let authored_power = 255.0 * s.w + 1.0;
     let power = dao_calmed_exponent(authored_power, n);
 
+    let config=u32(max(0.,-scene_fog[material.fog_scene.x].params.w-2.));
+    let study=config&15u;
+    let inspect=(config>>4u)&15u;
+    let omit=config>>8u;
+    if inspect==3u {return vec4<f32>(srgb_to_linear_extended(lightmap_raw.rgb),-1.);}
+    if inspect==4u {return vec4<f32>(0.,0.,0.,-1.);}
+    if inspect==9u {return vec4<f32>(srgb_to_linear_extended(material.ambient.rgb),-1.);}
     let albedo_authored = albedo.rgb * authored_relief(detail.z);
     if scene_fog[material.fog_scene.x].params.w > 0.5 {
         return vec4<f32>(apply_scene_fog(srgb_to_linear_extended(albedo_authored),view.world_position-p,scene_fog[material.fog_scene.x]),1.);
@@ -649,11 +659,29 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     let relief = authored_relief(dao_relief_factor(n, geometric, material.sun_direction.xyz, material.sun_direction.w > 0.0));
     // Terrain1.psh adds COLOR0 before both lightmap-alpha multiplies and the sun's shadow.
-    let irradiance_authored = lit * sun_diffuse_shadow
+    let guide_lm=select(lm_srgb,vec3<f32>(0.),(omit&4u)!=0u);
+    let guide_ambient=select(material.ambient.rgb,vec3<f32>(0.),(omit&256u)!=0u);
+    var irradiance_authored = lit * sun_diffuse_shadow
         + in.static_diffuse * lamp_shadow * lightmap_raw.a * lightmap_raw.a
-        + lm_srgb * lm_kept * relief
-        + material.ambient.rgb
+        + guide_lm * lm_kept * relief
+        + guide_ambient
         + dynamic_diffuse;
+    if scene_fog[material.fog_scene.x].params.w < -1.5 {
+        let fill = guide_lm*lm_kept*relief + guide_ambient + dynamic_diffuse;
+        var fraction=0.55;
+        if study==2u {fraction=0.80;}
+        if study==3u || study==5u {fraction=1.;}
+        if study==4u || study>=6u {fraction=0.;}
+        if (omit&1u)!=0u {fraction=1.;}
+        let share = fraction*(1.-smoothstep(14.,28.,eye_dist));
+        irradiance_authored = linear_to_srgb_extended(mix(srgb_to_linear_extended(irradiance_authored),
+            srgb_to_linear_extended(fill),share));
+        if study==3u || study==5u {
+            let guide=srgb_to_linear_extended(guide_lm*relief+guide_ambient+dynamic_diffuse);
+            let target_light=select(0.82,0.19,study==5u)*guide+vec3<f32>(select(0.016,0.075,study==5u));
+            irradiance_authored=linear_to_srgb_extended(mix(srgb_to_linear_extended(irradiance_authored),target_light,share));
+        }
+    }
     let diffuse_authored = irradiance_authored * albedo_authored;
     let fade = 1.0 - saturate((eye_dist - 32.0) * 0.03125); // Terrain2.vsh's o8.w
     var receiver = 1.;
@@ -662,9 +690,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         @if(DAO_PBR) {
             if use_pbr { profile = hybrid_profile(surface.roughness,1.,orm.b); }
         }
-        receiver = hybrid_alpha(n,profile);
+        receiver = hybrid_alpha(n,profile+17u);
     }
 
+    if study>=8u {
+        var base=srgb_to_linear_extended(albedo_authored);
+        if study==12u && (omit&4u)==0u {base*=clamp(0.5+lightmap_raw.rgb*1.5,vec3<f32>(0.5),vec3<f32>(1.8));}
+        return vec4<f32>(base,receiver);
+    }
     let half_vector = normalize(to_eye_unit - material.sun_direction.xyz);
     let n_dot_l = dot(n, -material.sun_direction.xyz);
     let lobe = select(0.0, pow(max(dot(n, half_vector), 0.0), power), n_dot_l >= 0.0 && material.sun_direction.w > 0.0);

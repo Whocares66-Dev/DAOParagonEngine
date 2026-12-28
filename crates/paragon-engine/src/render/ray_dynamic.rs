@@ -1,6 +1,7 @@
 //! Pose and wind inputs are extracted after transform propagation. The draw's
 //! actual GPU mesh supplies topology, weights, UVs and wind deformation.
 use super::enhancements::GraphicsEnhancements;
+use super::material::DaoCharacter;
 use super::material::tree::{ATTRIBUTE_TREE_CENTRE, ATTRIBUTE_TREE_LEAF, ATTRIBUTE_TREE_WIND, DaoTree, TREE_INSTANCES};
 use super::render_path::PathCamera;
 use super::shadow::UnderSkyDome;
@@ -33,6 +34,7 @@ struct Tree {
 }
 struct Draw {
     mesh: AssetId<Mesh>,
+    albedo: Option<AssetId<Image>>,
     model: Mat4,
     distance: f32,
     bones: Vec<Mat4>,
@@ -51,6 +53,7 @@ pub(super) fn extract(
     transforms: Extract<Query<&GlobalTransform>>,
     parents: Extract<Query<&InheritedVisibility>>,
     binds: Extract<Res<Assets<SkinnedMeshInverseBindposes>>>,
+    characters: Extract<Res<Assets<DaoCharacter>>>,
     materials: Extract<Res<Assets<DaoTree>>>,
     instances: Extract<
         Query<
@@ -64,6 +67,7 @@ pub(super) fn extract(
                 Option<&super::trees::TreeLod>,
                 Has<super::shadow::EnhancedShadowCaster>,
                 Option<&ChildOf>,
+                Option<&MeshMaterial3d<DaoCharacter>>,
             ),
             (
                 Without<UnderSkyDome>,
@@ -82,7 +86,7 @@ pub(super) fn extract(
     let up = game(*view.up());
     let yaw = (-right.x).atan2(right.y);
     poses.eye = Vec2::new(yaw, (up.x * yaw.cos() + up.y * yaw.sin()).atan2(up.z));
-    for (mesh, transform, visible, skin, material, tag, lod, woody, parent) in &instances {
+    for (mesh, transform, visible, skin, material, tag, lod, woody, parent, character) in &instances {
         let caster = lod.filter(|_| woody && skin.is_none());
         // Tree parts are hidden individually by the raster LOD system. Still
         // honour the level root so unloaded/hidden rooms cannot cast shadows.
@@ -97,6 +101,7 @@ pub(super) fn extract(
         }
         let mut draw = Draw {
             mesh: mesh.0.id(),
+            albedo: character.and_then(|m| characters.get(&m.0)).map(|m| m.decal.id()),
             model,
             distance: transform.translation().distance_squared(view.translation()),
             bones: Vec::new(),
@@ -143,6 +148,7 @@ pub(super) fn extract(
                 }
                 tag.map_or(0, |t| t.value)
             };
+            draw.albedo = Some(tree.diffuse.id());
             draw.tree = Some(Tree {
                 wind: tree.wind.id(),
                 diffuse: (variant.y > 0.).then_some(tree.diffuse.id()),
@@ -206,7 +212,7 @@ impl FromWorld for Dynamic {
     }
 }
 
-fn attribute(mesh: &RenderMesh, attr: MeshVertexAttribute) -> Option<u32> {
+pub(super) fn attribute(mesh: &RenderMesh, attr: MeshVertexAttribute) -> Option<u32> {
     let layout = &mesh.layout.0;
     let i = layout.attribute_ids().iter().position(|id| *id == attr.id)?;
     let a = layout.layout().attributes[i];
@@ -236,7 +242,7 @@ fn attributes(mesh: &RenderMesh, tree: Option<&Tree>) -> Option<[u32; 8]> {
             pos,
             get(Mesh::ATTRIBUTE_JOINT_INDEX)?,
             get(Mesh::ATTRIBUTE_JOINT_WEIGHT)?,
-            0,
+            get(Mesh::ATTRIBUTE_UV_0).unwrap_or(0),
             0,
             0,
             0,
@@ -252,6 +258,7 @@ pub(super) fn prepare(
     meshes: Res<RenderAssets<RenderMesh>>,
     allocator: Res<MeshAllocator>,
     images: Res<RenderAssets<GpuImage>>,
+    fallback: Res<bevy::render::texture::FallbackImage>,
     buffers: Res<RenderAssets<GpuShaderBuffer>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
@@ -283,7 +290,7 @@ pub(super) fn prepare(
         {
             continue;
         }
-        let Some(attrs) = attributes(mesh, draw.tree.as_ref()) else {
+        let Some(mut attrs) = attributes(mesh, draw.tree.as_ref()) else {
             continue;
         };
         let (Some(v), Some(i)) = (
@@ -322,6 +329,8 @@ pub(super) fn prepare(
         } else {
             skins += 1;
         }
+        let diffuse = draw.albedo.and_then(|id| images.get(id));
+        attrs[7] = u32::from(diffuse.is_some() && attrs[3] != 0);
         let stride = (mesh.layout.0.layout().array_stride / 4) as u32;
         let offset = bytes.len().next_multiple_of(alignment);
         bytes.resize(offset, 0);
@@ -350,7 +359,15 @@ pub(super) fn prepare(
         for bone in &draw.bones {
             bytes.extend(bone.to_cols_array().into_iter().flat_map(f32::to_le_bytes));
         }
-        jobs.push((v.buffer, i.buffer, wind, offset, bytes.len() - offset, n));
+        jobs.push((
+            v.buffer,
+            i.buffer,
+            &diffuse.unwrap_or(&fallback.d2).texture_view,
+            wind,
+            offset,
+            bytes.len() - offset,
+            n,
+        ));
         count += n;
     }
     if count == 0 {
@@ -378,7 +395,7 @@ pub(super) fn prepare(
         });
         let skin_layout = state.skin.get_bind_group_layout(0);
         let tree_layout = state.foliage.get_bind_group_layout(0);
-        for (vertices, indices, wind, offset, len, n) in jobs {
+        for (vertices, indices, diffuse, wind, offset, len, n) in jobs {
             let mut entries = vec![
                 BindGroupEntry {
                     binding: 0,
@@ -401,6 +418,10 @@ pub(super) fn prepare(
                     resource: state.stream.as_entire_binding(),
                 },
             ];
+            entries.push(BindGroupEntry {
+                binding: 6,
+                resource: BindingResource::TextureView(diffuse),
+            });
             let (pipe, layout) = if let Some((texture, rows)) = wind {
                 entries.push(BindGroupEntry {
                     binding: 4,

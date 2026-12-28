@@ -9,7 +9,7 @@ struct Draw {
     model: mat4x4<f32>,
     joints: array<mat4x4<f32>>,
 }
-struct Vertex { position: vec3<f32>, uv: u32, mask: u32, }
+struct Vertex { position: vec3<f32>, uv: u32, mask: u32, diffuse: u32, }
 struct TreeInstance { tint: vec4<f32>, wind: vec4<u32> }
 @group(0) @binding(0) var<storage, read> vertices: array<u32>;
 @group(0) @binding(1) var<storage, read> indices: array<u32>;
@@ -17,6 +17,18 @@ struct TreeInstance { tint: vec4<f32>, wind: vec4<u32> }
 @group(0) @binding(3) var<storage, read_write> result: array<Vertex>;
 @group(0) @binding(4) var wind_table: texture_2d_array<f32>;
 @group(0) @binding(5) var<storage, read> trees: array<TreeInstance>;
+
+// Use a formerly unused word in the 32-byte stream. Interpolate these
+// low-frequency reflectance samples at hits on moving triangles.
+@group(0) @binding(6) var diffuse_map: texture_2d<f32>;
+fn diffuse_at(v:u32)->u32{
+    if draw.extra.w==0u {return 0u;}
+    let uv=fract(read2(v+draw.attr.w));
+    let mip=min(3u,textureNumLevels(diffuse_map)-1u);
+    let dim=textureDimensions(diffuse_map,mip);
+    let rgb=textureLoad(diffuse_map,vec2<i32>(uv*vec2<f32>(dim)),i32(mip)).rgb;
+    return pack4x8unorm(vec4<f32>(rgb,1.));
+}
 
 fn source(i: u32) -> u32 {
     let idx = draw.mesh.z + i;
@@ -46,7 +58,7 @@ fn skin(@builtin(global_invocation_id) gid: vec3<u32>) {
             world += weights[i] * (draw.joints[joint] * p);
         }
     }
-    result[draw.output_info.x + gid.x] = Vertex(world.xyz / max(world.w, 0.00001), 0u, 0u);
+    result[draw.output_info.x + gid.x] = Vertex(world.xyz / max(world.w, 0.00001), 0u, 0u, diffuse_at(v));
 }
 
 // Match dao_tree.wesl's two SpeedTree matrix blends and card rotations.
@@ -160,5 +172,5 @@ fn foliage(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let uv = pack2x16float(read2(v+draw.attr.w));
     let mask = (draw.output_info.w << 16u) | (draw.output_info.z & 65535u);
-    result[draw.output_info.x + gid.x] = Vertex(p,uv,mask);
+    result[draw.output_info.x + gid.x] = Vertex(p,uv,mask,diffuse_at(v));
 }

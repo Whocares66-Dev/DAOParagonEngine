@@ -42,7 +42,7 @@ struct GtaoUniform {
     // z: subtle indirect bounce composite gain
     // w: rays per pixel in hardware mode
     lighting: vec4<f32>,
-    // xyz: level fog colour in authored γ=2.2 RGB; w: squared fog intensity (SceneFogRow::colour)
+    // xyz: level fog colour in authored ÃŽÂ³=2.2 RGB; w: squared fog intensity (SceneFogRow::colour)
     fog_colour: vec4<f32>,
     // x: 1.0 - fog_cap; y: > 0.0 when level fog is active (SceneFogRow::params)
     fog_params: vec4<f32>,
@@ -54,6 +54,10 @@ struct GtaoUniform {
     history: vec4<f32>,
     window_params: vec4<f32>,
     windows: array<vec4<f32>,32>,
+    study: vec4<f32>,
+    transport: vec4<f32>,
+    area_fill: vec4<f32>,
+    figure_fill: vec4<f32>,
 
 };
 
@@ -483,6 +487,7 @@ fn bilateral_blur_1d(ao_px: vec2<i32>, axis: vec2<i32>) -> vec4<f32> {
 // Pass 2: Separable horizontal depth-aware bilateral blur at scratch resolution.
 @fragment
 fn gtao_blur_h(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    if u.study.x==8. || u.study.y==10. {return textureLoad(ao_tex,vec2<i32>(in.position.xy),0);}
     return bilateral_blur_1d(vec2<i32>(in.position.xy), vec2<i32>(1, 0));
 }
 
@@ -497,6 +502,7 @@ fn depth_step(px: vec2<i32>, axis: vec2<i32>, z: f32) -> f32 {
 @fragment
 fn gtao_blur_v(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.position.xy);
+    if u.study.x==8. || u.study.y==10. {return textureLoad(ao_tex,px,0);}
     let current = bilateral_blur_1d(px, vec2<i32>(0, 1));
     if u.history.z<0.5 {return current;}
     let depth = textureLoad(linear_depth_tex,px,0).r;
@@ -613,27 +619,61 @@ fn receiving_albedo(rgb: vec3<f32>) -> vec3<f32> {
     return mix(proxy,diffuse,0.8);
 }
 
+// Reference irradiance is a low-frequency fit to the same path samples,
+// never a second shadow mask. Reject taps across depth discontinuities.
+fn irradiance_fit(px:vec2<i32>, dims:vec2<i32>, size:vec2<i32>, z:f32, centre:vec4<f32>)->vec4<f32>{
+    let pos=vec2<i32>((vec2<f32>(px)+0.5)*vec2<f32>(size)/vec2<f32>(dims));
+    var rgb=centre;
+    var total=1.;
+    for(var j=0;j<8;j++) {
+        let a=f32(j)*2.399963;
+        let off=vec2<i32>(vec2<f32>(cos(a),sin(a))*sqrt(f32(j+1))*9.);
+        let tap=clamp(pos+off,vec2<i32>(0),size-1);
+        let gap=abs(textureLoad(linear_depth_tex,tap,0).r-z);
+        let w=1.-smoothstep(0.02,0.12+0.08*z,gap);
+        rgb+=textureLoad(ao_tex,tap,0)*w;
+        total+=w;
+    }
+    return rgb/total;
+}
+
 // Pass 4: Full-res depth-aware upsample + fog-preserving, emissive-safe AO/contact/bounce composite.
 fn apply_ao_and_bounce(rgb: vec3<f32>, blurred: vec4<f32>, bounce_gain: f32) -> vec3<f32> {
     let base = max(rgb, vec3<f32>(0.0));
     if u.gi.w>0.5 { return base*blurred.rgb; }
     let luma = dot(base, vec3<f32>(0.2126, 0.7152, 0.0722));
     let protect = 1.0 / (1.0 + luma * 2.0);
-    let extra = blurred.rgb * receiving_albedo(base) * (bounce_gain * protect);
+    if u.study.x>=2. {
+        // Signed residuals survive NRD by subtracting the fit after filtering.
+        // Never multiply authored contact shadows by traced AO a second time.
+        if u.study.x==2. || (u32(u.study.z)&2u)!=0u {return rgb;}
+        let flux=blurred.rgb*bounce_gain*u.study.w;
+        let residual=u.study.x==4. || u.study.x>=6.;
+        let gain=select(select(1.8,3.4,u.study.x==5.),select(2.2,5.0,u.study.x==7.),residual);
+        let weight=flux*gain/(vec3<f32>(1.)+abs(flux)*gain);
+        let grey=dot(weight,vec3<f32>(0.2126,0.7152,0.0722));
+        let response=mix(vec3<f32>(grey),weight,select(0.45,0.72,u.study.x>=6.));
+        return base*(vec3<f32>(1.)+response*select(0.78,1.65,u.study.x==5.)*protect);
+    }
+    let extra = blurred.rgb * receiving_albedo(base) * (bounce_gain * protect) * select(1.,0.,(u32(u.study.z)&2u)!=0u);
     if u.path.x > 0.5 || u.gi.z > 0.5 {
         // The original lightmaps already contain soft shadows and indirect
         // light. Keep contact detail, then roll off additional irradiance
         // relative to the surface, using a single gain to preserve hue.
-        let factor = mix(1., blurred.a, 0.96*protect);
+        let factor = select(mix(1., blurred.a, 0.96*protect),1.,(u32(u.study.z)&16u)!=0u);
         let energy = dot(extra, vec3<f32>(0.2126,0.7152,0.0722));
         // Preserve the authored black point. Strong local irradiance can
         // colour the receiver more than ordinary diffuse interreflection.
         let local = smoothstep(0.15,0.76,max(blurred.r,max(blurred.g,blurred.b))*bounce_gain);
-        let budget = mix(0.12,1.05,local)*luma;
+        let hybrid = u.path.x>1.5;
+        // Give transported colour room in dark areas without lifting all
+        // blacks. Only actual incident energy can spend this allowance.
+        let budget = select(mix(0.12,1.05,local)*luma,
+            mix(0.64,1.18,local)*luma,hybrid);
         let hue = base / max(luma,0.00001);
-        let power = mix(0.52,1.15,local);
+        let power = select(mix(0.52,1.15,local),mix(0.78,1.38,local),hybrid);
         let gain = power*budget / max(0.00001,budget + power*max(energy,0.));
-        return rgb*factor + mix(extra,energy*hue,mix(0.52,0.32,local)) * gain;
+        return rgb*factor + mix(extra,energy*hue,select(mix(0.52,0.32,local),0.36,hybrid)) * gain;
     }
     return rgb * mix(1.0, blurred.a, protect) + extra;
 }
@@ -683,7 +723,8 @@ fn gtao_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let depth_size = vec2<i32>(textureDimensions(depth_tex));
     let full_px = clamp(vec2<i32>(in.position.xy), vec2<i32>(0), depth_size - vec2<i32>(1));
     let center_depth = linear_depth_px_sized(full_px, depth_size);
-    let scene = textureLoad(scene_tex, full_px, 0);
+    var scene = textureLoad(scene_tex, full_px, 0);
+    if u.study.x>=8. {return scene;}
     // Water is already shaded. Test coverage at native resolution after
     // filtering, without allowing its lighting to spread to adjacent land.
     if u.jitter_uv.z>0.5 {
@@ -691,8 +732,25 @@ fn gtao_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         if z>0. && z<=center_depth+0.015+0.003*z { return scene; }
     }
     // Authored shafts remain visible when the original lightmaps are on.
-    let mist = window_mist(full_px,depth_size,center_depth) * select(0.09,1.,u.gi.w>0.5);
+    var mist = window_mist(full_px,depth_size,center_depth) * select(select(0.09,0.38,u.path.x>1.5),1.,u.gi.w>0.5);
     var blurred = sample_ao_upsampled(full_px, center_depth, ao_size, depth_size);
+    if u.study.x>=2. {mist*=0.12;}
+    if (u32(u.study.z)&128u)!=0u {mist=vec3<f32>(0.);}
+    let view=i32(u.study.y);
+    if view==2 {return vec4<f32>(max(blurred.rgb*u.lighting.z,vec3<f32>(0.)),1.);}
+    if view==5 {return vec4<f32>(vec3<f32>(blurred.a),1.);}
+    if view==8 {return vec4<f32>(mist,1.);}
+    if view!=0 {return scene;}
+    if u.study.x==4. || u.study.x>=6. {
+        let fit=irradiance_fit(full_px,depth_size,ao_size,center_depth,blurred);
+        // Remove low-frequency occlusion already represented by the artist.
+        // Apply the *difference* in visibility, never another AO product.
+        if u.study.x==7. && (u32(u.study.z)&16u)==0u {
+            let dv=(blurred.a-fit.a)/(0.35+fit.a);
+            scene=vec4<f32>(scene.rgb*(1.+clamp(1.65*dv,-0.46,0.24)),scene.a);
+        }
+        blurred=vec4<f32>(blurred.rgb-fit.rgb,blurred.a);
+    }
     var color = scene;
     // Opaque figures carry their own diffuse fill in signed HDR alpha.
     // Add it after denoising so it follows the skinned mesh without trails.

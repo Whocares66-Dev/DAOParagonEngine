@@ -9,6 +9,19 @@ use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 pub(super) fn add_screenshot_system(app: &mut App) {
     if Settings::in_world(app.world()).startup.screenshot.is_some() {
         app.add_systems(Update, screenshot_and_quit);
+        if let Ok(test) = std::env::var("PARAGON_MOTION") {
+            // Viewer-only motion test. No campaign or save transforms are touched.
+            app.add_systems(PostUpdate, (move |time: Res<Time<Real>>,
+                mut actors: Query<(&mut Transform, Has<FreeCamera>), Or<(With<FreeCamera>, With<crate::world::level::Player>)>>,
+                mut bases: Local<std::collections::HashMap<bool, Vec3>>| {
+                for (mut pose, camera) in &mut actors {
+                    if (camera && test == "camera") || (!camera && test == "actor") {
+                        let base = bases.entry(camera).or_insert(pose.translation);
+                        pose.translation = *base + Vec3::X * (0.75*(time.elapsed_secs()*1.6).sin());
+                    }
+                }
+            }).before(TransformSystems::Propagate));
+        }
     }
 }
 

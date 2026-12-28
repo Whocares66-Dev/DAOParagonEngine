@@ -530,7 +530,10 @@ fn finish_fog_and_output(
             }
         }
         @if(!VFX_AUTHORED) {
-            if !alpha_blended && receiver_alpha < 0. { return vec4<f32>(colour,receiver_alpha); }
+            if !alpha_blended && receiver_alpha < 0. {
+                let code=u32(max(0.,-load_scene_fog(slot,material.fog_scene.x).params.w-2.));
+                return vec4<f32>(select(colour,colour_in,(code&15u)>=8u),receiver_alpha);
+            }
         }
         return authored_or_linear_output(colour, out_alpha);
     }
@@ -1050,7 +1053,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let ambient_authored = material.ambient.rgb;
     let sun_authored = material.sun_color.rgb;
     let lighting_mode = load_scene_fog(slot, material.fog_scene.x).params.w;
-    let relight = lighting_mode > 0.5;
+    let config = u32(max(0.,-lighting_mode-2.));
+    let study = config & 15u;
+    let inspect = (config>>4u)&15u;
+    let omit = config>>8u;
+    let relight = lighting_mode > 0.5 || (study>=8u && !alpha_blended);
     if lighting_mode < -1.5 { receiver_alpha = hybrid_alpha(geometric,0u); }
     let inst_lm_scale = instance_lightmap_offset_scale(slot, idx);
     let inst_tint_factors = instance_tint_factors(slot, idx);
@@ -1220,7 +1227,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             lm_raw = refine_chart(slot, lightmap_uv, ddx_lm, ddy_lm, inst_lm_scale, lm_size, lm_raw);
         }
     }
-    let lm_srgb = select(lm_raw.rgb, vec3<f32>(0.0), prop);
+    let lm_srgb = select(lm_raw.rgb, vec3<f32>(0.0), prop || (omit&4u)!=0u);
 
     // The dynamic shadow, from the sun's maps, is 1 until they're drawn; the game never shadows a
     // surface facing away from the shadow light (r2.x = max(shadow, 1 - saturate(N.to_light * 10))).
@@ -1315,7 +1322,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
         ambient += instance_irradiance(slot, idx, g) * relief;
     }
-    let total_diffuse = max(
+    if (omit&256u)!=0u { ambient = dynamic_diffuse; }
+    // Only opaque receivers resolved by the hybrid pass exchange direct
+    // diffuse. Keep probes, authored fill, lightmap RGB and dynamic lights.
+    var replace_direct = false;
+    @if(!ALPHA_TO_COVERAGE && !VFX_AUTHORED) {
+        replace_direct = lighting_mode < -1.5 && !alpha_blended && !cutout;
+    }
+    var total_diffuse = max(
         srgb_to_linear_extended(
             sun_diffuse * sun_diffuse_shadow
                 + lamp_diffuse * lamp_diffuse_shadow
@@ -1326,6 +1340,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             + dynamic_diffuse_linear,
         vec3<f32>(0.0),
     );
+
+    if replace_direct {
+        let fill = srgb_to_linear_extended(lm_srgb * lightmap_kept * relief + ambient) + dynamic_diffuse_linear;
+        var fraction = 0.55;
+        if study==2u {fraction=0.80;}
+        if study==3u || study==5u {fraction=1.;}
+        if study==4u || study>=6u {fraction=0.;}
+        if (omit&1u)!=0u {fraction=1.;}
+        let share = fraction*(1.-smoothstep(14.,28.,length(to_eye)));
+        total_diffuse = mix(total_diffuse, max(fill,vec3<f32>(0.)),share);
+    }
 
     // The rim falloff the vertex shader works out (v4.w) from mml_vFalloffParams.
     let rim = rim_falloff(dot(geometric, v), material.falloff.z, material.falloff.w);
@@ -1379,7 +1404,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         @if(DAO_PBR) {
             if use_pbr { profile = hybrid_profile(surface.roughness,1.,mask_raw.b); }
         }
-        receiver_alpha = hybrid_alpha(n,profile);
+        receiver_alpha = hybrid_alpha(n,profile+select(0u,17u,replace_direct));
         // A transparent pane must keep its blend alpha. Strengthen only
         // the existing, view-dependent probe at grazing angles.
         if alpha_blended {
@@ -1387,11 +1412,39 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             colour += mask.rgb*srgb_to_linear_extended(reflection_authored)*gloss*pow(1.-saturate(dot(n,v)),3.);
         }
     }
+    if replace_direct && (study==3u || study==5u) {
+        // Render a chromatic irradiance guide. Do not guess a unique
+        // direct/indirect split from a three-channel lightmap.
+        let guide = srgb_to_linear_extended(lm_srgb*relief + ambient)+dynamic_diffuse_linear;
+        let near = 1.-smoothstep(14.,28.,length(to_eye));
+        let weight = select(0.82,0.19,study==5u);
+        let reference = decal.rgb*(weight*max(guide,vec3<f32>(0.))+vec3<f32>(select(0.016,0.075,study==5u)));
+        colour=mix(colour,reference+total_specular*mask.rgb*0.45,near);
+    }
     if relight { colour = decal.rgb; }
-    if (prop) {
+    if study>=8u && !alpha_blended && inspect!=3u && inspect!=4u && inspect!=9u {
+        if study==12u && !prop && (omit&4u)==0u {
+            let q=in.uv_b*inst_lm_scale.zw+inst_lm_scale.xy;
+            let span=inst_lm_scale.zw*0.012;
+            let guide=0.25*(sample_lightmap(slot,q+span,inst_lm_scale).rgb+sample_lightmap(slot,q-span,inst_lm_scale).rgb+
+                sample_lightmap(slot,q+vec2<f32>(span.x,-span.y),inst_lm_scale).rgb+
+                sample_lightmap(slot,q+vec2<f32>(-span.x,span.y),inst_lm_scale).rgb);
+            colour*=clamp(vec3<f32>(0.48)+guide*1.7,vec3<f32>(0.48),vec3<f32>(1.9));
+        }
+        if prop && (omit&8u)==0u {
+            let flux=srgb_to_linear_extended(sample_emissive(slot,uv).rgb);
+            if max(flux.x,max(flux.y,flux.z))>0.012 {
+                colour=flux+decal.rgb*0.04;
+                receiver_alpha=-2.;
+            }
+        }
+    } else if (prop && (omit&8u)==0u) {
         colour += srgb_to_linear_extended(sample_emissive(slot, uv).rgb);
     }
 
+    if inspect==3u {return vec4<f32>(srgb_to_linear_extended(lm_raw.rgb),-1.);}
+    if inspect==4u {return vec4<f32>(select(vec3<f32>(0.),srgb_to_linear_extended(sample_emissive(slot,uv).rgb),prop),-1.);}
+    if inspect==9u {return vec4<f32>(srgb_to_linear_extended(ambient_authored),-1.);}
     let out_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u);
     return finish(slot, material, colour, to_eye, out_alpha, alpha_blended, inst_tint_factors, a2c_cov, out_fw);
 }

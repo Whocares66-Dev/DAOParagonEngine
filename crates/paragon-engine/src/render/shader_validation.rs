@@ -1577,6 +1577,13 @@ fn hybrid_material_and_water_resolve_validate_with_and_without_vertex_fetch() {
         let (resolve, _) = shader.func("water_reflection");
         assert_eq!(resolve.arguments.len(), 1);
         assert!(shader.calls_anywhere("material_light"));
+        if fetch {
+            assert!(shader.calls_anywhere("air_light"));
+            assert!(shader.calls_anywhere("reflected_light"));
+            assert!(shader.calls_anywhere("hit_material"));
+            assert!(!shader.calls_anywhere("receiver_diffuse"));
+            assert!(shader.calls_anywhere("path_light"));
+        }
     }
 }
 

@@ -18,7 +18,10 @@ use bevy::render::{
 use std::collections::HashMap;
 use wgpu::{AccelerationStructureFlags, AccelerationStructureUpdateMode, Blas, Tlas};
 
-type Instance = (AssetId<Mesh>, [f32; 12]);
+#[path = "ray_materials.rs"]
+mod materials;
+use materials::Surface;
+type Instance = (AssetId<Mesh>, [f32; 12], Option<Surface>);
 
 #[derive(Default, Resource)]
 struct Instances(Vec<Instance>);
@@ -28,6 +31,7 @@ pub(crate) struct RayScene {
     meshes: HashMap<AssetId<Mesh>, Blas>,
     built: Vec<Instance>,
     animated: bool,
+    pub(super) hits: materials::Cache,
     pub(super) tlas: Option<Tlas>,
 }
 
@@ -109,6 +113,7 @@ fn extract_instances(
     mut instances: ResMut<Instances>,
     settings: Extract<Option<Res<GraphicsEnhancements>>>,
     materials: Extract<Res<Assets<DaoStatic>>>,
+    ground: Extract<Res<Assets<DaoTerrain>>>,
     meshes: Extract<
         Query<
             (
@@ -116,7 +121,7 @@ fn extract_instances(
                 &GlobalTransform,
                 &InheritedVisibility,
                 Option<&MeshMaterial3d<DaoStatic>>,
-                Has<MeshMaterial3d<DaoTerrain>>,
+                Option<&MeshMaterial3d<DaoTerrain>>,
             ),
             (
                 Without<SkinnedMesh>,
@@ -134,7 +139,7 @@ fn extract_instances(
         if !visible.get() {
             continue;
         }
-        if !terrain
+        if terrain.is_none()
             && !material
                 .and_then(|m| materials.get(&m.0))
                 .is_some_and(|m| is_opaque_architecture(m) && matches!(m.effective_alpha_mode(), AlphaMode::Opaque))
@@ -142,7 +147,11 @@ fn extract_instances(
             continue;
         }
         if let Some(rows) = instance_transform(transform.to_matrix()) {
-            instances.0.push((mesh.0.id(), rows));
+            let surface = terrain
+                .and_then(|m| ground.get(&m.0))
+                .map(Surface::terrain)
+                .or_else(|| material.and_then(|m| materials.get(&m.0)).map(Surface::rigid));
+            instances.0.push((mesh.0.id(), rows, surface));
         }
     }
 }
@@ -153,6 +162,7 @@ fn prepare_scene(
     instances: Res<Instances>,
     meshes: Res<RenderAssets<RenderMesh>>,
     changes: Res<ExtractedAssets<RenderMesh>>,
+    images: Res<RenderAssets<bevy::render::texture::GpuImage>>,
     allocator: Res<MeshAllocator>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
@@ -172,7 +182,7 @@ fn prepare_scene(
     let gpu = device.wgpu_device();
     let mut pending = Vec::new();
     let mut active = Vec::with_capacity(instances.0.len());
-    for &(id, transform) in &instances.0 {
+    for &(id, transform, surface) in &instances.0 {
         if let std::collections::hash_map::Entry::Vacant(slot) = scene.meshes.entry(id) {
             let Some(mesh) = meshes.get(id) else { continue };
             let RenderMeshBufferInfo::Indexed { count, index_format } = mesh.buffer_info else {
@@ -214,14 +224,15 @@ fn prepare_scene(
             ));
             pending.push((id, vertices, indices, layout.array_stride, size));
         }
-        active.push((id, transform));
+        active.push((id, transform, surface));
     }
     let total = active.len() + usize::from(animated.is_some());
     if total == 0 || total > limits.max_tlas_instance_count as usize {
         *scene = RayScene::default();
         return;
     }
-    if animated.is_none() && !scene.animated && !invalidated && pending.is_empty() && active == scene.built {
+    let dirty = invalidated || scene.hits.changed(&images);
+    if animated.is_none() && !scene.animated && !dirty && !invalidated && pending.is_empty() && active == scene.built {
         return;
     }
     let mut encoder = gpu.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -252,15 +263,26 @@ fn prepare_scene(
         flags: AccelerationStructureFlags::PREFER_FAST_TRACE | fetch_flags(&device),
         update_mode: AccelerationStructureUpdateMode::Build,
     });
-    for (slot, (id, transform)) in active.iter().enumerate() {
-        tlas[slot] = Some(wgpu::TlasInstance::new(&scene.meshes[id], *transform, 0, 0xff));
+    let fetch = !fetch_flags(&device).is_empty();
+    if dirty
+        || scene.hits.buffer.is_none()
+        || active.len() != scene.built.len()
+        || active.iter().zip(&scene.built).any(|(a, b)| a.0 != b.0 || a.2 != b.2)
+    {
+        scene
+            .hits
+            .prepare(gpu, &mut encoder, &active, &meshes, &images, &allocator, fetch);
+    }
+    for (slot, (id, transform, surface)) in active.iter().enumerate() {
+        let offset = scene.hits.offset(*id, *surface);
+        tlas[slot] = Some(wgpu::TlasInstance::new(&scene.meshes[id], *transform, offset, 1));
     }
     if let Some(blas) = animated {
         tlas[active.len()] = Some(wgpu::TlasInstance::new(
             blas,
             instance_transform(Mat4::IDENTITY).unwrap(),
             1,
-            0xff,
+            2,
         ));
     }
     scene.animated = animated.is_some();

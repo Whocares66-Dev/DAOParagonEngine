@@ -623,7 +623,7 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     let tm = mat_tint_mask();
     let noise = sample_noise(in.uv * hair_p.w).r;
     let green = packed.g;
-    // Tint colours, packed alpha, and primary highlight strength are authored in γ=2.2 space.
+    // Tint colours, packed alpha, and primary highlight strength are authored in Î³=2.2 space.
     // Sum authored diffuse and specular before the single working-linear decode (matching DX9 Hair0.psh and Ch1).
     let diffuse_of_authored = max(
         tm[2].rgb * green + tm[4].rgb * noise + tm[6].rgb * (1.0 - green),
@@ -656,7 +656,7 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     return character_output(colour, packed.b * mat_misc().x);
 }
 
-// Outputs working-linear HDR normally, or authored γ=2.2 when blending in the composite pass
+// Outputs working-linear HDR normally, or authored Î³=2.2 when blending in the composite pass
 // (`VFX_AUTHORED`, used by `FadeoutGeometry` / `FadeoutGeometry2` so faded characters like Stealth
 // blend identically to vanilla DX9).
 // Keep the authored figure lamps and the probe/rim fill separate from
@@ -1485,6 +1485,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if face { profile = 16u; }
         if gore.w>0.5 { profile = 8u; }
         figure_receiver = hybrid_alpha(n,profile);
+        let config=u32(max(0.,-load_scene_fog(mat_fog_scene().x).params.w-2.));
+        let inspect=(config>>4u)&15u;
+        if inspect==9u {return vec4<f32>(srgb_to_linear_extended(ambient_authored),-1.);}
+        if inspect==4u {return vec4<f32>(srgb_to_linear_extended(emissive_authored),-1.);}
+        if inspect==3u {return vec4<f32>(0.,0.,0.,-1.);}
+        if ((config>>8u)&256u)!=0u {
+            colour=max(vec3<f32>(0.),colour-srgb_to_linear_extended(ambient_authored*albedo_authored));
+        }
     }
 
     // Gore (see the head): the lit colour times the blood's factor, plus wet clearcoat sheen, before the remote material.
@@ -1503,7 +1511,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     colour = tint_divide(colour, mat_tint_factors());
-    colour = apply_scene_fog(colour, to_eye, load_scene_fog(mat_fog_scene().x));
+    let lab_code=u32(max(0.,-load_scene_fog(mat_fog_scene().x).params.w-2.));
+    if (lab_code&15u)>=8u && variant.z<=0.5 {
+        colour=srgb_to_linear_extended(albedo_authored)*gore.rgb;
+        if ((lab_code>>8u)&8u)==0u && length(emissive_authored)>0.15 {
+            colour=srgb_to_linear_extended(emissive_authored);
+            figure_receiver=-2.;
+        }
+    } else {colour = apply_scene_fog(colour, to_eye, load_scene_fog(mat_fog_scene().x));}
     // Ch1Alph's alpha: the decal's times the opacity; the state (Character_alpha.sta) blends it and tests it, GREATEREQUAL 8.
     @if(ALPHA_TO_COVERAGE) {
         let alpha = decal.a * misc.x;

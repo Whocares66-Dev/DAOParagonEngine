@@ -48,7 +48,7 @@ use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, R
 use bevy::shader::{Shader, ShaderDefVal};
 use std::collections::HashMap;
 
-/// `Rgba16Float` intermediate format: `.rgb` = subtle indirect color bounce, `.a` = AO × contact shadow visibility.
+/// `Rgba16Float` intermediate format: `.rgb` = subtle indirect color bounce, `.a` = AO Ãƒâ€” contact shadow visibility.
 const GTAO_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 
 /// Compact single-sample linear view-space depth format (`R32Float` for exact normal reconstruction via `textureLoad`).
@@ -208,6 +208,10 @@ pub(crate) struct GtaoUniform {
     window_params: Vec4,
     // Alternating world position/scale and direction/radiance.
     windows: [Vec4; 32],
+    study: Vec4,
+    transport: Vec4,
+    area_fill: Vec4,
+    figure_fill: Vec4,
 }
 
 fn set_windows(params: &mut GtaoUniform, windows: &[(Vec3, Vec3, f32)], rays: u32) {
@@ -292,6 +296,10 @@ pub(crate) fn gtao_uniform_with_lights(
         history: Vec4::ZERO,
         window_params: Vec4::ZERO,
         windows: [Vec4::ZERO; 32],
+        study: Vec4::ZERO,
+        transport: Vec4::ZERO,
+        area_fill: Vec4::ZERO,
+        figure_fill: Vec4::ZERO,
 
         world_from_gtao: world_from_view * Mat4::from_scale(Vec3::new(1., 1., -1.)),
     }
@@ -454,6 +462,8 @@ pub(crate) struct GtaoScratch {
     bounce: Option<ScratchTarget>,
     history: Option<(ScratchTarget, ScratchTarget)>,
     uniform: UniformBuffer<GtaoUniform>,
+    atlas: Option<Buffer>,
+    saved: bool,
     ray_lights: Option<bevy::render::render_resource::RawBufferVec<[f32; 4]>>,
 }
 
@@ -464,6 +474,8 @@ impl GtaoScratch {
         self.bounce = None;
         self.history = None;
         self.ray_lights = None;
+        self.atlas = None;
+        self.saved = false;
     }
 }
 
@@ -581,6 +593,9 @@ fn init_gtao_pipelines(
                     (11, atlas()),
                     (12, storage_buffer_read_only_sized(false, wgpu::BufferSize::new(32))),
                     (15, atlas()),
+                    (16, storage_buffer_read_only_sized(false, wgpu::BufferSize::new(4))),
+                    (17, bevy::render::render_resource::binding_types::storage_buffer_sized(false,wgpu::BufferSize::new(4))),
+                    (18, atlas()),
                 ),
             ),
         );
@@ -784,6 +799,24 @@ fn create_depth_mip_chain(device: &RenderDevice, size: Extent3d) -> DepthMipChai
     }
 }
 
+// Process-local study controls. The launcher isolates these from saved game
+// options. A normal launch keeps the legacy rendering path byte-for-byte.
+fn lighting_study() -> Vec4 {
+    static SETTINGS: std::sync::OnceLock<Vec4> = std::sync::OnceLock::new();
+    *SETTINGS.get_or_init(|| {
+        let read = |key: &str, max: u32| std::env::var(key).ok()
+            .and_then(|v| v.parse::<u32>().ok()).filter(|v| *v <= max).unwrap_or(0);
+        let mode = read("PARAGON_STUDY",12);
+        if mode == 0 { return Vec4::ZERO; }
+        let view = read("PARAGON_VIEW",24);
+        let omit = read("PARAGON_OMIT",65535);
+        let scale = std::env::var("PARAGON_FIT").ok().and_then(|v| v.parse::<f32>().ok())
+            .filter(|v| v.is_finite()).unwrap_or(1.).clamp(0.25,2.);
+        info!("Lighting study mode={mode} view={view} omit={omit} fit={scale}");
+        Vec4::new(mode as f32, view as f32, omit as f32, scale)
+    })
+}
+
 /// Switch materials and the composite together. During shader warmup or an
 /// empty TLAS, retain the normal scene lighting, including on area changes.
 fn prepare_relighting(
@@ -844,18 +877,20 @@ fn prepare_relighting(
         scratch.uniform.set(params);
         scratch.uniform.write_buffer(&device, &queue);
     }
+    let study = if tracing && scratch.uniform.get().path.x >= 1.5 { lighting_study() } else { Vec4::ZERO };
     let active = tracing
         && enhancements
             .as_deref()
             .is_some_and(|e| e.disable_baked_lighting && e.path_tracing)
-        && scratch.uniform.get().path.x >= 1.5;
+        && scratch.uniform.get().path.x >= 1.5 && study.x == 0.;
     // Negative selects UV refinement only in the baked + RT shader path.
     // Restore zero on the first frame without a ready ray pipeline.
     let mode = if active {
         1.0_f32
     } else if tracing && scratch.uniform.get().path.x >= 1.5 {
         // Opaque HDR fragments can pass material data to the reflection resolve.
-        -2.0
+        // Integer payload shared with the opaque forward shaders.
+        -(2. + study.x + 16.*(if study.y<=15. {study.y} else {0.}) + 256.*((study.z as u32 & 511) as f32))
     } else if tracing {
         -1.0
     } else {
@@ -867,6 +902,7 @@ fn prepare_relighting(
     if tracing && let Some((color, _)) = scratch.history.as_ref() {
         let id = color.view.id();
         let mut params = *scratch.uniform.get();
+        params.study = study;
         params.gi.w = f32::from(active);
         params.jitter_uv.z = f32::from(water.is_some_and(|w| w.reflecting));
         static USE_HISTORY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -888,6 +924,66 @@ fn prepare_relighting(
             if transform.z_axis.z > 0.95 && transform.w_axis.truncate().length_squared() < 1.0 {
                 params.previous_view = transform;
                 params.history = Vec4::new(old.jitter_uv.x, old.jitter_uv.y, 1., 0.);
+            }
+        }
+        if study.x >= 8. {
+            static GAINS: std::sync::OnceLock<Vec3> = std::sync::OnceLock::new();
+            let gains = *GAINS.get_or_init(|| {
+                let read = |name| std::env::var(name).ok().and_then(|x| x.parse::<f32>().ok())
+                    .filter(|v| v.is_finite()).unwrap_or(1.).clamp(0.06,8.);
+                Vec3::new(read("PARAGON_RED"),read("PARAGON_GREEN"),read("PARAGON_BLUE"))
+            });
+            params.transport = gains.extend(0.);
+            static AREA_FILL: std::sync::OnceLock<Vec4> = std::sync::OnceLock::new();
+            params.area_fill = *AREA_FILL.get_or_init(|| {
+                let read = |name| std::env::var(name).ok().and_then(|x| x.parse::<f32>().ok())
+                    .filter(|v| v.is_finite()).unwrap_or(0.).clamp(0., 2.);
+                let fill = Vec4::new(read("PARAGON_FILL_R"), read("PARAGON_FILL_G"),
+                    read("PARAGON_FILL_B"), read("PARAGON_AUTHORED_FOG"));
+                info!("Transport area fill and authored fog {fill:?}");
+                fill
+            });
+            static FIGURE_FILL: std::sync::OnceLock<Vec4> = std::sync::OnceLock::new();
+            params.figure_fill = *FIGURE_FILL.get_or_init(|| {
+                let read = |name| std::env::var(name).ok().and_then(|x| x.parse::<f32>().ok())
+                    .filter(|v| v.is_finite()).unwrap_or(0.).clamp(0., 2.);
+                let fill = Vec4::new(read("PARAGON_FIGURE_R"), read("PARAGON_FIGURE_G"),
+                    read("PARAGON_FIGURE_B"), read("PARAGON_GLOSS_RAW"));
+                info!("Transport figure fill and raw gloss {fill:?}");
+                fill
+            });
+            // last_frame was consumed above. Keep the sample clock separate from reprojection.
+            static CLOCK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let frame = CLOCK.fetch_add(1,std::sync::atomic::Ordering::Relaxed)+1;
+            params.transport.w = frame as f32;
+            if frame.is_power_of_two() {
+                info!("Transport frame={frame} gains={gains:?} paths={}",params.gi.x);
+            }
+            if frame == 32 && !scratch.saved && matches!(study.x as u32,10|11)
+                && let Some(buffer)=scratch.atlas.as_ref()
+                && let Some(path)=std::env::var_os("PARAGON_ATLAS")
+            {
+                // Only the persistent cells belong on disk, never the per-frame reflection plane.
+                let len=1u64<<25;
+                let gpu=device.wgpu_device();
+                let staging=gpu.create_buffer(&wgpu::BufferDescriptor {
+                    label:Some("Irradiance readback"), size:len, mapped_at_creation:false,
+                    usage:wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                });
+                let mut enc=gpu.create_command_encoder(&Default::default());
+                enc.copy_buffer_to_buffer(buffer,0,&staging,0,len);
+                queue.submit([enc.finish()]);
+                let owned=staging.clone();
+                staging.slice(..).map_async(wgpu::MapMode::Read,move |status| {
+                    if status.is_ok() {
+                        let Ok(bytes)=owned.slice(..).get_mapped_range() else {return};
+                        if let Ok(mut file)=std::fs::OpenOptions::new().create_new(true).write(true).open(path) {
+                            use std::io::Write;
+                            if file.write_all(&bytes).is_ok(){ info!("Stored transport atlas {len} bytes"); }
+                        }
+                    }
+                });
+                scratch.saved=true;
             }
         }
         *last_frame = Some((id, params));
@@ -999,6 +1095,46 @@ fn prepare_gtao_resources(
             params.path = Vec4::new(params.path.x, light.sun_color.x, light.sun_color.y, light.sun_color.z);
         }
         let mut lights = practicals.as_deref().map_or_else(Vec::new, |p| p.ray_lights.clone());
+        // Negative radius denotes a reconstructed mesh patch. Manager
+        // lamps, including their animated effects, always have priority.
+        if lighting_study().z as u32 & 64 != 0 {
+            lights.retain(|source| source.source_radius >= 0.);
+        }
+        let settings=lighting_study();
+        let lab=settings.x>=8.;
+        if lab {
+            if settings.z as u32 & 512 != 0 { lights.clear(); }
+            if settings.z as u32 & 1024 != 0 {params.sun_view_dir.w=0.;}
+            if settings.z as u32 & 2048 != 0 {params.window_params=Vec4::ZERO;}
+            if matches!(settings.y as i32,19|20) {
+                static TICK: std::sync::atomic::AtomicU32=std::sync::atomic::AtomicU32::new(0);
+                let t=TICK.fetch_add(1,std::sync::atomic::Ordering::Relaxed) as f32;
+                let x=if settings.y==20. {2.2*(t*0.13).sin()} else {0.};
+                lights.push(super::practical_lights::PracticalLight{
+                    position:params.world_from_gtao.transform_point3(Vec3::new(x,0.,2.)),
+                    reach:10.,source_radius:0.16,color:Vec3::new(12.,0.01,4.)});
+            }
+        }
+        if reallocated || scratch.atlas.is_none() {
+            let bake=matches!(settings.x as u32,10|11);
+            let cells=if bake { 1u64<<25 } else { 0 };
+            let len=if settings.x>=9. {
+                // Two packed words per scratch pixel. Oversized views fall back to raw rays.
+                (cells + 8u64*scratch_size.width as u64*scratch_size.height as u64).min(1<<27)
+            } else if settings.x==8. {
+                (16u64*size.width as u64*size.height as u64).min(1<<27)
+            } else {16};
+            let atlas=device.create_buffer(&wgpu::BufferDescriptor{
+                label:Some("Transport atlas"),size:len,mapped_at_creation:false,
+                usage:wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC});
+            if bake && let Some(path)=std::env::var_os("PARAGON_ATLAS")
+                && std::fs::metadata(&path).is_ok_and(|m|m.len()==cells)
+                && let Ok(bytes)=std::fs::read(path) && bytes.len()==cells as usize {
+                queue.write_buffer(&atlas,0,&bytes);
+                info!("Reused transport atlas {cells} bytes");
+            }
+            scratch.atlas=Some(atlas);
+        }
         let mut rows = Vec::with_capacity(4 * lights.len());
         super::practical_lights::pack_lights(&mut lights, &mut rows);
         params.gi.y = (rows.len() / 2) as f32;
@@ -1168,11 +1304,13 @@ pub(crate) fn gtao_pass(
         .filter(|_| enhancements.as_ref().is_some_and(|e| e.ray_ao))
         .and_then(|(layout, id, reflection)| {
             let tlas = scene.as_ref()?.tlas.as_ref()?;
+            let hits = scene.as_ref()?.hits.buffer.as_ref()?;
             let animated = dynamic.as_ref()?;
             let atlas = |i: usize| animated.textures.get(i).unwrap_or(&bounce.view);
             let pipeline = cache.get_render_pipeline(*id)?;
             let lamps = scratch.ray_lights.as_ref()?.buffer()?;
-            let bind = |source: &TextureView| {
+            let atlas_buffer = scratch.atlas.as_ref()?;
+            let bind = |source: &TextureView, irradiance: &TextureView| {
                 device.create_bind_group(
                     "dao_ray_lighting",
                     &cache.get_bind_group_layout(layout),
@@ -1188,6 +1326,9 @@ pub(crate) fn gtao_pass(
                         (11, atlas(3)),
                         (12, lamps.as_entire_binding()),
                         (15, surface.unwrap_or(&bounce.view)),
+                        (16, hits.as_entire_binding()),
+                        (17, atlas_buffer.as_entire_binding()),
+                        (18, irradiance),
                     )),
                 )
             };
@@ -1196,8 +1337,8 @@ pub(crate) fn gtao_pass(
             let reflection_pass = (target.main_texture_format() == GTAO_FORMAT && (materials || surface.is_some()))
                 .then(|| cache.get_render_pipeline(*reflection))
                 .flatten()
-                .map(|pipe| (pipe, bind(post.destination)));
-            Some((pipeline, bind(&bounce.view), reflection_pass))
+                .map(|pipe| (pipe, bind(post.destination,&ao_a.view)));
+            Some((pipeline, bind(&bounce.view,post.source), reflection_pass))
         });
     let (trace_pipe, trace_bg) = if let Some((pipeline, group, _)) = &ray {
         let u = scratch.uniform.get();

@@ -14,6 +14,7 @@ struct Flux {
     moment: Vec3,
     weight: f32,
     area: f32,
+    second: Vec3,
 }
 
 impl Flux {
@@ -40,8 +41,37 @@ impl Flux {
         let weight = rgb.dot(Vec3::new(0.2126, 0.7152, 0.0722));
         self.rgb += rgb;
         self.moment += at * weight;
+        self.second += at * at * weight;
         self.weight += weight;
         self.area += area;
+    }
+
+    // Approximate an elongated bright patch by two samples matching
+    // its centre and dominant axial variance. Split compressed power
+    // after fitting the entire patch to avoid doubling the energy.
+    fn emit(&self, lights: &mut Vec<PracticalLight>, budget: usize) {
+        let Some(mut lamp) = self.light() else { return };
+        let variance = self.second / self.weight - lamp.position * lamp.position;
+        let axis = if variance.x >= variance.y && variance.x >= variance.z {
+            0
+        } else if variance.y >= variance.z {
+            1
+        } else {
+            2
+        };
+        let spread = variance[axis].max(0.).sqrt();
+        if spread > 0.52 && lights.len() + 2 <= budget {
+            let mut delta = Vec3::ZERO;
+            delta[axis] = spread.min(1.5);
+            lamp.color *= 0.5;
+            lamp.source_radius *= std::f32::consts::FRAC_1_SQRT_2;
+            lights.push(PracticalLight {
+                position: lamp.position - delta,
+                ..lamp
+            });
+            lamp.position += delta;
+        }
+        lights.push(lamp);
     }
 
     fn light(&self) -> Option<PracticalLight> {
@@ -155,7 +185,9 @@ pub(crate) fn model_lights(index: &Index, name: &str) -> Option<Vec<PracticalLig
                         let weight = 0.08 * patch;
                         sum.rgb += Vec3::new(1., 0.16, 0.018) * weight;
                         sum.weight += weight;
-                        sum.moment += (at + Vec3::Z * 0.20) * weight;
+                        let centre = at + Vec3::Z * 0.20;
+                        sum.moment += centre * weight;
+                        sum.second += centre * centre * weight;
                         sum.area += patch;
                     }
                 }
@@ -164,12 +196,37 @@ pub(crate) fn model_lights(index: &Index, name: &str) -> Option<Vec<PracticalLig
     }
     let mut active: Vec<_> = cells.values().filter(|f| f.weight >= 0.001).collect();
     active.sort_by(|a, b| b.weight.total_cmp(&a.weight));
-    Some(active.into_iter().take(16).filter_map(Flux::light).collect())
+    let mut result = Vec::new();
+    active.truncate(16);
+    for (i, flux) in active.iter().enumerate() {
+        flux.emit(&mut result, 16 - (active.len() - i - 1));
+    }
+    Some(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn extended_patch_preserves_energy_and_centroid() {
+        let flux = Flux {
+            rgb: Vec3::ONE,
+            moment: Vec3::Y,
+            weight: 1.,
+            area: 2.,
+            second: Vec3::new(1., 1., 0.),
+        };
+        let mut lights = Vec::new();
+        flux.emit(&mut lights, 2);
+        let single = flux.light().unwrap();
+        assert_eq!(lights.len(), 2);
+        assert_eq!(lights[0].color + lights[1].color, single.color);
+        assert_eq!((lights[0].position + lights[1].position) * 0.5, single.position);
+        assert_eq!(lights[1].position - lights[0].position, 2. * Vec3::X);
+        lights.clear();
+        flux.emit(&mut lights, 1);
+        assert_eq!(lights.len(), 1);
+    }
     #[test]
     fn only_emitting_texels_move_the_light() {
         let image = Picture {

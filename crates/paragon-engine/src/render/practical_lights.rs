@@ -224,7 +224,7 @@ pub(super) fn pack_lights(lights: &mut [PracticalLight], rows: &mut Vec<[f32; 4]
 // Room VFX can describe the flame without shipping a runtime light at
 // the fixture. Treat these as approximate emitters, never as unshadowed
 // fill. Keep real lamps when available and merge coincident LOD copies.
-fn add_flame(lights: &mut Vec<PracticalLight>, fx: &super::vfx::RoomEffect, at: Vec3) {
+fn flame_source(fx: &super::vfx::RoomEffect, at: Vec3) -> Option<PracticalLight> {
     let (height, radius, power) = match fx.model.as_str() {
         // Drips originate above the molten stream. Keep their proxy just
         // below the lip. Smoke, ash and transient sparks are not lights.
@@ -239,7 +239,7 @@ fn add_flame(lights: &mut Vec<PracticalLight>, fx: &super::vfx::RoomEffect, at: 
         "fxe_fire_kc_p" => (0.20, 4.0, 1.45),
         "fxe_fire_med_p" | "fxe_fire_medium_p" | "fxe_fire_m_ns_p" => (0.45, 6.8, 2.25),
         "fxe_fire_lrg_p" | "fxe_fire_large_p" | "fxe_fire_l_ns_p" => (0.72, 8.5, 2.85),
-        _ => return,
+        _ => return None,
     };
     let tint = fx
         .params
@@ -247,7 +247,7 @@ fn add_flame(lights: &mut Vec<PracticalLight>, fx: &super::vfx::RoomEffect, at: 
         .find(|(key, _)| key.eq_ignore_ascii_case("fire"))
         .map_or(Vec4::ONE, |(_, v)| Vec4::from_array(*v));
     if !at.is_finite() || !fx.scale.is_finite() || fx.scale <= 0. || !tint.is_finite() {
-        return;
+        return None;
     }
     let scale = fx.scale.clamp(0.25, 2.5);
     let position = at + Vec3::Y * (height * scale);
@@ -256,23 +256,23 @@ fn add_flame(lights: &mut Vec<PracticalLight>, fx: &super::vfx::RoomEffect, at: 
     } else {
         Vec3::new(1., 0.32, 0.075)
     };
-    let color = spectrum
-        * tint.truncate().clamp(Vec3::ZERO, Vec3::splat(4.))
-        * (power * tint.w.clamp(0., 1.));
-    if color.max_element() <= 0.
-        || lights.iter().any(|l| {
-            // A matching lamp can sit at the fuel bed or higher in the flame.
-            l.position.distance_squared(position) < 0.64 || l.position.distance_squared(at) < 0.64
-        })
-    {
-        return;
-    }
-    lights.push(PracticalLight {
+    let color = spectrum * tint.truncate().clamp(Vec3::ZERO, Vec3::splat(4.)) * (power * tint.w.clamp(0., 1.));
+    (color.max_element() > 0.).then_some(PracticalLight {
         position,
         color,
         reach: radius * scale,
         source_radius: (0.02 * radius * scale).clamp(0.02, 0.12),
-    });
+    })
+}
+
+fn add_flame(lights: &mut Vec<PracticalLight>, fx: &super::vfx::RoomEffect, at: Vec3) {
+    if let Some(flame) = flame_source(fx, at)
+        && !lights
+            .iter()
+            .any(|l| l.position.distance_squared(flame.position) < 0.64 || l.position.distance_squared(at) < 0.64)
+    {
+        lights.push(flame);
+    }
 }
 
 // Use the same simulation as the flame sprites. A particle contributes
@@ -340,10 +340,39 @@ fn extract_practical_lights(
                 }
             }
         }
+        let authored_count = out.ray_lights.len();
         for (owner, fx, transform, visible) in &effects {
             if visible.get() {
                 let at = transform.translation();
                 let start = out.ray_lights.len();
+                // A matched authored lamp already owns the colour and
+                // animation. Fit its emitting radius to the visible flame
+                // and move warm fuel-bed lights partway up the flame.
+                if enhancements
+                    .as_deref()
+                    .is_some_and(|e| e.path_tracing && !e.disable_baked_lighting && e.gi_samples() > 0)
+                {
+                    if let Some(flame) = flame_source(fx, at)
+                        && let Some(lamp) = out.ray_lights[..authored_count]
+                            .iter_mut()
+                            .filter(|l| {
+                                l.color.x > l.color.z * 1.25
+                                    && (l.position.distance_squared(at) < 0.64
+                                        || l.position.distance_squared(flame.position) < 0.64)
+                            })
+                            .min_by(|a, b| {
+                                a.position
+                                    .distance_squared(flame.position)
+                                    .total_cmp(&b.position.distance_squared(flame.position))
+                            })
+                    {
+                        lamp.source_radius = lamp.source_radius.max(flame.source_radius);
+                        if lamp.position.distance_squared(at) < 0.09 {
+                            lamp.position = lamp.position.lerp(flame.position, 0.65);
+                        }
+                        continue;
+                    }
+                }
                 add_flame(&mut out.ray_lights, fx, at);
                 // Authored lamps already receive the light manager's flicker.
                 if let Some(lamp) = out.ray_lights.get_mut(start)
@@ -399,7 +428,13 @@ mod tests {
     #[test]
     fn molten_streams_emit_once_and_smoke_does_not() {
         let mut lights = Vec::new();
-        for name in ["fxe_lava_ash", "fxe_lava_spark", "fxe_lava_smoke", "fxe_lava_drip_large", "fxe_lava_drip_large"] {
+        for name in [
+            "fxe_lava_ash",
+            "fxe_lava_spark",
+            "fxe_lava_smoke",
+            "fxe_lava_drip_large",
+            "fxe_lava_drip_large",
+        ] {
             let fx = super::super::vfx::RoomEffect {
                 model: name.into(),
                 scale: 1.,

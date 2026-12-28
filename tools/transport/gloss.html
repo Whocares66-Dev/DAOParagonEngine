@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paragon · Reflection study</title>
+<style>
+*{box-sizing:border-box}body{margin:3vw auto;width:min(96vw,1800px);background:#101314;color:#f7f1e5;font:16px/1.5 system-ui}header,nav{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}h1{font:normal 2.2rem Georgia;margin:.4rem 0}button,select{padding:.6rem;background:#1a2023;color:inherit;border:1px solid #565855;border-radius:5px;font:inherit;cursor:pointer}button:hover,button[aria-pressed=true]{border-color:#e0b574;color:#ffdfab;background:#3e3022}.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}.pic{aspect-ratio:16/9;overflow:hidden;cursor:crosshair;touch-action:none;background:#080908}.pic img{width:100%;display:block;pointer-events:none;transform-origin:var(--x,50%) var(--y,50%);transform:scale(var(--scale,1))}a,small{color:#ebc081}a{display:block;padding:10px 0}small{letter-spacing:.16em}p{color:#cacbc9;max-width:86ch}nav{margin:1rem 0;justify-content:start}#counts{border-left:3px solid #e0b574;padding-left:1rem}
+</style>
+<small>PARAGON &nbsp; / &nbsp; VULKAN &nbsp; / &nbsp; REFLECTIONS</small>
+<header><h1 id="title"></h1><select id="scene" aria-label="Choose camera"></select></header>
+<nav><button id="after">Filtered reflections</button><button id="before">Previous G</button><button id="warm">Warm fill</button><button id="key">Stronger fill</button><button id="fit">Fit</button><button id="detail">4× detail</button></nav>
+<div class="pair" id="pair">
+<div><a id="original">Paragon · RT and path tracing off</a><div class="pic"><img id="left" alt="Original"></div></div>
+<div><a id="mode"></a><div class="pic"><img id="right" alt="Reconstructed lighting"></div></div>
+</div>
+<p id="counts">Hall floor, same 1,120 × 225 crop. Bright outliers fell from <strong>BEFORECOUNT</strong> to <strong>AFTERCOUNT</strong>. The count flags a channel more than 64 levels above its 3 × 3 median. It can include texture edges and highlights.</p>
+<p>Switch between the two G renders to see the change on the right. Press or drag over either image for matched magnification. Open the captions for the full-resolution PNGs. <a href="Floor.csv">Floor measurements and camera pan</a></p>
+<script>
+const scenes=SCENEDATA, $=id=>document.getElementById(id), sel=$('scene');
+for(const [key,name] of Object.entries(scenes))sel.add(new Option(name,key));
+let mode='After';
+function show(){
+ const k=sel.value;
+ $('title').textContent=scenes[k];$('counts').hidden=k!=='hall';
+ $('original').href=$('left').src=k+'-Original.png';
+ $('mode').href=$('right').src=k+'-'+mode+'.png';
+ $('mode').textContent=({Before:'G · Previous render',After:'G · Filtered reflections',Warm:'G · Filtered + warm fill test',Key:'G · Filtered + stronger fill test'})[mode];
+ for(const id of ['Before','After','Warm','Key'])$(id.toLowerCase()).setAttribute('aria-pressed',String(mode===id));
+ $('warm').hidden=$('key').hidden=k!=='hero';
+}
+function zoom(scale,x=50,y=50){
+ const s=$('pair').style;
+ s.setProperty('--x',x+'%');s.setProperty('--y',y+'%');s.setProperty('--scale',scale);
+}
+for(const id of ['Before','After','Warm','Key'])$(id.toLowerCase()).onclick=()=>{mode=id;show()};
+sel.onchange=()=>{if(mode!=='Before')mode='After';zoom(1);show()};
+$('fit').onclick=()=>zoom(1);$('detail').onclick=()=>zoom(4,50,sel.value==='hall'?74:sel.value==='hero'?34:50);
+for(const area of document.querySelectorAll('.pic')){
+ function focusAt(e){const r=area.getBoundingClientRect(),clamp=x=>Math.min(100,Math.max(0,x));zoom(4,clamp(100*(e.clientX-r.left)/r.width),clamp(100*(e.clientY-r.top)/r.height))}
+ area.onpointerdown=e=>{area.setPointerCapture(e.pointerId);focusAt(e)};area.onpointermove=e=>{if(area.hasPointerCapture(e.pointerId))focusAt(e)}
+}
+show()
+</script></html>
