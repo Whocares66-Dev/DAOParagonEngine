@@ -302,7 +302,7 @@ impl Atlases {
             let path = normalize_file_picture_path(path);
             return std::fs::read(&path)
                 .ok()
-                .and_then(|b| decode_dds(&b))
+                .and_then(|b| decode_texture(&path, &b))
                 .map(|img| (img, false));
         }
         let exact = name.split('?').next().unwrap_or(name);
@@ -335,12 +335,16 @@ impl Atlases {
             .map(|img| (img, false))
     }
 
-    /// Decodes a standalone `.dds` file (such as an item or ability icon in `gui.erf`), caching the RGBA pixels in
-    /// the shared [`Self::decoded_files`] LRU across movie opens.
+    /// Decodes a standalone texture file (such as an item or ability icon in `gui.erf` or a mod's override/ERF),
+    /// caching the RGBA pixels in the shared [`Self::decoded_files`] LRU across movie opens.
+    ///
+    /// Mirrors `GUI::ScaleformManager::LoadImage` (0x00516A20) -> `TexManager::TextureManager::Load` (0x00845D80):
+    /// after stripping the 4-character image extension, probes `.dds` then `.tga` in order so icons named `ico_x.tga`
+    /// in a UTI (requested by Flash as `img://ico_x.dds` after `icon_stem`) resolve to `ico_x.tga`.
     fn file_image(&self, name: &str) -> Option<Image> {
         let cached = self.decoded_files.lock().unwrap().get(name).cloned();
         let img = cached.unwrap_or_else(|| {
-            let decoded = self.index.read(name).ok().and_then(|b| decode_dds(&b)).map(Arc::new);
+            let decoded = self.read_and_decode_file(name).map(Arc::new);
             let bytes = decoded.as_ref().map_or(0, |img| img.rgba.len());
             self.decoded_files
                 .lock()
@@ -349,6 +353,25 @@ impl Atlases {
             decoded
         })?;
         Some((*img).clone())
+    }
+
+    fn read_and_decode_file(&self, name: &str) -> Option<Image> {
+        let stem = [".dds", ".tga", ".png", ".jpg"]
+            .iter()
+            .find_map(|ext| name.strip_suffix(ext));
+        if let Some(stem) = stem {
+            for ext in [".dds", ".tga"] {
+                let candidate = format!("{stem}{ext}");
+                if let Ok(bytes) = self.index.read(&candidate)
+                    && let Some(decoded) = decode_texture(&candidate, &bytes)
+                {
+                    return Some(decoded);
+                }
+            }
+            None
+        } else {
+            self.index.read(name).ok().and_then(|b| decode_texture(name, &b))
+        }
     }
 
     /// A picture by the file name a movie gives it, its case exact (the table's key is the sheet's text).
@@ -360,7 +383,7 @@ impl Atlases {
                 .index
                 .read(&entry.atlas)
                 .ok()
-                .and_then(|b| decode_dds(&b))
+                .and_then(|b| decode_texture(&entry.atlas, &b))
                 .map(Arc::new);
             let bytes = decoded.as_ref().map_or(0, |img| img.rgba.len());
             self.decoded
@@ -412,6 +435,20 @@ pub fn load_order(names: impl Iterator<Item = String>) -> Vec<String> {
 /// A DDS's first level as RGBA: DXT1, DXT3 or DXT5, or uncompressed 16/24/32-bit formats.
 pub fn decode_dds(d: &[u8]) -> Option<Image> {
     paragon_formats::dds::decode(d, 0)
+}
+
+/// Decodes a standalone texture or atlas sheet by its extension: `.tga` through the ported Eclipse TGA reader,
+/// otherwise DDS.
+fn decode_texture(name: &str, bytes: &[u8]) -> Option<Image> {
+    if name
+        .as_bytes()
+        .last_chunk::<4>()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(b".tga"))
+    {
+        paragon_formats::tga::decode(bytes)
+    } else {
+        decode_dds(bytes)
+    }
 }
 
 /// The width and height a picture's name asks for, as `GUI::ScaleformManager::LoadImage` (0x00516A20) reads them. From
@@ -821,6 +858,47 @@ mod tests {
             .expect("stage upscale");
         assert_eq!((img.width, img.height), (8, 4));
         assert_eq!(stage, Some((16, 8)));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn standalone_tga_icons_load_via_dds_extension_fallback_and_direct_tga_name() {
+        let dir = std::env::temp_dir().join(format!("paragon_assets_tga_icon_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let game = dir.join("game");
+        std::fs::create_dir_all(game.join("packages/core/data")).unwrap();
+
+        // 1x2 uncompressed 32-bit bottom-left TGA (desc = 0x08 -> flipped upright by DecodeUncompressed 0x0084C0F0).
+        let mut tga = vec![0u8; 18];
+        tga[2] = 2;
+        tga[12..14].copy_from_slice(&1u16.to_le_bytes());
+        tga[14..16].copy_from_slice(&2u16.to_le_bytes());
+        tga[16] = 32;
+        tga[17] = 0x08;
+        tga.extend_from_slice(&[0x10, 0x20, 0x30, 0xff, 0x40, 0x50, 0x60, 0xff]);
+
+        let index = Arc::new(crate::Index::build(&game, None, None).expect("empty index"));
+        index.add_virtual_file("mod", "ico_verdant.tga", tga.clone());
+        index.add_virtual_file("mod", "ico_both.tga", tga);
+        index.add_virtual_file("mod", "ico_both.dds", one_pixel_dds([0x01, 0x02, 0x03, 0xff]));
+        let mut atlases = Atlases::new(index);
+
+        // Flash requests `ico_verdant.dds` (after `icon_stem` strips `.tga`); falls back to `ico_verdant.tga` upright.
+        let from_dds = atlases.picture("ico_verdant.dds").expect("fallback to .tga");
+        assert_eq!((from_dds.width, from_dds.height), (1, 2));
+        assert_eq!(from_dds.rgba, vec![0x60, 0x50, 0x40, 0xff, 0x30, 0x20, 0x10, 0xff]);
+
+        // Direct `.tga` or extensionless name also resolves.
+        let from_tga = atlases.picture("ico_verdant.tga").expect("direct .tga");
+        assert_eq!(from_tga, from_dds);
+        let from_bare = atlases.picture("ico_verdant").expect("bare stem");
+        assert_eq!(from_bare, from_dds);
+
+        // `.dds` wins over `.tga` when both exist (ScaleformManager::LoadImage 0x00516A20 -> TextureManager::Load).
+        let both = atlases.picture("ico_both.dds").expect(".dds wins");
+        assert_eq!((both.width, both.height), (1, 1));
+        assert_eq!(both.rgba, vec![0x03, 0x02, 0x01, 0xff]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

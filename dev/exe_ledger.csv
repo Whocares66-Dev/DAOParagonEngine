@@ -15767,7 +15767,7 @@ Rendering,0x008453f0,22922,TexManager::TextureManager::FindNameByTexture,replace
 Rendering,0x008455e0,22923,TexManager::DDSResourceHelper::FreeResource,replaced,,yes,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
 Rendering,0x00845600,22924,TexManager::TextureManager::FindCachedTexture,replaced,crates/paragon-rendering/src/texture_manager.rs,yes,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
 Rendering,0x008456d0,22925,TexManager::MakeTextureHandle,replaced,,yes,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
-Rendering,0x00845820,22926,TexManager::TextureManager::LoadTGA,not-needed,,yes,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
+Rendering,0x00845820,22926,TexManager::TextureManager::LoadTGA,cited,crates/paragon-engine/src/world/level/pictures.rs,yes,
 Rendering,0x00845910,22927,TexManager::TextureManager::LoadWithD3DX,not-needed,,yes,the D3DX fallback loader for formats the engine's own DDS and TGA readers do not take
 Rendering,0x00845be0,22929,TexManager::TextureManager::GetResourceTexture,replaced,,yes,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
 Rendering,0x00845c30,22930,TexManager::TextureManager::~TextureManager,not-needed,,yes,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
@@ -15843,14 +15843,14 @@ Rendering,0x0084bb30,23039,TexManager::CreateCompressedVolumeTextureFromDDS,repl
 Rendering,0x0084bd50,23040,TexManager::CreateCompressedCubeTextureFromDDS,replaced,,yes,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
 Rendering,0x0084bf60,23041,TexManager::CreateCompressedTextureFromDDS,replaced,,yes,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
 Rendering,0x0084bfa0,23042,TexManager::MakeTexture,replaced,crates/paragon-assets/src/settings.rs,,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
-Rendering,0x0084c010,23043,TexManager::TGA::IsRLETrueColor,not-needed,,yes,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
-Rendering,0x0084c0f0,23044,TexManager::TGA::DecodeUncompressed,not-needed,,yes,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
-Rendering,0x0084c220,23045,TexManager::TGA::DecodeRLE,not-needed,,yes,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
-Rendering,0x0084c430,23046,TexManager::TGA::Is24BitTrueColor,not-needed,,yes,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
-Rendering,0x0084c460,23047,TexManager::TGA::Is32BitTrueColor,not-needed,,yes,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
-Rendering,0x0084c490,23048,TexManager::TGA::GetFormatInfo,replaced,,yes,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
-Rendering,0x0084c4c0,23049,TexManager::FillTGADataOp::Execute,not-needed,,yes,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
-Rendering,0x0084c590,23050,TexManager::CreateTextureFromTGA,not-needed,,yes,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
+Rendering,0x0084c010,23043,TexManager::TGA::IsRLETrueColor,cited,crates/paragon-formats/src/tga.rs,yes,
+Rendering,0x0084c0f0,23044,TexManager::TGA::DecodeUncompressed,cited,crates/paragon-formats/src/tga.rs,yes,
+Rendering,0x0084c220,23045,TexManager::TGA::DecodeRLE,cited,crates/paragon-formats/src/tga.rs,yes,
+Rendering,0x0084c430,23046,TexManager::TGA::Is24BitTrueColor,cited,crates/paragon-formats/src/tga.rs,yes,
+Rendering,0x0084c460,23047,TexManager::TGA::Is32BitTrueColor,cited,crates/paragon-formats/src/tga.rs,yes,
+Rendering,0x0084c490,23048,TexManager::TGA::GetFormatInfo,cited,crates/paragon-formats/src/tga.rs,yes,
+Rendering,0x0084c4c0,23049,TexManager::FillTGADataOp::Execute,cited,crates/paragon-formats/src/tga.rs,yes,
+Rendering,0x0084c590,23050,TexManager::CreateTextureFromTGA,cited,crates/paragon-formats/src/tga.rs,yes,
 Rendering,0x00865210,23478,Graphics::GraphicsCapabilitiesDriverManager::`scalar deleting destructor',not-needed,,,Graphics::GraphicsCapabilitiesDriverManager::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
 Rendering,0x00865230,23479,D3DDriver::GetFormatColorBits,not-needed,,,"D3DDriver::GetFormatColorBits: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 Rendering,0x008652b0,23480,D3DDriver::GetFormatDepthBits,not-needed,,,"D3DDriver::GetFormatDepthBits: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"

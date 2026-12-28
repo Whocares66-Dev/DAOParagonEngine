@@ -97,6 +97,7 @@ pub mod submission_program;
 mod tags;
 pub mod talk_tables;
 pub mod template;
+pub mod tga;
 pub mod tlk;
 pub mod walk_grid;
 pub mod wind;

@@ -13313,7 +13313,6 @@ gog,decision,note
 0x008455e0,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
 0x00845600,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
 0x008456d0,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
-0x00845820,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
 0x00845910,not-needed,the D3DX fallback loader for formats the engine's own DDS and TGA readers do not take
 0x00845be0,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
 0x00845c30,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
@@ -13393,14 +13392,6 @@ gog,decision,note
 0x0084bd50,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
 0x0084bf60,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
 0x0084bfa0,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
-0x0084c010,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
-0x0084c0f0,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
-0x0084c220,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
-0x0084c430,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
-0x0084c460,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
-0x0084c490,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
-0x0084c4c0,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
-0x0084c590,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
 0x0084c600,not-needed,FacialAnimation::FacialAnimationManager::Allocate: the face system's allocator hook (FaceFX SDK memory)
 0x0084c620,not-needed,FacialAnimation::FacialAnimationManager::AllocateDebug: the face system's debug allocator hook (FaceFX SDK memory)
 0x0084c630,not-needed,FacialAnimation::FacialAnimationManager::Free: the face system's free hook (FaceFX SDK memory)

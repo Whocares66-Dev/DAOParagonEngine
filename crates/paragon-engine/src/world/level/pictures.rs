@@ -618,6 +618,33 @@ pub(crate) fn read_image_with_sampler(
     read_image_sampled(install, file, srgb, sampler, paragon_assets::mip_skip())
 }
 
+/// Uploads a decoded RGBA8 [`paragon_assets::Picture`] as a mipped Bevy `Image` with the pass's sampler.
+fn mipped_picture(picture: &paragon_assets::Picture, srgb: bool, sampler: Sampler) -> Image {
+    use bevy::render::render_resource::TextureFormat;
+
+    let format = if srgb {
+        TextureFormat::Rgba8UnormSrgb
+    } else {
+        TextureFormat::Rgba8Unorm
+    };
+    let mut image = convert::with_mips(picture, format, srgb, |_| {});
+    image.sampler = picture_sampler(sampler);
+    image
+}
+
+/// `TexManager::TextureManager::LoadTGA` (0x00845820): decodes a `.tga` texture through the ported Eclipse TGA reader
+/// ([`paragon_formats::tga::decode`], matching vanilla's uncompressed-flip / RLE-no-flip row order) and uploads it with
+/// a full mip chain (matching `CreateTextureFromTGA`'s `UsageGenerateMipmaps`).
+fn load_tga(file: &str, bytes: &[u8], srgb: bool, sampler: Sampler) -> Result<Image, String> {
+    let decoded = paragon_formats::tga::decode(bytes).ok_or_else(|| format!("{file}: not a TGA file this reads"))?;
+    let picture = paragon_assets::Picture {
+        width: decoded.width,
+        height: decoded.height,
+        rgba: decoded.rgba,
+    };
+    Ok(mipped_picture(&picture, srgb, sampler))
+}
+
 /// [`read_image`] with the sampler its pass gives it and the texture quality's mip skip.
 fn read_image_sampled(
     install: &Index,
@@ -628,6 +655,10 @@ fn read_image_sampled(
 ) -> Result<Image, String> {
     let _phase = paragon_assets::profile::phase("read_image (Bevy dds decode)");
     let bytes = install.read(file).map_err(|e| e.to_string())?;
+    let extension = file.rsplit_once('.').map_or("dds", |(_, extension)| extension);
+    if extension.eq_ignore_ascii_case("tga") {
+        return load_tga(file, &bytes, srgb, sampler);
+    }
     if (file.contains("_pbr_normal.") || file.contains("_pbr_normal_")) && lacks_alpha(&bytes) {
         warn!("{file} has no X in its alpha: a standard normal map is named _pbr_normalgl or _pbr_normaldx");
     }
@@ -644,22 +675,15 @@ fn read_image_sampled(
     // it gives the channels in another order, which turned the hair's cover (its blue) to
     // nothing. So too a plain 24 (R8G8B8, 48 of them: default_gray50, water_bump_h), which wgpu
     // has no format for; the game widens it to 4 bytes (the table at 0x00B2B3E0).
-    let plain_bits = (bytes.len() > 92).then(|| u32::from_le_bytes([bytes[88], bytes[89], bytes[90], bytes[91]]));
+    let plain_bits = (bytes.starts_with(b"DDS ") && bytes.len() > 92)
+        .then(|| u32::from_le_bytes([bytes[88], bytes[89], bytes[90], bytes[91]]));
     let plain =
         matches!(plain_bits, Some(16 | 24)) && u32::from_le_bytes([bytes[84], bytes[85], bytes[86], bytes[87]]) == 0;
     if plain && let Ok(picture) = paragon_assets::Picture::decode(&bytes, false) {
-        use bevy::render::render_resource::TextureFormat;
-        let format = if srgb {
-            TextureFormat::Rgba8UnormSrgb
-        } else {
-            TextureFormat::Rgba8Unorm
-        };
-        let mut image = convert::with_mips(&picture, format, srgb, |_| {});
-        image.sampler = picture_sampler(sampler);
-        return Ok(image);
+        return Ok(mipped_picture(&picture, srgb, sampler));
     }
-    // By the file's own extension: TextureManager::Load 0x00845D80 takes a .tga, .png or .jpg where there is no .dds.
-    let extension = file.rsplit_once('.').map_or("dds", |(_, extension)| extension);
+    // By the file's own extension: TextureManager::Load 0x00845D80 takes .dds, .png or .jpg here (`.tga` goes
+    // through `load_tga` above).
     let mut image = Image::from_buffer(
         &bytes,
         ImageType::Extension(extension),
@@ -1211,6 +1235,48 @@ mod picture_sampler_tests {
             assert_eq!(sampler.address_mode_u, mode);
             assert_eq!(sampler.address_mode_v, mode);
         }
+    }
+
+    #[test]
+    fn load_tga_builds_mipped_bevy_image_preserving_vanilla_rle_and_uncompressed_row_order() {
+        use super::{Sampler, load_tga};
+        use bevy::render::render_resource::TextureFormat;
+
+        // 2x2 bottom-left RLE TGA (imageType=10, desc=0x08): DecodeRLE (0x0084C220) does NOT flip rows.
+        let mut rle = vec![0u8; 18];
+        rle[2] = 10;
+        rle[12..14].copy_from_slice(&2u16.to_le_bytes());
+        rle[14..16].copy_from_slice(&2u16.to_le_bytes());
+        rle[16] = 32;
+        rle[17] = 0x08;
+        rle.extend_from_slice(&[
+            0x81, 0x10, 0x20, 0x30, 0xff, // file row 0: [R=0x30, G=0x20, B=0x10, A=0xff] x 2
+            0x81, 0x40, 0x50, 0x60, 0x80, // file row 1: [R=0x60, G=0x50, B=0x40, A=0x80] x 2
+        ]);
+
+        let img = load_tga("uh_har_starlet.tga", &rle, false, Sampler::LINEAR_WRAP).expect("RLE TGA");
+        assert_eq!(img.texture_descriptor.format, TextureFormat::Rgba8Unorm);
+        assert_eq!(img.texture_descriptor.mip_level_count, 2);
+        let data = img.data.as_deref().expect("mip data");
+        assert_eq!(&data[0..4], &[0x30, 0x20, 0x10, 0xff]);
+        assert_eq!(&data[8..12], &[0x60, 0x50, 0x40, 0x80]);
+
+        // 2x2 bottom-left uncompressed TGA (imageType=2, desc=0x08): DecodeUncompressed (0x0084C0F0) DOES flip rows.
+        let mut uncomp = vec![0u8; 18];
+        uncomp[2] = 2;
+        uncomp[12..14].copy_from_slice(&2u16.to_le_bytes());
+        uncomp[14..16].copy_from_slice(&2u16.to_le_bytes());
+        uncomp[16] = 32;
+        uncomp[17] = 0x08;
+        uncomp.extend_from_slice(&[
+            0x10, 0x20, 0x30, 0xff, 0x10, 0x20, 0x30, 0xff, // file row 0
+            0x40, 0x50, 0x60, 0x80, 0x40, 0x50, 0x60, 0x80, // file row 1
+        ]);
+        let img = load_tga("icon.tga", &uncomp, true, Sampler::LINEAR_WRAP).expect("uncompressed TGA");
+        assert_eq!(img.texture_descriptor.format, TextureFormat::Rgba8UnormSrgb);
+        let data = img.data.as_deref().expect("mip data");
+        assert_eq!(&data[0..4], &[0x60, 0x50, 0x40, 0x80]);
+        assert_eq!(&data[8..12], &[0x30, 0x20, 0x10, 0xff]);
     }
 }
 
