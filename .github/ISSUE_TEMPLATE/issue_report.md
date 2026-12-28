@@ -1,3 +1,11 @@
+---
+name: Issue Report
+about: Report a bug, rendering issue, or mod compatibility issue
+title: ''
+labels: ''
+assignees: ''
+---
+
 # Problem
 
 - Describe the problem accurately and succinctly
