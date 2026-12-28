@@ -242,7 +242,7 @@ pub(crate) struct Effects<'w> {
     masks: Option<Res<'w, FadeMasks>>,
 }
 
-/// Run EndFrame on Bevy's view. If no grade reaches the view, roll off highlights before Bevy dithers.
+/// Run EndFrame on Bevy's view. If no grade reaches the view, roll off highlights into display IEC sRGB linear.
 pub(crate) fn frame_effects(view: GameView, effects: Effects, mut ctx: RenderContext) {
     let (target, depth) = view.into_inner();
     let graded = draw_effects(&effects, target, depth, &mut ctx);

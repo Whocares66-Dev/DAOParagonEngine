@@ -651,8 +651,9 @@ impl GameMsaa<'_> {
 }
 
 fn set_camera_frame_space(camera: &mut EntityCommands) {
-    // DAO rolls off highlights in linear light before Bevy's linear pass applies native dithering.
-    camera.insert((Hdr, Tonemapping::Linear, DebandDither::Enabled));
+    // DAO rolls off highlights in linear light (`dao_frame.wesl`) and applies final-stage IGN TPDF
+    // dithering in `DisplayGamma` after SMAA, CAS, UI, and gamma ramp (skipping Bevy's early RPDF pass).
+    camera.insert((Hdr, Tonemapping::None, DebandDither::Disabled));
 }
 
 fn set_up_cameras(
@@ -720,15 +721,15 @@ mod tests {
     }
 
     #[test]
-    fn camera_uses_linear_hdr_with_dithering() {
+    fn camera_uses_hdr_and_defers_dithering_to_display_pass() {
         let mut world = World::new();
         let camera = world.spawn(Camera3d::default()).id();
         set_camera_frame_space(&mut world.commands().entity(camera));
         world.flush();
         let camera = world.entity(camera);
         assert!(camera.contains::<Hdr>());
-        assert_eq!(camera.get::<Tonemapping>(), Some(&Tonemapping::Linear));
-        assert_eq!(camera.get::<DebandDither>(), Some(&DebandDither::Enabled));
+        assert_eq!(camera.get::<Tonemapping>(), Some(&Tonemapping::None));
+        assert_eq!(camera.get::<DebandDither>(), Some(&DebandDither::Disabled));
     }
 
     /// Fixture: the area's fog intensity.

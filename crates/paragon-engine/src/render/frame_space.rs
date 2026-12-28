@@ -5,7 +5,7 @@
 //! shadows (`(a^2.2 * L^2.2)^(1/2.2) == a * L`, matching 2009 DX9 without IEC sRGB's 12.92 linear
 //! toe crush) while retaining linear HDR headroom for bloom, DoF, GTAO, and AgX highlight roll-off.
 //! DAO frame effects (`grade` / `highlight_shoulder`) convert to display IEC sRGB linear before
-//! Bevy dithering, UI, display gamma, and swap-chain output.
+//! SMAA, CAS, UI, final-stage display gamma + SDR TPDF dithering, and swap-chain output.
 
 use bevy::prelude::{Vec3, Vec4};
 

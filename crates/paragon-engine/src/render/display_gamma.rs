@@ -7,14 +7,15 @@
 //!
 //! The option's slider value x (VideoOptions.Gamma, 0 to 1, 0.5 by default) is the gamma `GetGamma` gives: x + 0.5
 //! where x is under 0.5 (0x00AE7104), else (x - 0.5) * 4 + 1 (0x00AF0C88, 0x00AE70F8, 0x00ADE218). At the default that
-//! is 1. SDR skips this pass at the default. HDR bypasses the byte lookup at the default
-//! and bounds any overshoot from sharpening and dithering before presenting the float frame.
+//! is 1 (`apply_ramp == 0`). This pass runs on every game camera right before the swapchain blit:
+//! - In SDR, it smoothly interpolates the 16-bit gamma ramp (when non-default) and applies final-stage IGN TPDF
+//!   (`±1/255`) dithering in IEC sRGB space after SMAA, CAS, and UI (replacing Bevy's early RPDF tonemapping dither).
+//! - In HDR, it skips 8-bit SDR dithering, interpolates the ramp when non-default, and bounds any overshoot from
+//!   sharpening before presenting the float frame.
 //!
 //! Here (frame_space.rs has the whole order of the frame): after Bevy's UI pass (the Bink movies and the stand-ins are
 //! its nodes), after the interface's movies (gui.rs, which orders itself between them) and before the blit to the
-//! window, a fullscreen pass over the camera's frame. On the vanilla path the frame is the 8-bit gamma-space one, and
-//! the shader does what the device does: byte `i` becomes `ramp[i] >> 8`. On the linear path the pass encodes RGB
-//! before the ramp lookup and decodes the result for the final blit.
+//! window, a fullscreen pass over the camera's frame.
 
 use crate::render::hdr_output::HdrOutputState;
 use crate::render::render_path::PathCamera;
@@ -40,7 +41,7 @@ impl Default for GammaOption {
     }
 }
 
-/// The final display pass, present for a non-default ramp or an HDR drawable.
+/// The final display pass, attached to every game camera for SDR TPDF dithering, optional gamma ramp, or HDR output.
 #[derive(Component, ExtractComponent, Clone, Copy, PartialEq, ShaderType, Debug)]
 #[extract_app(RenderApp)]
 pub struct DisplayGamma {
@@ -98,8 +99,8 @@ impl Plugin for DisplayGammaPlugin {
     }
 }
 
-/// The ramp on the game's camera, while the gamma is not 1: what `D3DGraphicsDriver::SetGammaRamp` (0x00869C30) hands
-/// the device, which keeps it on the whole presented picture until it is set again; with no camera (no device) nothing.
+/// Keeps [`DisplayGamma`] synced on every game camera (`PathCamera`): applies the `SetGammaRamp` (0x00869C30) curve
+/// when gamma != 1, runs final-stage TPDF dithering in SDR, and bounds HDR headroom when HDR output is active.
 pub fn give_cameras_the_ramp(
     option: Res<GammaOption>,
     output: Res<HdrOutputState>,
@@ -111,21 +112,15 @@ pub fn give_cameras_the_ramp(
         return;
     }
     let ramp = (option.0 - 1.0).abs() > 1e-6 && option.0 > 0.0;
-    let want = (ramp || output.is_active()).then(|| DisplayGamma {
+    let want = DisplayGamma {
         peak: output.effective_peak(),
         reference_white: output.sdr_reference_white(),
         hdr: u32::from(output.is_active()),
         ..DisplayGamma::of_gamma(if ramp { option.0 } else { 1.0 })
-    });
+    };
     for (camera, have) in &cameras {
-        match (want, have.copied()) {
-            (Some(want), have) if have != Some(want) => {
-                commands.entity(camera).insert(want);
-            }
-            (None, Some(_)) => {
-                commands.entity(camera).remove::<DisplayGamma>();
-            }
-            _ => {}
+        if have.copied() != Some(want) {
+            commands.entity(camera).insert(want);
         }
     }
 }
@@ -136,7 +131,7 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use paragon_core::app::screenshot::gamma_of_slider;
 
-    /// The ramp on the game's camera after a frame; none where the picture is left as it is.
+    /// The display pass on the game's camera after a frame.
     fn ramp_after_a_frame(app: &mut App, camera: Entity) -> Option<DisplayGamma> {
         app.update();
         app.world().get::<DisplayGamma>(camera).copied()
@@ -144,16 +139,19 @@ mod tests {
 
     /// `EclipseGame::Update` (0x00412EE5 to 0x00412F1B): a changed gamma option is applied in the frame, with
     /// brightness 0 and contrast 0 the ramp being the power 1 / `GetGamma` (0x005DDB00) alone, and each later change is
-    /// applied in its turn; the gamma 1 of the default slider is the identity ramp, the picture as it is.
+    /// applied in its turn; at gamma 1, the pass stays active for SDR TPDF dithering with `apply_ramp == 0`.
     #[test]
-    fn a_changed_gamma_option_is_applied_in_the_frame_and_gamma_one_leaves_the_picture() {
+    fn a_changed_gamma_option_is_applied_in_the_frame_and_gamma_one_disables_the_ramp() {
         let mut app = App::new();
         app.init_resource::<GammaOption>()
             .init_resource::<HdrOutputState>()
             .add_systems(Update, give_cameras_the_ramp);
         let camera = app.world_mut().spawn(PathCamera).id();
-        // The default: gamma 1, no ramp.
-        assert_eq!(ramp_after_a_frame(&mut app, camera), None);
+        // The default: gamma 1, pass attached for SDR dithering with ramp bypassed.
+        let default_pass = DisplayGamma::of_gamma(1.0);
+        assert_eq!(default_pass.apply_ramp, 0);
+        assert_eq!(default_pass.hdr, 0);
+        assert_eq!(ramp_after_a_frame(&mut app, camera), Some(default_pass));
         // The slider at its top is gamma 3.
         app.world_mut().resource_mut::<GammaOption>().0 = gamma_of_slider(1.0);
         assert_eq!(ramp_after_a_frame(&mut app, camera), Some(DisplayGamma::of_gamma(3.0)));
@@ -162,9 +160,9 @@ mod tests {
         // The slider at its bottom is gamma 0.5.
         app.world_mut().resource_mut::<GammaOption>().0 = gamma_of_slider(0.0);
         assert_eq!(ramp_after_a_frame(&mut app, camera), Some(DisplayGamma::of_gamma(0.5)));
-        // Back at the default the picture is as it is.
+        // Back at the default the ramp turns off while SDR dithering remains active.
         app.world_mut().resource_mut::<GammaOption>().0 = gamma_of_slider(0.5);
-        assert_eq!(ramp_after_a_frame(&mut app, camera), None);
+        assert_eq!(ramp_after_a_frame(&mut app, camera), Some(default_pass));
     }
 
     #[test]
@@ -184,7 +182,7 @@ mod tests {
         assert_eq!((pass.apply_ramp, pass.reference_white, pass.hdr), (1, 2.5, 1));
         app.insert_resource(GammaOption::default());
         app.insert_resource(HdrOutputState::default());
-        assert_eq!(ramp_after_a_frame(&mut app, camera), None);
+        assert_eq!(ramp_after_a_frame(&mut app, camera), Some(DisplayGamma::of_gamma(1.0)));
     }
 
     #[test]
@@ -210,50 +208,101 @@ mod tests {
     }
 
     #[test]
-    fn the_linear_frame_routes_all_three_channels_through_the_uncalibrated_display_ramp() {
+    fn display_pass_interpolates_the_16bit_ramp_and_applies_sdr_tpdf_dithering() {
         use crate::render::shader_validation::{check_constants, link_shader};
 
         let shader = include_str!("shaders/dao_display_gamma.wesl");
         let m = link_shader("dao_display_gamma.wesl", shader, &[]);
         let calls = m.call_list("fragment");
-        assert_eq!(m.call_count("fragment", "shown"), 3);
+        assert!(calls.contains(&"dither_sdr"));
+        assert!(m.calls("dither_sdr", "remap_tpdf"));
+        assert!(m.calls("dither_sdr", "interleaved_gradient_noise"));
+        assert_eq!(m.call_count("fragment", "sample_ramp"), 3);
         let enc = calls.iter().position(|&c| c == "iec_linear_to_srgb").unwrap();
-        let shown_pos = calls.iter().position(|&c| c == "shown").unwrap();
-        let dec = calls.iter().position(|&c| c == "iec_srgb_to_linear").unwrap();
-        assert!(enc < shown_pos && shown_pos < dec);
+        let dither = calls.iter().position(|&c| c == "dither_sdr").unwrap();
+        let last_dec = calls.iter().rposition(|&c| c == "iec_srgb_to_linear").unwrap();
+        assert!(enc < dither && dither < last_dec);
 
-        // 0x0053AC2A..0x0053AC32: one table for R/G/B, reading `ramp[i >> 2][i & 3] >> 8`, clamped at 255.
+        let body_of = |src: &str, name: &str| {
+            crate::render::shader_fn_body(src, name)
+                .split_once('{')
+                .unwrap()
+                .1
+                .to_owned()
+        };
+
+        // Verify exact 16-bit ramp interpolation (no 8-bit truncation or staircase snapping).
+        let entries = apply_brightness_contrast_gamma(2.0);
         let packed = DisplayGamma::of_gamma(2.0)
             .ramp
             .iter()
             .map(|v| format!("vec4u({}u,{}u,{}u,{}u)", v.x, v.y, v.z, v.w))
             .collect::<Vec<_>>()
             .join(",");
-        let shown = crate::render::shader_fn_body(shader, "shown")
-            .split_once('{')
-            .unwrap()
-            .1
-            .replace("gamma.ramp", "ramp")
-            .replace("return ", "let result = ");
-        for byte in [0u32, 64, 128, 255, 300] {
-            let want = f32::from(apply_brightness_contrast_gamma(2.0)[byte.min(255) as usize] >> 8) / 255.0;
+        let entry_expr = |arg: &str| {
+            body_of(shader, "ramp_entry")
+                .replace("gamma.ramp", "ramp")
+                .replace("idx", &format!("idx_{arg}"))
+                .replace("min(i, 255u)", &format!("min({arg}, 255u)"))
+                .replace("return ", &format!("let val_{arg} = "))
+        };
+        let sample_body =
+            body_of(shader, "sample_ramp").replace("return mix(ramp_entry(lo), ramp_entry(hi), fract(scaled));", "");
+        for (srgb, want) in [
+            (0.0_f32, 0.0_f32),
+            (128.0 / 255.0, f32::from(entries[128]) / 65535.0),
+            (
+                128.5 / 255.0,
+                0.5 * (f32::from(entries[128]) + f32::from(entries[129])) / 65535.0,
+            ),
+            (1.0, f32::from(entries[255]) / 65535.0),
+            (1.5, f32::from(entries[255]) / 65535.0),
+        ] {
             check_constants(&format!(
-                "const ramp = array<vec4u, 64>({packed}); const byte = {byte}u; {shown} const_assert abs(result - {want:?}) < 1e-6;"
+                "const ramp = array<vec4u, 64>({packed});
+                 const srgb = {srgb:?};
+                 {sample_body}
+                 {}
+                 {}
+                 const result = mix(val_lo, val_hi, fract(scaled));
+                 const_assert abs(result - {want:?}) < 1e-6;",
+                entry_expr("lo"),
+                entry_expr("hi"),
             ));
         }
-        let common = include_str!("shaders/dao_common.wesl");
-        let enc_body = crate::render::shader_fn_body(common, "iec_linear_to_srgb")
-            .split_once('{')
-            .unwrap()
-            .1
-            .replace("return ", "let srgb = ");
-        let byte_line = crate::render::shader_fn_body(shader, "fragment")
-            .lines()
-            .find(|l| l.trim_start().starts_with("let byte ="))
-            .unwrap()
-            .replace("iec_linear_to_srgb(colour.rgb)", "srgb");
-        check_constants(&format!(
-            "const c = vec3f(0.0, 0.21404114, 1.5); {enc_body} {byte_line} const_assert all(byte == vec3u(0u, 128u, 255u));"
-        ));
+
+        // Verify symmetric TPDF inverse CDF and exact black/white preservation.
+        let remap_body = body_of(shader, "remap_tpdf").replace("return ", "let result = ");
+        for (u, want) in [
+            (0.0_f32, -1.0 / 255.0),
+            (0.125, -0.5 / 255.0),
+            (0.5, 0.0),
+            (0.875, 0.5 / 255.0),
+            (1.0, 1.0 / 255.0),
+        ] {
+            check_constants(&format!(
+                "const u = {u:?}; {remap_body} const_assert abs(result - {want:?}) < 1e-6;"
+            ));
+        }
+        let ign_expr = body_of(include_str!("shaders/dao_common.wesl"), "interleaved_gradient_noise")
+            .replace("return ", "let u = ");
+        let dither_body = body_of(shader, "dither_sdr")
+            .replace(
+                "let d = remap_tpdf(interleaved_gradient_noise(floor(pixel)));",
+                &format!(
+                    "let pixel = floor(in_pixel); {ign_expr} {}",
+                    body_of(shader, "remap_tpdf").replace("return ", "let d = ")
+                ),
+            )
+            .replace("return ", "let out = ");
+        for (input, exact_expected) in [(0.0_f32, Some(0.0_f32)), (1.0_f32, Some(1.0_f32)), (0.5_f32, None)] {
+            let check = match exact_expected {
+                Some(v) => format!("const_assert all(out == vec3f({v:?}));"),
+                None => "const_assert all(abs(out - srgb) <= vec3f(1.0 / 255.0 + 1e-6)) && all(out != srgb);".into(),
+            };
+            check_constants(&format!(
+                "const srgb = vec3f({input:?}); const in_pixel = vec2f(17.5, 42.5); {dither_body} {check}"
+            ));
+        }
     }
 }
