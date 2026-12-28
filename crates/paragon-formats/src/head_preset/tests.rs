@@ -143,11 +143,12 @@ fn what_is_no_preset_is_refused() {
     assert!(from_file(&file).is_none());
 }
 
-/// `compose_head` shall blend part vertices by UV-matched target deltas (disambiguating seam UVs by nearest
-/// position), skip base entries and missing targets, and assemble material vectors, scalar components, and
+/// `compose_head` shall blend part mesh vertices by vanilla's adjacent-duplicate position alignment
+/// (`ObjectNodeMeshBlueprint::ApplyMorph` 0x0057D940), accumulate bone translations under `headBase`
+/// (`ObjectNodeBlueprint::ApplyMorph` 0x00572290), and assemble material vectors, scalar components, floats, and
 /// textures onto their nodes.
 #[test]
-fn compose_head_blends_vertices_and_assembles_materials() {
+fn compose_head_blends_vertices_bones_and_materials() {
     let preset = Preset {
         name: "test_head".to_owned(),
         parts: vec![
@@ -160,10 +161,10 @@ fn compose_head_blends_vertices_and_assembles_materials() {
         ],
         tints: vec!["t1_skn_001".to_owned()],
         models: vec![
-            // Base entry: must be skipped even with a non-zero weight.
+            // Base target (included directly with its own weight, matching vanilla).
             ModelWeight {
                 model: "UH_UHM_BASa_0".to_owned(),
-                weight: -1.0,
+                weight: -0.5,
             },
             // Face target.
             ModelWeight {
@@ -188,7 +189,7 @@ fn compose_head_blends_vertices_and_assembles_materials() {
                 index: 1,
                 value: [1.0, 2.0, 3.0, 4.0],
             },
-            // Negative index ignored.
+            // Negative index ignored for vectors.
             MaterialVector {
                 node: "FaceM1".to_owned(),
                 parameter: "mml_vTintMaskColours".to_owned(),
@@ -210,12 +211,12 @@ fn compose_head_blends_vertices_and_assembles_materials() {
                 index: 5,
                 value: 1.0,
             },
-            // Negative index ignored.
+            // Negative index writes a scalar float parameter (Morph::ApplyMaterialParameters 0x00570B30).
             MaterialValue {
                 node: "HairM1".to_owned(),
-                parameter: "g_vFacialHairWeights".to_owned(),
-                index: -2,
-                value: 5.0,
+                parameter: "mml_fAgeBlendWeight".to_owned(),
+                index: -1,
+                value: 0.5,
             },
         ],
         textures: vec![Texture {
@@ -226,24 +227,79 @@ fn compose_head_blends_vertices_and_assembles_materials() {
     };
 
     let head = compose_head(&preset, |name| match name {
-        // Face part: two vertices share UV (0.5, 0.5) on opposite sides of a seam; third has unmatched UV.
-        "HM_UHM_BASa_0" => Some(MeshVertices {
-            positions: vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [3.0, 4.0, 5.0]],
-            uvs: vec![[0.5, 0.5], [0.5, 0.5], [0.9, 0.9]],
+        // Face part: 3 vertices with 2 unique positions (v0 and v1 repeat at a seam); plus a bone under headBase.
+        "HM_UHM_BASa_0" => Some(MorphModel {
+            nodes: vec![
+                MorphNode {
+                    name: "headBase".to_owned(),
+                    translation: [0.0, 0.0, 1.0],
+                    is_bone: true,
+                    under_head_base: false,
+                    vertices: Vec::new(),
+                },
+                MorphNode {
+                    name: "f_EyeL".to_owned(),
+                    translation: [0.03, 0.05, 0.01],
+                    is_bone: true,
+                    under_head_base: true,
+                    vertices: Vec::new(),
+                },
+                MorphNode {
+                    name: "FaceM1".to_owned(),
+                    vertices: vec![[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0], [10.0, 0.0, 0.0, 1.0]],
+                    ..MorphNode::default()
+                },
+            ],
         }),
-        "uh_uhm_basa_0" => Some(MeshVertices {
-            positions: vec![[10.1, 0.0, 0.0], [0.1, 0.0, 0.0]],
-            uvs: vec![[0.5, 0.5], [0.5, 0.5]],
+        // Target with no seam duplicate on v0 (2 vertices, 2 unique positions): still aligns cleanly with 3-vert base.
+        "UH_UHM_BASa_0" => Some(MorphModel {
+            nodes: vec![
+                MorphNode {
+                    name: "f_EyeL".to_owned(),
+                    translation: [0.03, 0.05, 0.01],
+                    is_bone: true,
+                    under_head_base: true,
+                    vertices: Vec::new(),
+                },
+                MorphNode {
+                    name: "FaceM1".to_owned(),
+                    vertices: vec![[0.1, 0.0, 0.0, 1.0], [10.1, 0.0, 0.0, 1.0]],
+                    ..MorphNode::default()
+                },
+            ],
         }),
-        "UH_NOS_30a_0" => Some(MeshVertices {
-            // +2 in x for the near-0 vertex, +4 in y for the near-10 vertex.
-            positions: vec![[2.1, 0.0, 0.0], [10.1, 4.0, 0.0]],
-            uvs: vec![[0.5, 0.5], [0.5, 0.5]],
+        // Target with extra seam duplicate on v1 (3 vertices, 2 unique positions) and a moved f_EyeL bone.
+        "UH_NOS_30a_0" => Some(MorphModel {
+            nodes: vec![
+                MorphNode {
+                    name: "f_EyeL".to_owned(),
+                    translation: [0.05, 0.07, 0.01],
+                    is_bone: true,
+                    under_head_base: true,
+                    vertices: Vec::new(),
+                },
+                MorphNode {
+                    name: "FaceM1".to_owned(),
+                    vertices: vec![[2.1, 0.0, 0.0, 1.0], [10.1, 4.0, 0.0, 1.0], [10.1, 4.0, 0.0, 1.0]],
+                    ..MorphNode::default()
+                },
+            ],
         }),
-        // Eyes part present, but base missing -> part vertices kept unmoved.
-        "HM_UEM_BASa_0" => Some(MeshVertices {
-            positions: vec![[1.0, 2.0, 3.0]],
-            uvs: vec![[0.0, 0.0]],
+        // Eyes part: 3 vertices with 2 unique positions (v0 and v1 repeat at a seam).
+        "HM_UEM_BASa_0" => Some(MorphModel {
+            nodes: vec![MorphNode {
+                name: "EyesM1".to_owned(),
+                vertices: vec![[1.0, 2.0, 3.0, 1.0], [1.0, 2.0, 3.0, 1.0], [-1.0, 2.0, 3.0, 1.0]],
+                ..MorphNode::default()
+            }],
+        }),
+        // Eyes target: 2 vertices (2 unique positions) -> aligns with all 3 base vertices including seam pair.
+        "UE_EYE_01a_0" => Some(MorphModel {
+            nodes: vec![MorphNode {
+                name: "EyesM1".to_owned(),
+                vertices: vec![[2.0, 5.0, 3.0, 1.0], [-2.0, 5.0, 3.0, 1.0]],
+                ..MorphNode::default()
+            }],
         }),
         _ => None,
     });
@@ -251,49 +307,96 @@ fn compose_head_blends_vertices_and_assembles_materials() {
     assert_eq!(head.name, "test_head");
     assert_eq!(head.parts, preset.parts);
     assert_eq!(head.tints, preset.tints);
-    assert_eq!(head.nodes.len(), 4);
-    assert_eq!(head.nodes[0].name, "FaceM1");
-    assert_eq!(head.nodes[1].name, "EyesM1");
-    assert_eq!(head.nodes[2].name, "LashesM1");
-    assert_eq!(head.nodes[3].name, "HairM1");
+
+    let node = |name: &str| head.nodes.iter().find(|n| n.name == name).expect(name);
 
     // FaceM1:
-    // v0: [0,0,0] + 0.5 * ([2.1,0,0] - [0.1,0,0]) = [1, 0, 0, 1]
-    // v1: [10,0,0] + 0.5 * ([10.1,4,0] - [10.1,0,0]) = [10, 2, 0, 1]
-    // v2: UV not in base -> [3, 4, 5, 1]
-    let expected = [[1.0_f32, 0.0, 0.0, 1.0], [10.0, 2.0, 0.0, 1.0], [3.0, 4.0, 5.0, 1.0]];
-    assert_eq!(head.nodes[0].places.len(), expected.len());
-    for (got, want) in head.nodes[0].places.iter().zip(&expected) {
+    // v0, v1 (seam pair): [0,0,0] - 0.5*([0.1,0,0]-[0,0,0]) + 0.5*([2.1,0,0]-[0,0,0]) = [1, 0, 0, 1]
+    // v2:                 [10,0,0] - 0.5*([10.1,0,0]-[10,0,0]) + 0.5*([10.1,4,0]-[10,0,0]) = [10, 2, 0, 1]
+    let face = node("FaceM1");
+    let expected = [[1.0_f32, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0], [10.0, 2.0, 0.0, 1.0]];
+    assert_eq!(face.places.len(), expected.len());
+    for (got, want) in face.places.iter().zip(&expected) {
         for (g, w) in got.iter().zip(want) {
             assert!((g - w).abs() < 1e-6, "got {got:?}, expected {want:?}");
         }
     }
-    // EyesM1: base missing -> part positions kept.
-    assert_eq!(head.nodes[1].places, [[1.0, 2.0, 3.0, 1.0]]);
-    // LashesM1: empty part -> empty places.
-    assert!(head.nodes[2].places.is_empty());
+
+    // EyesM1: moved by 1.0 * (target - base) across both seam copies and the second unique vertex.
+    assert_eq!(
+        node("EyesM1").places,
+        [[2.0, 5.0, 3.0, 1.0], [2.0, 5.0, 3.0, 1.0], [-2.0, 5.0, 3.0, 1.0]]
+    );
+
+    // f_EyeL bone under headBase: 0.5 * ([0.05,0.07,0.01] - [0.03,0.05,0.01]) = [0.01, 0.01, 0.0].
+    let eye_bone = node("f_EyeL");
+    for (g, w) in eye_bone.position.iter().zip([0.01_f32, 0.01, 0.0]) {
+        assert!((g - w).abs() < 1e-6, "got {g}, expected {w}");
+    }
+    // headBase itself is NOT morphed (`apply == false`).
+    assert!(head.nodes.iter().all(|n| n.name != "headBase"));
 
     // Materials on FaceM1: vector 0 zero-padded, vector 1 has component 2 overwritten to 99.0.
     assert_eq!(
-        head.nodes[0].vectors,
+        face.vectors,
         [morph::VectorParameter {
             name: "mml_vTintMaskColours".to_owned(),
             values: vec![[0.0; 4], [1.0, 2.0, 99.0, 4.0]],
         }]
     );
     assert_eq!(
-        head.nodes[0].textures,
+        face.textures,
         [morph::TextureParameter {
             name: "mml_tDiffuse".to_owned(),
             texture: "uh_hed_masa_0d".to_owned(),
         }]
     );
-    // Materials on HairM1: index 5 -> vector 1, component 1.
+    // Materials on HairM1: index 5 -> vector 1, component 1; index -1 -> scalar float parameter.
+    let hair = node("HairM1");
     assert_eq!(
-        head.nodes[3].vectors,
+        hair.vectors,
         [morph::VectorParameter {
             name: "g_vFacialHairWeights".to_owned(),
             values: vec![[0.0; 4], [0.0, 1.0, 0.0, 0.0]],
         }]
     );
+    assert_eq!(
+        hair.floats,
+        [morph::FloatParameter {
+            name: "mml_fAgeBlendWeight".to_owned(),
+            value: 0.5,
+        }]
+    );
+}
+
+/// Targets whose unique position count does not match the base mesh node are ignored
+/// (`ObjectNodeMeshBlueprint::ApplyMorph` 0x0057D940).
+#[test]
+fn target_with_mismatched_unique_vertex_count_is_skipped() {
+    let preset = Preset {
+        parts: vec!["HM_UEM_BASa_0".to_owned()],
+        models: vec![ModelWeight {
+            model: "BAD_TARGET".to_owned(),
+            weight: 1.0,
+        }],
+        ..Preset::default()
+    };
+    let head = compose_head(&preset, |name| match name {
+        "HM_UEM_BASa_0" => Some(MorphModel {
+            nodes: vec![MorphNode {
+                name: "EyesM1".to_owned(),
+                vertices: vec![[0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]],
+                ..MorphNode::default()
+            }],
+        }),
+        "BAD_TARGET" => Some(MorphModel {
+            nodes: vec![MorphNode {
+                name: "EyesM1".to_owned(),
+                vertices: vec![[9.0, 9.0, 9.0, 1.0]],
+                ..MorphNode::default()
+            }],
+        }),
+        _ => None,
+    });
+    assert!(head.nodes.iter().all(|n| n.places.is_empty()));
 }

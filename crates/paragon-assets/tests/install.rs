@@ -107,6 +107,51 @@ fn a_made_head_written_as_a_morph_file_reads_back_the_same() {
 }
 
 #[test]
+fn composed_mops_match_shipped_eye_positions_and_produce_face_bones() {
+    let Some(index) = index() else { return };
+
+    let eye_center = |pts: &[[f32; 4]], positive: bool| -> [f32; 3] {
+        let mut low = [f32::MAX; 3];
+        let mut high = [f32::MIN; 3];
+        for p in pts.iter().filter(|p| (p[0] > 0.0) == positive) {
+            for i in 0..3 {
+                low[i] = low[i].min(p[i]);
+                high[i] = high[i].max(p[i]);
+            }
+        }
+        std::array::from_fn(|i| 0.5 * (low[i] + high[i]))
+    };
+
+    // One shipped `.mop`/`.mor` pair per race and gender: EyesM1 matches the shipped `.mor` to within 0.01 mm,
+    // and bone offsets under `headBase` are populated.
+    for stem in [
+        "hm_pcc_b02",
+        "hf_pcc_b02",
+        "em_pcc_b02",
+        "ef_pcc_b02",
+        "dm_pcc_b03",
+        "df_pcc_b02",
+    ] {
+        let made =
+            paragon_assets::Morph::compose(index, &index.read(&format!("{stem}.mop")).expect("mop")).expect("compose");
+        let want = paragon_assets::Morph::parse(&index.read(&format!("{stem}.mor")).expect("mor")).expect("parse");
+
+        let (_, made_eyes) = made.meshes.iter().find(|(n, _)| n == "EyesM1").expect("made EyesM1");
+        let (_, want_eyes) = want.meshes.iter().find(|(n, _)| n == "EyesM1").expect("want EyesM1");
+        for positive in [false, true] {
+            let cm = eye_center(made_eyes, positive);
+            let cw = eye_center(want_eyes, positive);
+            let err_mm = ((cm[0] - cw[0]).powi(2) + (cm[1] - cw[1]).powi(2) + (cm[2] - cw[2]).powi(2)).sqrt() * 1000.0;
+            assert!(
+                err_mm < 0.01,
+                "{stem} EyesM1 (positive={positive}) off by {err_mm:.5} mm: made={cm:?}, want={cw:?}"
+            );
+        }
+        assert!(!made.bones.is_empty(), "{stem} expected headBase bone offsets");
+    }
+}
+
+#[test]
 fn a_swords_weapon_trail() {
     let Some(index) = index() else { return };
 

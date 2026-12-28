@@ -2,8 +2,9 @@
 //! and no bones, only morph target weights over the head's base models, material values, and the parts and tint files
 //! a morph ([`crate::morph`]) also names. [`compose_head`] blends a preset into a [`morph::Morph`].
 //!
-//! Sources: the game's 84 `.mop` files (`face.erf`, `chargen.rim`); DAOLib's reading (`src/dao/core/HeadPreset.h`,
-//! `HeadPreset.cpp`), whose fields, labels, UV-matching blend and material layout this follows.
+//! Sources: the game's 84 `.mop` files (`face.erf`, `chargen.rim`); `DAOrigins.exe` (`Object::AddMorphTargets`
+//! `0x0054EE40`, `ObjectNodeBlueprint::ApplyMorph` `0x00572290`, `ObjectNodeMeshBlueprint::ApplyMorph` `0x0057D940`,
+//! `Morph::ApplyMaterialParameters` `0x00570B30`).
 //!
 //! # The file
 //!
@@ -107,13 +108,26 @@ pub struct Preset {
     pub textures: Vec<Texture>,
 }
 
-/// A head mesh's vertices as [`compose_head`] matches them: each one's position and texture coordinate, in its
-/// chunk's order.
+/// One node of a head part or morph target model (`.mmh` + `.msh`), as [`compose_head`] walks it.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct MeshVertices {
-    pub positions: Vec<[f32; 3]>,
-    /// As many as `positions`.
-    pub uvs: Vec<[f32; 2]>,
+pub struct MorphNode {
+    /// Node name (`MMHName`, e.g. `"FaceM1"`, `"EyesM1"`, `"LashesM1"`, `"f_EyeL"`).
+    pub name: String,
+    /// Rest translation from parent (`trsl`).
+    pub translation: [f32; 3],
+    /// Whether this node is a skeleton bone (`MMHBoneIndex >= 0`).
+    pub is_bone: bool,
+    /// Whether this node is a strict descendant of `"headBase"` (`Object::AddMorphTargets` `0x0054EE40`).
+    pub under_head_base: bool,
+    /// Vertex positions (`[x, y, z, w]`) of this mesh node's chunk when it has a material, empty otherwise.
+    pub vertices: Vec<[f32; 4]>,
+}
+
+/// A head part or morph target model's nodes in breadth-first order (matching `ObjectBlueprint::FindNodeByName`
+/// `0x00567BE0`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MorphModel {
+    pub nodes: Vec<MorphNode>,
 }
 
 impl Preset {

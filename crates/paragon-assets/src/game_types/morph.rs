@@ -35,8 +35,9 @@ impl Morph {
         Ok(Self::from_parsed(parsed))
     }
 
-    /// The head a preset (`.mop`) makes (core's preset::ComposeHead): its parts, tints and the
-    /// face's, eyes' and lashes' vertices blended from its morph targets; no bones.
+    /// The head a preset (`.mop`) makes (`Object::AddMorphTargets` `0x0054EE40`): its parts, tints, mesh vertices
+    /// (`ObjectNodeMeshBlueprint::ApplyMorph` `0x0057D940`), and face bone offsets under `headBase`
+    /// (`ObjectNodeBlueprint::ApplyMorph` `0x00572290`).
     pub fn compose(index: &Index, preset: &[u8]) -> Result<Self> {
         let parsed = head_preset::read(preset).map_err(|e| Error(format!("not a head preset: {e}")))?;
         Ok(Self::from_parsed(compose_with_index(index, &parsed)))
@@ -82,32 +83,22 @@ impl Morph {
     }
 }
 
-fn head_mesh_of(index: &Index, model_name: &str) -> Option<head_preset::MeshVertices> {
+fn head_model_of(index: &Index, model_name: &str) -> Option<head_preset::MorphModel> {
     let mmh_bytes = index.read(&format!("{model_name}.mmh")).ok()?;
     let hierarchy = model::read(&mmh_bytes).ok()?;
-    let mut mesh_name = hierarchy.mesh_file;
-    if !mesh_name.contains('.') {
-        mesh_name.push_str(".msh");
-    }
-    let msh_bytes = index.read(&mesh_name).ok()?;
-    let msh = mesh::read(&msh_bytes).ok()?;
-    let chunk = msh.chunks.first()?;
-    let pos_decl = chunk.find(mesh::Usage::Position, 0)?;
-    let uv_decl = chunk.find(mesh::Usage::TexCoord, 0)?;
-    let positions: Vec<[f32; 3]> = chunk
-        .floats(pos_decl)?
-        .into_iter()
-        .map(|p| [p[0], p[1], p[2]])
-        .collect();
-    let uvs: Vec<[f32; 2]> = chunk.floats(uv_decl)?.into_iter().map(|t| [t[0], t[1]]).collect();
-    if uvs.len() != positions.len() {
-        return None;
-    }
-    Some(head_preset::MeshVertices { positions, uvs })
+    Some(head_preset::MorphModel::from_hierarchy(&hierarchy, |mesh_name| {
+        let with_ext = if mesh_name.contains('.') {
+            Cow::Borrowed(mesh_name)
+        } else {
+            Cow::Owned(format!("{mesh_name}.msh"))
+        };
+        let msh_bytes = index.read(&with_ext).ok()?;
+        mesh::read(&msh_bytes).ok()
+    }))
 }
 
 fn compose_with_index(index: &Index, preset: &head_preset::Preset) -> morph::Morph {
-    head_preset::compose_head(preset, |model_name| head_mesh_of(index, model_name))
+    head_preset::compose_head(preset, |model_name| head_model_of(index, model_name))
 }
 
 /// Writes a [`morph::Morph`] as a standalone GFF4 `"MORP"` file matching DAOLib's `morph::Write`.
