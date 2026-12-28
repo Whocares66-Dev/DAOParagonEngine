@@ -11,9 +11,11 @@
 //!
 //! Improvement over vanilla (`-enabledeveloperconsole`): toggled live in-game from the Debug
 //! options section without a launch flag, with a visible translucent Dragon Age parchment-gold
-//! overlay positioned below the top HUD icon bar, output log, Up/Down command history, shell-style
-//! autocomplete, clipboard support, and Wiki/Maximize/Close controls instead of vanilla's invisible
+//! overlay positioned below the top HUD icon bar, output log, command history, shell-style
+//! autocomplete, terminal line editing (`line`), clipboard support, and Wiki/Maximize/Close controls instead of vanilla's invisible
 //! input line.
+
+mod line;
 
 use std::collections::VecDeque;
 
@@ -26,6 +28,7 @@ use paragon_core::input::InputState;
 use paragon_core::input::tables::Group;
 use paragon_plugin::ui::{BlocksWorldPointer, ModInteractive};
 
+use self::line::{InputLine, Motion};
 use super::stats_overlay::{
     BASE_BODY_SIZE, BASE_DIVIDER_BOTTOM, BASE_DIVIDER_TOP, BASE_PAD_X, BASE_PAD_Y, BASE_RADIUS, BASE_TITLE_SIZE,
     CARD_BG, CARD_BORDER, DIVIDER_COLOR, FONT_FILE, OVERLAY_CAMERA_ORDER, OVERLAY_Z_INDEX, TEXT_GOLD,
@@ -37,13 +40,8 @@ use crate::world::level::Install;
 /// Wiki reference for Dragon Age: Origins console commands.
 pub const CONSOLE_WIKI_URL: &str = "https://dragonage.fandom.com/wiki/Console_(Origins)#Console_commands";
 
-/// Sorted list of built-in console commands (`(name, appends_space_on_tab)`).
-const BUILTIN_COMMANDS: &[(&str, bool)] = &[
-    ("addrecipe", true),
-    ("clear", false),
-    ("refreshmoduleresources", false),
-    ("runscript", true),
-];
+/// Sorted list of built-in console commands.
+const BUILTIN_COMMANDS: &[&str] = &["addrecipe", "clear", "refreshmoduleresources", "runscript"];
 
 /// Maximum number of command history entries retained for Up/Down recall.
 const MAX_HISTORY: usize = 64;
@@ -51,8 +49,6 @@ const MAX_HISTORY: usize = 64;
 const MAX_LOG_BUFFER: usize = 128;
 /// Number of log lines shown in compact (non-maximized) mode.
 const COMPACT_LOG_LINES: usize = 10;
-/// Maximum input buffer length in characters.
-const MAX_INPUT_CHARS: usize = 256;
 /// Maximum number of ambiguous Tab-completion candidates printed at once.
 const MAX_TAB_OPTIONS_SHOWN: usize = 60;
 /// Soft character width used to wrap multi-column Tab-completion listings.
@@ -65,6 +61,8 @@ const CONSOLE_Z_INDEX: i32 = OVERLAY_Z_INDEX + 1;
 
 const TEXT_GHOST: Color = Color::srgba(0.875, 0.808, 0.608, 0.36);
 const TEXT_PROMPT: Color = Color::srgb(0.96, 0.91, 0.74);
+const TEXT_UNDER_CURSOR: Color = Color::srgb(0.10, 0.08, 0.06);
+const SELECTION_BG: Color = Color::srgba(0.71, 0.61, 0.39, 0.5);
 const TEXT_LINK: Color = Color::srgb(0.92, 0.78, 0.44);
 const TEXT_LINK_HOVER: Color = Color::srgb(1.0, 0.91, 0.65);
 const BTN_BG: Color = Color::srgba(0.14, 0.11, 0.08, 0.45);
@@ -81,8 +79,6 @@ const BASE_MARGIN_BOTTOM_MAX: f32 = 122.0;
 const BASE_MAX_WIDTH: f32 = 860.0;
 const BASE_BODY_LINE_HEIGHT: f32 = 1.35;
 const BASE_PROMPT_SIZE: f32 = 15.0;
-const BASE_CURSOR_WIDTH: f32 = 8.0;
-const BASE_CURSOR_HEIGHT: f32 = 15.0;
 const BASE_PROMPT_TOP: f32 = 6.0;
 const BASE_BTN_SIZE: f32 = 13.0;
 const BASE_BTN_PAD_X: f32 = 8.0;
@@ -101,7 +97,7 @@ pub struct DeveloperConsoleState {
     open: bool,
     maximized: bool,
     suppress_gui_keys: bool,
-    input: String,
+    input: InputLine,
     history: Vec<String>,
     history_index: Option<usize>,
     draft: String,
@@ -128,10 +124,7 @@ pub struct DeveloperConsoleState {
     close_text: Option<Entity>,
     divider: Option<Entity>,
     log_text: Option<Entity>,
-    prompt_row: Option<Entity>,
     prompt_text: Option<Entity>,
-    cursor: Option<Entity>,
-    ghost_text: Option<Entity>,
     applied_scale: f32,
     applied_maximized: bool,
 }
@@ -205,14 +198,14 @@ impl DeveloperConsoleState {
         }
         let next = match self.history_index {
             None => {
-                self.draft = self.input.clone();
+                self.draft = self.input.text().to_owned();
                 self.history.len() - 1
             }
             Some(0) => 0,
             Some(i) => i - 1,
         };
         self.history_index = Some(next);
-        self.input = self.history[next].clone();
+        self.input.set(self.history[next].clone());
     }
 
     fn history_down(&mut self) {
@@ -221,11 +214,11 @@ impl DeveloperConsoleState {
         };
         if idx + 1 >= self.history.len() {
             self.history_index = None;
-            self.input = std::mem::take(&mut self.draft);
+            self.input.set(std::mem::take(&mut self.draft));
         } else {
             let next = idx + 1;
             self.history_index = Some(next);
-            self.input = self.history[next].clone();
+            self.input.set(self.history[next].clone());
         }
     }
 
@@ -236,73 +229,60 @@ impl DeveloperConsoleState {
 
     fn paste_from_clipboard(&mut self) {
         let text = clipboard::get().unwrap_or_else(|| self.clipboard.clone());
-        append_sanitized(&mut self.input, &text);
+        self.edit(|line| line.insert(&text));
+    }
+
+    /// Changes the input line, which leaves the history entry it was recalled from.
+    fn edit(&mut self, change: impl FnOnce(&mut InputLine)) {
+        change(&mut self.input);
         self.history_index = None;
     }
 
-    /// Computes the inline ghost suffix shown in faint text after the cursor for the current input.
-    fn ghost_suffix(&self) -> String {
-        let Some(plan) = analyze_completion(&self.input, &self.script_names) else {
-            return String::new();
-        };
-        if plan.prefix.is_empty() {
-            return String::new();
+    /// The first match for the word being typed at the line's end, from where the word starts.
+    fn suggestion(&self) -> Option<(usize, &str)> {
+        if !self.input.at_end() {
+            return None;
         }
-        let Some(&first) = plan.matches.first() else {
-            return String::new();
-        };
-        let suffix = first.get(plan.prefix.len()..).unwrap_or("");
-        if suffix.is_empty() {
-            if plan.matches.len() == 1 && plan.trailing_space {
-                return " ".to_owned();
-            }
-            return String::new();
-        }
-        if plan.matches.len() == 1 && plan.trailing_space {
-            format!("{suffix} ")
-        } else {
-            suffix.to_owned()
-        }
+        let plan = analyze_completion(self.input.text(), &self.script_names)?;
+        let first = *plan.matches.first()?;
+        (!plan.prefix.is_empty()).then_some((plan.token_start, first))
     }
 
-    /// Accepts the currently displayed inline ghost suggestion (`ArrowRight`).
+    /// The rest of the suggestion, shown in faint text at the cursor.
+    fn ghost_suffix(&self) -> &str {
+        self.suggestion()
+            .and_then(|(start, first)| first.get(self.input.text().len() - start..))
+            .unwrap_or("")
+    }
+
+    /// Accepts the suggestion (`ArrowRight` at the line's end).
     fn accept_ghost(&mut self) {
-        let suffix = self.ghost_suffix();
-        if !suffix.is_empty() {
-            append_sanitized(&mut self.input, &suffix);
-            self.history_index = None;
+        if let Some((start, first)) = self.suggestion() {
+            let first = first.to_owned();
+            self.edit(|line| line.complete(start, &first));
         }
     }
 
-    /// Performs shell-style `Tab` completion: completes a unique match, or extends to the longest
-    /// common prefix and prints all matching options into the console log when ambiguous.
+    /// Performs shell-style `Tab` completion of the word before the cursor: completes a unique match, or extends to
+    /// the longest common prefix and prints all matching options into the console log when ambiguous.
     fn tab_complete(&mut self) {
-        let Some(plan) = analyze_completion(&self.input, &self.script_names) else {
+        let Some(plan) = analyze_completion(self.input.before_cursor(), &self.script_names) else {
             return;
         };
-        match plan.matches.len() {
-            0 => {}
-            1 => {
-                let chosen = plan.matches[0].to_owned();
-                let mut completed = String::with_capacity(plan.token_start + chosen.len() + 1);
-                completed.push_str(&self.input[..plan.token_start]);
-                completed.push_str(&chosen);
-                if plan.trailing_space {
-                    completed.push(' ');
-                }
-                self.input = completed;
-                self.history_index = None;
+        let start = plan.token_start;
+        match plan.matches.as_slice() {
+            [] => {}
+            [only] => {
+                let only = (*only).to_owned();
+                self.edit(|line| line.complete(start, &only));
             }
-            count => {
-                let lcp = longest_common_prefix(&plan.matches);
+            matches => {
+                let count = matches.len();
+                let lines = format_completion_options(matches, MAX_TAB_OPTIONS_SHOWN, TAB_WRAP_WIDTH);
+                let lcp = longest_common_prefix(matches);
                 if lcp.len() > plan.prefix.len() {
-                    let mut extended = String::with_capacity(plan.token_start + lcp.len());
-                    extended.push_str(&self.input[..plan.token_start]);
-                    extended.push_str(&lcp);
-                    self.input = extended;
-                    self.history_index = None;
+                    self.edit(|line| line.replace_before_cursor(start, &lcp));
                 }
-                let lines = format_completion_options(&plan.matches, MAX_TAB_OPTIONS_SHOWN, TAB_WRAP_WIDTH);
                 for line in lines {
                     self.push_log(line);
                 }
@@ -339,7 +319,6 @@ struct CompletionPlan<'a> {
     token_start: usize,
     prefix: String,
     matches: Vec<&'a str>,
-    trailing_space: bool,
 }
 
 fn analyze_completion<'a>(input: &str, script_names: &'a [String]) -> Option<CompletionPlan<'a>> {
@@ -373,24 +352,19 @@ fn analyze_completion<'a>(input: &str, script_names: &'a [String]) -> Option<Com
             token_start: arg_start,
             prefix,
             matches,
-            trailing_space: false,
         });
     }
 
     let prefix = trimmed.to_ascii_lowercase();
-    let mut matches = Vec::new();
-    let mut trailing_space = false;
-    for &(name, wants_space) in BUILTIN_COMMANDS {
-        if name.starts_with(&prefix) {
-            matches.push(name);
-            trailing_space = wants_space;
-        }
-    }
+    let matches = BUILTIN_COMMANDS
+        .iter()
+        .copied()
+        .filter(|name| name.starts_with(&prefix))
+        .collect();
     Some(CompletionPlan {
         token_start: lead_ws,
         prefix,
         matches,
-        trailing_space,
     })
 }
 
@@ -431,32 +405,6 @@ fn format_completion_options(items: &[&str], limit: usize, max_width: usize) -> 
         lines.push(current);
     }
     lines
-}
-
-/// Appends printable text to `dst`, collapsing line breaks into single spaces and stripping
-/// control characters while respecting [`MAX_INPUT_CHARS`].
-fn append_sanitized(dst: &mut String, text: &str) {
-    let text = text.trim_end_matches(['\r', '\n']);
-    let mut count = dst.chars().count();
-    let mut prev_was_break = false;
-    for ch in text.chars() {
-        if count >= MAX_INPUT_CHARS {
-            break;
-        }
-        if ch == '\r' || ch == '\n' {
-            if !prev_was_break && !dst.is_empty() && !dst.ends_with(' ') {
-                dst.push(' ');
-                count += 1;
-            }
-            prev_was_break = true;
-            continue;
-        }
-        prev_was_break = false;
-        if !ch.is_control() {
-            dst.push(ch);
-            count += 1;
-        }
-    }
 }
 
 /// Installs the interactive developer console overlay and input handler.
@@ -517,11 +465,35 @@ struct ConsoleOverlayLog;
 #[derive(Component)]
 struct ConsoleOverlayPrompt;
 
-#[derive(Component)]
-struct ConsoleOverlayCursor;
+/// A piece of the prompt's text after the `> ` and the line's head, in the order they are drawn.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum PromptSpan {
+    Selected,
+    Cursor,
+    SelectedRest,
+    Tail,
+    Ghost,
+}
 
-#[derive(Component)]
-struct ConsoleOverlayGhost;
+impl PromptSpan {
+    const ALL: [Self; 5] = [
+        Self::Selected,
+        Self::Cursor,
+        Self::SelectedRest,
+        Self::Tail,
+        Self::Ghost,
+    ];
+
+    /// Its text and background colours.
+    fn colors(self) -> (Color, Color) {
+        match self {
+            Self::Selected | Self::SelectedRest => (TEXT_PROMPT, SELECTION_BG),
+            Self::Cursor => (TEXT_UNDER_CURSOR, TEXT_PROMPT),
+            Self::Tail => (TEXT_PROMPT, Color::NONE),
+            Self::Ghost => (TEXT_GHOST, Color::NONE),
+        }
+    }
+}
 
 fn open_console(state: &mut DeveloperConsoleState, input_state: Option<&mut InputState>) {
     state.open = true;
@@ -540,6 +512,90 @@ fn close_console(state: &mut DeveloperConsoleState, input_state: Option<&mut Inp
     state.draft.clear();
     if let Some(input_state) = input_state {
         input_state.modes.pop(Group::Console);
+    }
+}
+
+/// The modifier keys held. Control edits as a terminal does and Command as macOS does; either one copies and pastes.
+#[derive(Clone, Copy, Default)]
+struct Modifiers {
+    control: bool,
+    command: bool,
+    alt: bool,
+    shift: bool,
+}
+
+impl Modifiers {
+    fn read(keyboard: Option<&ButtonInput<KeyCode>>) -> Self {
+        let held = |keys: [KeyCode; 2]| keyboard.is_some_and(|kb| kb.any_pressed(keys));
+        Self {
+            control: held([KeyCode::ControlLeft, KeyCode::ControlRight]),
+            command: held([KeyCode::SuperLeft, KeyCode::SuperRight]),
+            alt: held([KeyCode::AltLeft, KeyCode::AltRight]),
+            shift: held([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
+        }
+    }
+
+    fn shortcut(self) -> bool {
+        self.control || self.command
+    }
+
+    /// The key and modifiers that a terminal's Ctrl shortcut stands for.
+    fn terminal_key(self, key: KeyCode) -> (KeyCode, Self) {
+        if !self.control || self.selects_all(key) {
+            return (key, self);
+        }
+        let plain = Self { control: false, ..self };
+        match key {
+            KeyCode::KeyA => (KeyCode::Home, plain),
+            KeyCode::KeyE => (KeyCode::End, plain),
+            KeyCode::KeyB => (KeyCode::ArrowLeft, plain),
+            KeyCode::KeyF => (KeyCode::ArrowRight, plain),
+            KeyCode::KeyP => (KeyCode::ArrowUp, plain),
+            KeyCode::KeyN => (KeyCode::ArrowDown, plain),
+            KeyCode::KeyH => (KeyCode::Backspace, plain),
+            KeyCode::KeyD => (KeyCode::Delete, plain),
+            KeyCode::KeyW => (KeyCode::Backspace, Self { alt: true, ..plain }),
+            KeyCode::KeyK => (KeyCode::Delete, Self { command: true, ..plain }),
+            _ => (key, self),
+        }
+    }
+
+    /// Whether a movement or deletion takes a whole word.
+    fn by_word(self) -> bool {
+        self.control || self.alt
+    }
+
+    /// Where `key` moves the cursor.
+    fn motion(self, key: KeyCode) -> Option<Motion> {
+        Some(match key {
+            KeyCode::ArrowLeft if self.command => Motion::Start,
+            KeyCode::ArrowRight if self.command => Motion::End,
+            KeyCode::ArrowLeft if self.by_word() => Motion::WordLeft,
+            KeyCode::ArrowRight if self.by_word() => Motion::WordRight,
+            KeyCode::ArrowLeft => Motion::Left,
+            KeyCode::ArrowRight => Motion::Right,
+            KeyCode::Home => Motion::Start,
+            KeyCode::End => Motion::End,
+            _ => return None,
+        })
+    }
+
+    /// What `key` deletes, from the cursor to the motion's place.
+    fn deletion(self, key: KeyCode) -> Option<Motion> {
+        Some(match key {
+            KeyCode::Backspace if self.command => Motion::Start,
+            KeyCode::Backspace if self.by_word() => Motion::WordLeft,
+            KeyCode::Backspace => Motion::Left,
+            KeyCode::Delete if self.command => Motion::End,
+            KeyCode::Delete if self.by_word() => Motion::WordRight,
+            KeyCode::Delete => Motion::Right,
+            _ => return None,
+        })
+    }
+
+    /// Cmd+A, or Ctrl+Shift+A where there is no Command key: Ctrl+A alone is the terminal's start of line.
+    fn selects_all(self, key: KeyCode) -> bool {
+        key == KeyCode::KeyA && (self.command || (self.control && self.shift))
     }
 }
 
@@ -587,14 +643,7 @@ fn handle_console_input(
 
     // Console is open: suppress Scaleform keyboard input for the frame and handle editing/submit/close.
     state.suppress_gui_keys = true;
-    let shortcut_held = keyboard.as_ref().is_some_and(|kb| {
-        kb.any_pressed([
-            KeyCode::ControlLeft,
-            KeyCode::ControlRight,
-            KeyCode::SuperLeft,
-            KeyCode::SuperRight,
-        ])
-    });
+    let held = Modifiers::read(keyboard.as_deref());
 
     let Some(events) = keyboard_events.as_mut() else {
         return;
@@ -604,60 +653,64 @@ fn handle_console_input(
         if !event.state.is_pressed() {
             continue;
         }
-        match event.key_code {
+        let (key, held) = held.terminal_key(event.key_code);
+        match key {
             KeyCode::Escape => {
                 close_console(&mut state, input_state.as_deref_mut(), true);
                 break;
             }
-            KeyCode::Backquote if !event.repeat && !shortcut_held => {
+            KeyCode::Backquote if !event.repeat && !held.shortcut() => {
                 close_console(&mut state, input_state.as_deref_mut(), true);
                 break;
             }
-            KeyCode::Tab if !shortcut_held => {
-                state.tab_complete();
-            }
-            KeyCode::ArrowRight if !shortcut_held => {
-                state.accept_ghost();
-            }
-            KeyCode::KeyC if shortcut_held && !event.repeat => {
-                let text = if state.input.is_empty() {
-                    state.history.last().cloned()
-                } else {
-                    Some(state.input.clone())
+            KeyCode::Tab if !held.shortcut() => state.tab_complete(),
+            KeyCode::KeyC if held.shortcut() && !event.repeat => {
+                let text = match state.input.selected() {
+                    Some(selected) => Some(selected.to_owned()),
+                    None if state.input.text().is_empty() => state.history.last().cloned(),
+                    None => Some(state.input.text().to_owned()),
                 };
                 if let Some(text) = text {
                     state.copy_to_clipboard(&text);
                 }
             }
-            KeyCode::KeyX if shortcut_held && !event.repeat => {
-                if !state.input.is_empty() {
-                    let cut = std::mem::take(&mut state.input);
+            KeyCode::KeyX if held.shortcut() && !event.repeat => {
+                if state.input.selected().is_none() {
+                    state.input.select_all();
+                }
+                if let Some(cut) = state.input.selected().map(str::to_owned) {
                     state.copy_to_clipboard(&cut);
-                    state.history_index = None;
+                    state.edit(|line| line.delete(Motion::Left));
                 }
             }
-            KeyCode::KeyV if shortcut_held => {
-                state.paste_from_clipboard();
-            }
+            KeyCode::KeyV if held.shortcut() => state.paste_from_clipboard(),
             KeyCode::Enter | KeyCode::NumpadEnter => {
-                let line = std::mem::take(&mut state.input);
+                let line = state.input.take();
                 if !line.trim().is_empty() {
                     state.pending_command = Some(line);
                 }
                 state.history_index = None;
                 state.draft.clear();
             }
-            KeyCode::Backspace => {
-                state.input.pop();
-                state.history_index = None;
-            }
             KeyCode::ArrowUp => state.history_up(),
             KeyCode::ArrowDown => state.history_down(),
-            _ if shortcut_held => {}
-            _ => {
-                if let Some(text) = &event.text {
-                    append_sanitized(&mut state.input, text);
-                    state.history_index = None;
+            KeyCode::KeyU if held.control => state.edit(|line| line.set(String::new())),
+            KeyCode::KeyL if held.control => state.log.clear(),
+            key if held.selects_all(key) => state.input.select_all(),
+            key => {
+                if let Some(motion) = held.motion(key) {
+                    let accepts = motion == Motion::Right && !held.shift && state.input.selected().is_none();
+                    if accepts && state.input.at_end() {
+                        state.accept_ghost();
+                    } else {
+                        state.input.move_cursor(motion, held.shift);
+                    }
+                } else if let Some(motion) = held.deletion(key) {
+                    state.edit(|line| line.delete(motion));
+                } else if !held.shortcut()
+                    && let Some(text) = &event.text
+                {
+                    state.edit(|line| line.insert(text));
                 }
             }
         }
@@ -903,10 +956,7 @@ struct SpawnedConsole {
     close_text: Entity,
     divider: Entity,
     log_text: Entity,
-    prompt_row: Entity,
     prompt_text: Entity,
-    cursor: Entity,
-    ghost_text: Entity,
 }
 
 fn spawn_console_overlay(
@@ -926,10 +976,7 @@ fn spawn_console_overlay(
     let mut close_text_entity = Entity::PLACEHOLDER;
     let mut divider_entity = Entity::PLACEHOLDER;
     let mut log_entity = Entity::PLACEHOLDER;
-    let mut prompt_row_entity = Entity::PLACEHOLDER;
     let mut prompt_entity = Entity::PLACEHOLDER;
-    let mut cursor_entity = Entity::PLACEHOLDER;
-    let mut ghost_entity = Entity::PLACEHOLDER;
 
     let camera = commands
         .spawn((
@@ -1107,45 +1154,35 @@ fn spawn_console_overlay(
                         ))
                         .id();
 
-                    prompt_row_entity = card
-                        .spawn((Pickable::IGNORE, prompt_row_node(scale)))
-                        .with_children(|row| {
-                            prompt_entity = row
-                                .spawn((
-                                    ConsoleOverlayPrompt,
+                    let prompt_font = (
+                        TextFont {
+                            font: font_source,
+                            font_size: FontSize::Px((BASE_PROMPT_SIZE * scale).round()),
+                            ..default()
+                        },
+                        LineHeight::RelativeToFont(BASE_BODY_LINE_HEIGHT),
+                    );
+                    prompt_entity = card
+                        .spawn((
+                            ConsoleOverlayPrompt,
+                            Pickable::IGNORE,
+                            prompt_node(scale),
+                            Text::new("> "),
+                            prompt_font.clone(),
+                            TextColor(TEXT_PROMPT),
+                        ))
+                        .with_children(|prompt| {
+                            for span in PromptSpan::ALL {
+                                let (color, background) = span.colors();
+                                prompt.spawn((
+                                    span,
                                     Pickable::IGNORE,
-                                    Text::new("> "),
-                                    TextFont {
-                                        font: font_source.clone(),
-                                        font_size: FontSize::Px((BASE_PROMPT_SIZE * scale).round()),
-                                        ..default()
-                                    },
-                                    LineHeight::RelativeToFont(BASE_BODY_LINE_HEIGHT),
-                                    TextColor(TEXT_PROMPT),
-                                ))
-                                .id();
-                            cursor_entity = row
-                                .spawn((
-                                    ConsoleOverlayCursor,
-                                    Pickable::IGNORE,
-                                    cursor_node(scale),
-                                    BackgroundColor(TEXT_PROMPT),
-                                ))
-                                .id();
-                            ghost_entity = row
-                                .spawn((
-                                    ConsoleOverlayGhost,
-                                    Pickable::IGNORE,
-                                    Text::new(""),
-                                    TextFont {
-                                        font: font_source,
-                                        font_size: FontSize::Px((BASE_PROMPT_SIZE * scale).round()),
-                                        ..default()
-                                    },
-                                    LineHeight::RelativeToFont(BASE_BODY_LINE_HEIGHT),
-                                    TextColor(TEXT_GHOST),
-                                ))
-                                .id();
+                                    TextSpan::default(),
+                                    prompt_font.clone(),
+                                    TextColor(color),
+                                    TextBackgroundColor(background),
+                                ));
+                            }
                         })
                         .id();
                 })
@@ -1166,10 +1203,7 @@ fn spawn_console_overlay(
         close_text: close_text_entity,
         divider: divider_entity,
         log_text: log_entity,
-        prompt_row: prompt_row_entity,
         prompt_text: prompt_entity,
-        cursor: cursor_entity,
-        ghost_text: ghost_entity,
     }
 }
 
@@ -1254,21 +1288,9 @@ fn divider_node(scale: f32) -> Node {
     }
 }
 
-fn prompt_row_node(scale: f32) -> Node {
+fn prompt_node(scale: f32) -> Node {
     Node {
-        display: Display::Flex,
-        flex_direction: FlexDirection::Row,
-        align_items: AlignItems::Center,
         margin: UiRect::top(Val::Px((BASE_PROMPT_TOP * scale).round())),
-        ..default()
-    }
-}
-
-fn cursor_node(scale: f32) -> Node {
-    Node {
-        width: Val::Px((BASE_CURSOR_WIDTH * scale).round().max(2.0)),
-        height: Val::Px((BASE_CURSOR_HEIGHT * scale).round().max(4.0)),
-        margin: UiRect::left(Val::Px((2.0 * scale).round().max(1.0))),
         ..default()
     }
 }
@@ -1323,7 +1345,7 @@ struct ConsoleNodes<'w, 's> {
         (
             Without<ConsoleOverlayLog>,
             Without<ConsoleOverlayPrompt>,
-            Without<ConsoleOverlayGhost>,
+            Without<PromptSpan>,
         ),
     >,
     log_query: Query<
@@ -1333,29 +1355,25 @@ struct ConsoleNodes<'w, 's> {
         (
             With<ConsoleOverlayLog>,
             Without<ConsoleOverlayPrompt>,
-            Without<ConsoleOverlayGhost>,
+            Without<PromptSpan>,
             Without<ConsoleOverlayRoot>,
         ),
     >,
     prompt_query: Query<
         'w,
         's,
-        (&'static mut Text, &'static mut TextFont),
+        (&'static mut Text, &'static mut TextFont, &'static mut Node),
         (
             With<ConsoleOverlayPrompt>,
             Without<ConsoleOverlayLog>,
-            Without<ConsoleOverlayGhost>,
+            Without<PromptSpan>,
         ),
     >,
-    ghost_query: Query<
+    prompt_spans: Query<
         'w,
         's,
-        (&'static mut Text, &'static mut TextFont),
-        (
-            With<ConsoleOverlayGhost>,
-            Without<ConsoleOverlayLog>,
-            Without<ConsoleOverlayPrompt>,
-        ),
+        (&'static PromptSpan, &'static mut TextSpan, &'static mut TextFont),
+        (Without<ConsoleOverlayLog>, Without<ConsoleOverlayPrompt>),
     >,
 }
 
@@ -1402,10 +1420,7 @@ fn update_console_overlay(
         state.close_text = Some(spawned.close_text);
         state.divider = Some(spawned.divider);
         state.log_text = Some(spawned.log_text);
-        state.prompt_row = Some(spawned.prompt_row);
         state.prompt_text = Some(spawned.prompt_text);
-        state.cursor = Some(spawned.cursor);
-        state.ghost_text = Some(spawned.ghost_text);
         state.applied_scale = scale;
         state.applied_maximized = maximized;
         return;
@@ -1459,24 +1474,13 @@ fn update_console_overlay(
                 font.font_size = FontSize::Px((BASE_BODY_SIZE * scale).round());
                 *lnode = log_node(maximized);
             }
-            if let Some(e) = state.prompt_row
-                && let Ok(mut row) = nodes.layout_nodes.get_mut(e)
-            {
-                *row = prompt_row_node(scale);
-            }
-            if let Some(e) = state.cursor
-                && let Ok(mut cursor) = nodes.layout_nodes.get_mut(e)
-            {
-                *cursor = cursor_node(scale);
-            }
             if let Some(prompt_entity) = state.prompt_text
-                && let Ok((_, mut font)) = nodes.prompt_query.get_mut(prompt_entity)
+                && let Ok((_, mut font, mut node)) = nodes.prompt_query.get_mut(prompt_entity)
             {
+                *node = prompt_node(scale);
                 font.font_size = FontSize::Px((BASE_PROMPT_SIZE * scale).round());
             }
-            if let Some(ghost_entity) = state.ghost_text
-                && let Ok((_, mut font)) = nodes.ghost_query.get_mut(ghost_entity)
-            {
+            for (_, _, mut font) in &mut nodes.prompt_spans {
                 font.font_size = FontSize::Px((BASE_PROMPT_SIZE * scale).round());
             }
             state.applied_scale = scale;
@@ -1499,20 +1503,31 @@ fn update_console_overlay(
     }
 
     if let Some(prompt_entity) = state.prompt_text
-        && let Ok((mut text, _)) = nodes.prompt_query.get_mut(prompt_entity)
+        && let Ok((mut text, _, _)) = nodes.prompt_query.get_mut(prompt_entity)
     {
-        let prompt = format!("> {}", state.input);
+        let prompt = format!("> {}", state.input.runs().head);
         if text.0 != prompt {
             text.0 = prompt;
         }
     }
 
-    if let Some(ghost_entity) = state.ghost_text
-        && let Ok((mut text, _)) = nodes.ghost_query.get_mut(ghost_entity)
-    {
-        let ghost = state.ghost_suffix();
-        if text.0 != ghost {
-            text.0 = ghost;
+    // At the line's end the cursor stands on the suggestion's first character, or on a blank without one.
+    let runs = state.input.runs();
+    let mut ghost = state.ghost_suffix().chars();
+    let under_cursor = match runs.under_cursor {
+        "" => ghost.next().unwrap_or(' ').to_string(),
+        character => character.to_owned(),
+    };
+    for (span, mut text, _) in &mut nodes.prompt_spans {
+        let wanted = match span {
+            PromptSpan::Selected => runs.selected,
+            PromptSpan::Cursor => &under_cursor,
+            PromptSpan::SelectedRest => runs.selected_rest,
+            PromptSpan::Tail => runs.tail,
+            PromptSpan::Ghost => ghost.as_str(),
+        };
+        if text.0 != wanted {
+            wanted.clone_into(&mut text.0);
         }
     }
 }
@@ -1735,7 +1750,7 @@ mod tests {
         let state = app.world().resource::<DeveloperConsoleState>();
         assert!(state.is_open());
         assert!(state.suppresses_gui_keys());
-        assert_eq!(state.input, "", "opening tilde must not leak into input buffer");
+        assert_eq!(state.input.text(), "", "opening tilde must not leak into input buffer");
         assert!(app.world().resource::<InputState>().modes.is_pushed(Group::Console));
 
         // Pressing Backquote again closes console and suppresses GUI keys for the closing frame.
@@ -1768,7 +1783,7 @@ mod tests {
         app.update();
 
         let state = app.world().resource::<DeveloperConsoleState>();
-        assert_eq!(state.input, "");
+        assert_eq!(state.input.text(), "");
         assert_eq!(state.history, vec!["addrecipe 17"]);
         assert!(
             state.log.iter().any(|l| l == "> addrecipe 17"),
@@ -1793,10 +1808,13 @@ mod tests {
         // ArrowUp recalls previous command; ArrowDown returns to empty draft.
         app.world_mut().write_message(key_press(KeyCode::ArrowUp, None));
         app.update();
-        assert_eq!(app.world().resource::<DeveloperConsoleState>().input, "addrecipe 17");
+        assert_eq!(
+            app.world().resource::<DeveloperConsoleState>().input.text(),
+            "addrecipe 17"
+        );
         app.world_mut().write_message(key_press(KeyCode::ArrowDown, None));
         app.update();
-        assert_eq!(app.world().resource::<DeveloperConsoleState>().input, "");
+        assert_eq!(app.world().resource::<DeveloperConsoleState>().input.text(), "");
 
         // Escape closes console.
         app.world_mut().write_message(key_press(KeyCode::Escape, None));
@@ -1824,19 +1842,25 @@ mod tests {
         app.world_mut().write_message(KeyMessage::OpenConsole);
         app.update();
 
-        // Command-word ghost + Tab completion: "run" -> ghost "script " -> Tab -> "runscript ".
-        app.world_mut().resource_mut::<DeveloperConsoleState>().input = "run".to_owned();
-        assert_eq!(
-            app.world().resource::<DeveloperConsoleState>().ghost_suffix(),
-            "script "
-        );
+        // Command-word ghost + Tab completion: "run" -> ghost "script" -> Tab -> "runscript ".
+        app.world_mut()
+            .resource_mut::<DeveloperConsoleState>()
+            .input
+            .set("run".to_owned());
+        assert_eq!(app.world().resource::<DeveloperConsoleState>().ghost_suffix(), "script");
         app.world_mut().write_message(key_press(KeyCode::Tab, None));
         app.update();
-        assert_eq!(app.world().resource::<DeveloperConsoleState>().input, "runscript ");
+        assert_eq!(
+            app.world().resource::<DeveloperConsoleState>().input.text(),
+            "runscript "
+        );
 
         // Ambiguous script prefix: "runscript zz" shows faint suffix "_addapproval";
         // Tab extends to longest common prefix "runscript zz_" and lists all matching options.
-        app.world_mut().resource_mut::<DeveloperConsoleState>().input = "runscript zz".to_owned();
+        app.world_mut()
+            .resource_mut::<DeveloperConsoleState>()
+            .input
+            .set("runscript zz".to_owned());
         assert_eq!(
             app.world().resource::<DeveloperConsoleState>().ghost_suffix(),
             "_addapproval"
@@ -1844,7 +1868,7 @@ mod tests {
         app.world_mut().write_message(key_press(KeyCode::Tab, None));
         app.update();
         let state = app.world().resource::<DeveloperConsoleState>();
-        assert_eq!(state.input, "runscript zz_");
+        assert_eq!(state.input.text(), "runscript zz_");
         let joined = state.log.iter().cloned().collect::<Vec<_>>().join(" ");
         for expected in ["zz_addapproval", "zz_addparty", "zz_addxp", "zz_money"] {
             assert!(joined.contains(expected), "missing {expected} in {joined:?}");
@@ -1854,12 +1878,15 @@ mod tests {
         app.world_mut().write_message(key_press(KeyCode::ArrowRight, None));
         app.update();
         assert_eq!(
-            app.world().resource::<DeveloperConsoleState>().input,
-            "runscript zz_addapproval"
+            app.world().resource::<DeveloperConsoleState>().input.text(),
+            "runscript zz_addapproval "
         );
 
-        // Unique script match: "runscript kill" -> Tab -> "runscript killallhostiles".
-        app.world_mut().resource_mut::<DeveloperConsoleState>().input = "runscript kill".to_owned();
+        // Unique script match: "runscript kill" -> Tab -> "runscript killallhostiles ".
+        app.world_mut()
+            .resource_mut::<DeveloperConsoleState>()
+            .input
+            .set("runscript kill".to_owned());
         assert_eq!(
             app.world().resource::<DeveloperConsoleState>().ghost_suffix(),
             "allhostiles"
@@ -1867,8 +1894,8 @@ mod tests {
         app.world_mut().write_message(key_press(KeyCode::Tab, None));
         app.update();
         assert_eq!(
-            app.world().resource::<DeveloperConsoleState>().input,
-            "runscript killallhostiles"
+            app.world().resource::<DeveloperConsoleState>().input.text(),
+            "runscript killallhostiles "
         );
     }
 
@@ -1887,14 +1914,14 @@ mod tests {
         app.world_mut().write_message(key_press(KeyCode::KeyV, Some("v")));
         app.update();
         assert_eq!(
-            app.world().resource::<DeveloperConsoleState>().input,
+            app.world().resource::<DeveloperConsoleState>().input.text(),
             "runscript zz_money 10000"
         );
 
         // Cut via Cmd+X copies to clipboard and clears input.
         app.world_mut().write_message(key_press(KeyCode::KeyX, Some("x")));
         app.update();
-        assert_eq!(app.world().resource::<DeveloperConsoleState>().input, "");
+        assert_eq!(app.world().resource::<DeveloperConsoleState>().input.text(), "");
         assert_eq!(
             app.world().resource::<DeveloperConsoleState>().clipboard,
             "runscript zz_money 10000"
@@ -1910,18 +1937,75 @@ mod tests {
         app.world_mut().write_message(key_press(KeyCode::KeyV, Some("v")));
         app.update();
         assert_eq!(
-            app.world().resource::<DeveloperConsoleState>().input,
+            app.world().resource::<DeveloperConsoleState>().input.text(),
             "runscript zz_money 10000"
         );
 
         // Copy via Ctrl+C updates clipboard without modifying input.
-        app.world_mut().resource_mut::<DeveloperConsoleState>().input = "runscript pc_immortal".to_owned();
+        app.world_mut()
+            .resource_mut::<DeveloperConsoleState>()
+            .input
+            .set("runscript pc_immortal".to_owned());
         app.world_mut().write_message(key_press(KeyCode::KeyC, Some("c")));
         app.update();
         assert_eq!(
             app.world().resource::<DeveloperConsoleState>().clipboard,
             "runscript pc_immortal"
         );
+    }
+
+    /// Presses `key` with `held` down, and answers the line before the cursor and after it.
+    fn press(app: &mut App, held: &[KeyCode], key: KeyCode) -> (String, String) {
+        let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keyboard.reset_all();
+        for &modifier in held {
+            keyboard.press(modifier);
+        }
+        app.world_mut().write_message(key_press(key, Some("x")));
+        app.update();
+        let line = &app.world().resource::<DeveloperConsoleState>().input;
+        let before = line.before_cursor();
+        (before.to_owned(), line.text()[before.len()..].to_owned())
+    }
+
+    #[test]
+    fn terminal_shortcuts_edit_the_line_and_recall_history() {
+        use KeyCode::{
+            ArrowLeft, Backspace, ControlLeft, KeyA, KeyC, KeyE, KeyK, KeyN, KeyP, KeyU, KeyW, ShiftLeft, SuperLeft,
+        };
+        let mut app = console_app();
+        app.world_mut().resource_mut::<DeveloperConsoleConfig>().enabled = true;
+        app.world_mut().write_message(KeyMessage::OpenConsole);
+        app.update();
+        let mut state = app.world_mut().resource_mut::<DeveloperConsoleState>();
+        state.record_history("first");
+        state.record_history("second");
+        state.input.set("runscript additem 5".to_owned());
+        let at = |before: &str, after: &str| (before.to_owned(), after.to_owned());
+
+        assert_eq!(press(&mut app, &[ControlLeft], KeyA), at("", "runscript additem 5"));
+        assert_eq!(press(&mut app, &[ControlLeft], KeyE), at("runscript additem 5", ""));
+        assert_eq!(press(&mut app, &[ControlLeft], KeyP), at("second", ""));
+        assert_eq!(press(&mut app, &[ControlLeft], KeyP), at("first", ""));
+        assert_eq!(press(&mut app, &[ControlLeft], KeyN), at("second", ""));
+        assert_eq!(press(&mut app, &[ControlLeft], KeyN), at("runscript additem 5", ""));
+        assert_eq!(press(&mut app, &[ControlLeft], Backspace), at("runscript additem ", ""));
+        assert_eq!(press(&mut app, &[ControlLeft], KeyW), at("runscript ", ""));
+        assert_eq!(press(&mut app, &[], ArrowLeft), at("runscript", " "));
+        assert_eq!(press(&mut app, &[ControlLeft], KeyK), at("runscript", ""));
+
+        // Shift with a movement selects, and copying takes the selection alone.
+        assert_eq!(press(&mut app, &[ShiftLeft], ArrowLeft), at("runscrip", "t"));
+        press(&mut app, &[ControlLeft], KeyC);
+        assert_eq!(app.world().resource::<DeveloperConsoleState>().clipboard, "t");
+        // Cmd+A and Ctrl+Shift+A select everything, which typing replaces.
+        for held in [&[SuperLeft][..], &[ControlLeft, ShiftLeft]] {
+            press(&mut app, held, KeyA);
+            let line = &app.world().resource::<DeveloperConsoleState>().input;
+            assert_eq!(line.selected(), Some(line.text()));
+            assert_eq!(press(&mut app, &[], KeyA), at("x", ""));
+        }
+        assert_eq!(press(&mut app, &[ControlLeft], KeyU), at("", ""));
     }
 
     #[test]
