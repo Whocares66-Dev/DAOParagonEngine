@@ -48,7 +48,7 @@ pub(crate) const REASON_SHIELD: i32 = 222_427;
 pub(crate) const REASON_DUAL: i32 = 315_522;
 pub(crate) const REASON_TWO_HANDED: i32 = 378_484;
 pub(crate) const REASON_APPEARANCE_GROUP: i32 = 383_166;
-pub(crate) const REASON_MODE: i32 = 311_941;
+pub(crate) const REASON_MODE: i32 = 310_917;
 
 /// Blood Magic, the mode whose being on excuses the cost (0x29CC tested at 0x0071D0CF).
 pub(crate) const BLOOD_MAGIC: i32 = 10_700;

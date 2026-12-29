@@ -291,7 +291,7 @@ fn a_class_bit_refuses_a_class_without_its_own() {
 }
 
 /// When the mode condition is asked, the gate shall immediately pass exactly while Condition_Mode's whole id is
-/// anywhere in the modal list, else refuse with 311941. [ForScript_CanUseConditionedAbility 0x0071C310:
+/// anywhere in the modal list, else refuse with 310917 (0x4BE85). [ForScript_CanUseConditionedAbility 0x0071C310:
 /// HasActiveModalAbility 0x0066DD60 at 0x0071C5F2; VectorContains 0x008663A0: 0x008663E0, 0x008663E4..0x008663E9]
 #[test]
 fn the_mode_condition_needs_the_mode_listed() {
