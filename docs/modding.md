@@ -116,12 +116,11 @@ export_paragon_mod!(MyMod);
 `rust-toolchain.toml` includes the `wasm32-wasip2` target automatically. Build one or all built-in mods:
 
 ```sh
-./tools/build_wasm_mod.sh --all          # macOS / Linux (all mods/* crates)
-./tools/build_wasm_mod.sh mods/photocam  # single mod
-.\tools\build_wasm_mod.ps1 -All          # Windows
+python3 tools/build_wasm_mod.py --all          # all mods/* crates (Windows/macOS/Linux)
+python3 tools/build_wasm_mod.py mods/photocam  # single mod
 ```
 
-This compiles each mod with `cargo build --target wasm32-wasip2 --release` (with `--remap-path-prefix` path scrubbing) and places the resulting `<pkg>.wasm` next to `modinfo.json` (gitignored). `tools/package_macos.sh`, `tools/package_windows.ps1`, `tools/release.sh`, and `tools/release.ps1` invoke this automatically when packaging releases.
+This compiles each mod with `cargo build --target wasm32-wasip2 --release` (with `--remap-path-prefix` path scrubbing) and places the resulting `<pkg>.wasm` next to `modinfo.json` (gitignored). `tools/package.py` and `tools/release.py` invoke this automatically when packaging releases.
 
 ---
 

@@ -11,7 +11,7 @@ native part of the build needs. Arguments go to cargo as they are.
 # $args, not a param block: cargo's own flags (-p, --release) pass through untouched.
 $CargoArgs = if ($args.Count) { $args } else { @('build') }
 # A test run reports every failing test of every binary: cargo's default stops at the first test binary with a failure,
-# so a failure in core hid every result of the app's binary. Every scripted test run (check.ps1, the gate, the agents)
+# so a failure in core hid every result of the app's binary. Every scripted test run (check.py, the gate, the agents)
 # comes through here.
 if ($CargoArgs[0] -eq 'test' -and '--no-fail-fast' -notin $CargoArgs) {
     $CargoArgs = @('test', '--no-fail-fast') + @($CargoArgs | Select-Object -Skip 1)

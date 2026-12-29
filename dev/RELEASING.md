@@ -2,11 +2,11 @@
 
 A release is an annotated git tag `v<version>` on `master` and a GitHub release carrying the platform packages a player installs:
 
-- **macOS:** `dist/DAOParagon-<version>-macos-<arch>.dmg` (+ `.sha256`), containing `DAOParagon.app`, `DAOParagonLauncher.app`, and an `Applications` symlink (`tools/package_macos.sh --release`).
-- **Windows:** `dist/DAOParagon-<version>-windows-x64.zip` (+ `.sha256`), containing `paragon.exe`, `paragon-launcher.exe`, `README.txt`, `VERSION.txt`, and license notices (`tools/package_windows.ps1`).
-- **Linux:** `dist/DAOParagon-<version>-linux-x64.tar.gz` (+ `.sha256`), containing `paragon`, `paragon-launcher`, `mods/`, `README.txt`, `VERSION.txt`, and license notices (`tools/package_linux.sh`).
+- **macOS:** `dist/DAOParagon-<version>-macos-<arch>.dmg` (+ `.sha256`), containing `DAOParagon.app`, `DAOParagonLauncher.app`, and an `Applications` symlink (`python3 tools/package.py`).
+- **Windows:** `dist/DAOParagon-<version>-windows-x64.zip` (+ `.sha256`), containing `paragon.exe`, `paragon-launcher.exe`, `README.txt`, `VERSION.txt`, and license notices (`python tools/package.py`).
+- **Linux:** `dist/DAOParagon-<version>-linux-x64.tar.gz` (+ `.sha256`), containing `paragon`, `paragon-launcher`, `mods/`, `README.txt`, `VERSION.txt`, and license notices (`python3 tools/package.py`).
 
-The process mirrors DAOLib's and DAOElgaraShaders' (`tools/release.sh` on macOS, `tools/release.ps1` on Windows), extended with `--draft` / `--upload-only` so a single tagged release can carry artifacts built on several platforms.
+All three platforms share a single cross-platform Python pipeline (`tools/package.py`, `tools/release.py`, `tools/build_wasm_mod.py`, `tools/check_pii.py`), extended with `--draft` / `--upload-only` so a single tagged release can carry artifacts built on all three platforms.
 
 ## The version
 
@@ -31,18 +31,17 @@ Versions below `1.0.0` (`0.x.y`) are automatically marked `--prerelease` on GitH
   - `mods/` (built-in WASM mods freshly compiled with scrubbed paths alongside `paragon.exe`)
   - `README.txt`, `VERSION.txt`, `LICENSE`, `THIRD-PARTY-NOTICES.md`, and the PhysX, FFmpeg and FidelityFX license notices (packaging stops if one is missing)
 - **Linux (`.tar.gz`):**
-  - `paragon` and `paragon-launcher` (stripped, statically linked PhysX and FFmpeg; they need the player's glibc to be at least that of the system they were built on)
-  - `mods/`, `README.txt`, `VERSION.txt` and `Licenses/`, as on Windows
+  - `paragon` and `paragon-launcher` (stripped, statically linked PhysX, FFmpeg, and FSR 3.1; they need the player's glibc to be at least that of the system they were built on)
+  - `mods/`, `README.txt`, `VERSION.txt` and `Licenses/` (including the PhysX, FFmpeg, and FidelityFX license notices; packaging stops if one is missing)
 - **Zero PII or local machine paths:**
   - Release builds (native binaries and bundled WASM mods) compile with `CARGO_INCREMENTAL=0` and `--remap-path-prefix` scrubbing `CARGO_HOME`, the repo path, and the builder's home directory.
-  - `tools/package_macos.sh` runs `tools/check_pii.sh --artifact` on both `.app` bundles (including bundled `.wasm` mods) and the final `.dmg`.
-  - `tools/package_linux.sh` runs the same check on the staged directory before packing it.
-  - `tools/package_windows.ps1` scans staged executables and bundled `.wasm` mods for the builder's username/home path and aborts if any match is found.
+  - All three platforms run the same `tools/check_pii.py` audit (UTF-8, UTF-16LE, generic user path patterns, symbols/dylibs/xattrs where applicable) on staged bundles/directories **and** on the final release archive (`.dmg`, `.tar.gz`, `.zip`), deleting the archive on failure.
+  - Windows and Linux builds enforce `PARAGON_REQUIRE_FSR3=1`, preflight Vulkan SDK/header prerequisites, and verify the compiled `paragon` binary links Vulkan and includes FSR 3.1 before packaging.
   - Never include `.pdb` files with unscrubbed paths, developer scratch files, `paragon.ini`, saves, or any copyrighted game files.
 
 ## macOS codesigning & Gatekeeper
 
-By default, `tools/package_macos.sh` ad-hoc signs both app bundles (`codesign --force --deep --sign -`). When another user downloads an ad-hoc-signed `.dmg` from GitHub, macOS attaches `com.apple.quarantine` and Gatekeeper blocks first launch until the user allows it via **System Settings → Privacy & Security → Open Anyway** or runs:
+By default, `tools/package.py` ad-hoc signs both app bundles (`codesign --force --deep --sign -`). When another user downloads an ad-hoc-signed `.dmg` from GitHub, macOS attaches `com.apple.quarantine` and Gatekeeper blocks first launch until the user allows it via **System Settings → Privacy & Security → Open Anyway** or runs:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/DAOParagon.app /Applications/DAOParagonLauncher.app
@@ -53,43 +52,44 @@ To produce Apple-signed, notarized builds that open without any Gatekeeper warni
 ```bash
 export MACOS_SIGN_IDENTITY="Developer ID Application: <Name> (<TEAMID>)"
 export MACOS_NOTARY_PROFILE="<keychain-profile-from-notarytool-store-credentials>"
-./tools/package_macos.sh --release
+python3 tools/package.py
 ```
 
-When `MACOS_SIGN_IDENTITY` is set, `package_macos.sh` signs with `--options runtime --timestamp`. When `MACOS_NOTARY_PROFILE` is also set, it submits the `.dmg` to Apple via `xcrun notarytool submit --wait` and staples the notarization ticket with `xcrun stapler staple`.
+When `MACOS_SIGN_IDENTITY` is set, `package.py` signs with `--options runtime --timestamp`. When `MACOS_NOTARY_PROFILE` is also set, it submits the `.dmg` to Apple via `xcrun notarytool submit --wait` and staples the notarization ticket with `xcrun stapler staple`.
 
 ## Steps to cut a release
 
 1. **Prepare on a work branch:**
    - Set `version = "x.y.z"` in root `Cargo.toml` (if changing version).
    - Add a non-empty `## x.y.z` section at the top of `CHANGELOG.md`. That section becomes the GitHub release notes word for word, so avoid relative repository links.
-   - Run full checks (`cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `python3 tools/check_ports.py`, `cargo test --workspace`, `./tools/check_pii.sh --history`).
+   - Run full checks (`cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `python3 tools/check_ports.py`, `cargo test --workspace`, `python3 tools/check_pii.py --history`).
    - Verify the release build in play on macOS, Windows and Linux (launcher + game startup, save load, graphics options, clean quit).
    - Merge to `master`.
 2. **Publishing waits for the user's explicit go-ahead:** preparing a release is not permission to tag or publish it.
 3. **Dry-run first** on the machine cutting the tag:
-   - macOS: `./tools/release.sh --dry-run --draft`
-   - Windows: `.\tools\release.ps1 -DryRun -Draft`
+   ```bash
+   python3 tools/release.py --dry-run --draft
+   ```
 4. **Cut the draft release on the first platform** (example: macOS first):
    ```bash
-   ./tools/release.sh --draft
+   python3 tools/release.py --draft
    ```
    This verifies clean `master`, PII history, `check_ports.py`, tests, builds `dist/DAOParagon-x.y.z-macos-arm64.dmg` (+ `.sha256`), creates annotated tag `vx.y.z`, pushes `master` and `vx.y.z` atomically, and creates a **draft** GitHub release with `CHANGELOG.md`'s `x.y.z` notes and the macOS archive attached.
 5. **Upload the second platform's archive** (example: Windows second):
    ```powershell
    git fetch --tags origin
    git checkout vx.y.z
-   .\tools\release.ps1 -UploadOnly
+   python tools/release.py --upload-only
    ```
    This builds and tests at the exact tagged commit, creates `dist\DAOParagon-x.y.z-windows-x64.zip` (+ `.sha256`), and uploads both files to the existing `vx.y.z` draft release via `gh release upload --clobber`.
 6. **Upload the Linux archive.** Build it on Ubuntu 22.04 x86-64, so that it runs on any distribution with glibc 2.35 or newer. A container will do, on any machine:
    ```bash
    docker run -it --name paragon-linux --platform linux/amd64 ubuntu:22.04
    ```
-   In it, install `git` and [BUILD.md's Linux prerequisites](BUILD.md#linux-setup), then:
+   In it, install `git` and [BUILD.md's Linux prerequisites](BUILD.md#linux-setup) (including `libvulkan-dev` and `glslang-tools` for FSR 3.1; `package.py` enforces both and verifies the built binary links FSR 3.1), then:
    ```bash
    git clone --branch vx.y.z https://github.com/Whocares66-Dev/DAOParagonEngine /paragon
-   /paragon/tools/package_linux.sh
+   python3 /paragon/tools/package.py
    ```
    Then, outside it:
    ```bash

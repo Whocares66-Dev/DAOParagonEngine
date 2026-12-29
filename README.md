@@ -81,20 +81,21 @@ See [dev/BUILD.md](dev/BUILD.md) for prerequisites and build/test details.
 
 ```powershell
 .\tools\build.ps1 build --release -p paragon -p paragon-launcher
+python tools\package.py    # builds dist\DAOParagon-<version>-windows-x64.zip
 ```
 
 **macOS:**
 
 ```bash
 CARGO_INCREMENTAL=0 cargo build --release -p paragon -p paragon-launcher
-./tools/package_macos.sh   # builds DAOParagon.app, DAOParagonLauncher.app, and a .dmg
+python3 tools/package.py   # builds DAOParagon.app, DAOParagonLauncher.app, and dist/DAOParagon-<version>-macos-<arch>.dmg
 ```
 
 **Linux:**
 
 ```bash
 CARGO_INCREMENTAL=0 cargo build --release -p paragon -p paragon-launcher
-./tools/package_linux.sh   # builds a .tar.gz of the game, the launcher and the bundled mods
+python3 tools/package.py   # builds dist/DAOParagon-<version>-linux-<arch>.tar.gz
 ```
 
 ## Legal Disclaimer

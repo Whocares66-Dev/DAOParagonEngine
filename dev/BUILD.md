@@ -83,13 +83,13 @@ Build the engine and launcher in release mode (`CARGO_INCREMENTAL=0` is recommen
 CARGO_INCREMENTAL=0 cargo build --release -p paragon -p paragon-launcher
 ```
 
-To build separate self-contained **`DAOParagon.app`** (launches the game directly) and **`DAOParagonLauncher.app`** (optional configuration app) bundles — both with zero Homebrew runtime dependencies — and a drag-to-Applications **`.dmg`** under `target/macos/`:
+To build separate self-contained **`DAOParagon.app`** (launches the game directly) and **`DAOParagonLauncher.app`** (optional configuration app) bundles — both with zero Homebrew runtime dependencies — and a drag-to-Applications **`.dmg`** under `dist/`:
 
 ```bash
-./tools/package_macos.sh
+python3 tools/package.py
 ```
 
-Pass `--app-only` to build `target/macos/DAOParagon.app` and `target/macos/DAOParagonLauncher.app` without creating the `.dmg`, or `--no-build` to package already-built release binaries.
+Pass `--app-only` to build `dist/DAOParagon.app` and `dist/DAOParagonLauncher.app` without creating the `.dmg`, `--out <dir>` to choose another output folder, or `--no-build` to package already-built release binaries.
 
 ### 4. Run
 
@@ -138,12 +138,12 @@ Paragon runs on Vulkan, under X11 or Wayland.
 Rust through [rustup](https://rustup.rs) (`rust-toolchain.toml` pins the toolchain), and on Debian or Ubuntu:
 
 ```bash
-sudo apt install build-essential cmake ninja-build pkg-config curl default-jre-headless libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+sudo apt install build-essential cmake ninja-build pkg-config curl default-jre-headless libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libvulkan-dev glslang-tools
 ```
 
-CMake must be 3.24 or newer: on Ubuntu 22.04 or Linux Mint 21, install it with `pip install cmake`. On another distribution, install CMake, Ninja, Java, a C++20 compiler and [Bevy's Linux dependencies](https://github.com/bevyengine/bevy/blob/v0.20.0/docs/linux_dependencies.md). PhysX and FFmpeg are fetched and compiled by the first build, as on macOS.
+CMake must be 3.24 or newer: on Ubuntu 22.04 or Linux Mint 21, install it with `pip install cmake`. On another distribution, install CMake, Ninja, Java, a C++20 compiler, Vulkan headers (`libvulkan-dev`), `glslangValidator` (`glslang-tools`), and [Bevy's Linux dependencies](https://github.com/bevyengine/bevy/blob/v0.20.0/docs/linux_dependencies.md). PhysX, FFmpeg, and **AMD FidelityFX Super Resolution 3.1 (FSR 3.1)** (`native/fsr3.cmake`) are fetched and compiled by the first build. Without Vulkan headers or `glslangValidator`, the build still succeeds cleanly with FSR 3.1 omitted.
 
-Playing needs a Vulkan driver (`mesa-vulkan-drivers` for AMD and Intel, NVIDIA's own for NVIDIA) and, under X11, `libxkbcommon-x11-0`. FSR 3.1 is built on Windows only.
+Playing needs a Vulkan driver (`mesa-vulkan-drivers` for AMD and Intel, NVIDIA's own for NVIDIA) and, under X11, `libxkbcommon-x11-0`.
 
 ### 2. Get the Game Files
 
@@ -156,7 +156,7 @@ CARGO_INCREMENTAL=0 cargo build --release -p paragon -p paragon-launcher
 ./target/release/paragon
 ```
 
-`./tools/package_linux.sh` builds both and the bundled mods and packs them into `dist/DAOParagon-<version>-linux-<arch>.tar.gz`; `--no-build` packs what is already built.
+`python3 tools/package.py` builds both and the bundled mods and packs them into `dist/DAOParagon-<version>-linux-<arch>.tar.gz`; `--no-build` packs what is already built.
 
 Paragon's own settings are in `$XDG_DATA_HOME/paragon` (`~/.local/share/paragon`).
 
@@ -199,7 +199,7 @@ The first build compiles PhysX and FFmpeg, then Bevy. It leaves `paragon.exe` an
 ### 5. Check and Test
 
 ```powershell
-.\tools\check.ps1                                                # rustfmt, clippy (a warning is an error), tests, build; -Check fails on formatting instead of rewriting
+python tools/check.py                                            # rustfmt, clippy (a warning is an error), tests, build; --check fails on formatting instead of rewriting
 .\tools\build.ps1 test -p paragon-core                           # the headless game rules (no native build)
 .\tools\build.ps1 test -p paragon-assets                         # install, asset, physics and video tests over the local install
 .\tools\build.ps1 build --release -p paragon --features remote   # with the remote-control server, listening on 127.0.0.1 only when PARAGON_REMOTE=<port> is set
@@ -209,7 +209,7 @@ The first build compiles PhysX and FFmpeg, then Bevy. It leaves `paragon.exe` an
 ### How the Windows Build Is Kept Fast
 
 - The linker is `rust-lld.exe` (`.cargo/config.toml`).
-- `tools\env.ps1`, which `build.ps1` and `check.ps1` load, runs the build at below-normal priority (`PARAGON_BUILD_PRIORITY` names another class) with sixteen compile jobs (`CARGO_BUILD_JOBS`, `CMAKE_BUILD_PARALLEL_LEVEL`), and ends the compilers with the shell that started them (`PARAGON_NO_JOB=1` leaves them).
+- `tools\env.ps1`, which `build.ps1` loads, runs the build at below-normal priority (`PARAGON_BUILD_PRIORITY` names another class) with sixteen compile jobs (`CARGO_BUILD_JOBS`, `CMAKE_BUILD_PARALLEL_LEVEL`), and ends the compilers with the shell that started them (`PARAGON_NO_JOB=1` leaves them).
 - With `sccache` on `PATH`, every dependency is compiled once per machine and shared by all target directories (`SCCACHE_DIR`, by default `C:\project\sccache`; `PARAGON_NO_SCCACHE=1` turns it off, which a build that fails with "The filename or extension is too long (os error 206)" needs; the release scripts set it). It does not cache crates with build scripts, proc macros, or the final binaries. The workspace's own crates compile incrementally in `dev`; `CARGO_INCREMENTAL=0` turns that off.
 - `CARGO_TARGET_DIR` gives a build its own target directory, so concurrent builds do not wait on one lock; `build.ps1` passes it to cargo as `--target-dir`, which keeps `sccache`'s keys shared.
 - The native tree is `build/<target>/native` in the checkout (delete it to configure afresh). PhysX is built once per target and toolchain into `../native-build/physx-<target>-<key>` beside the checkout and shared by every checkout there (`crates/paragon-native/build.rs`).

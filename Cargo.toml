@@ -34,7 +34,7 @@ paragon-types = { path = "crates/paragon-types" }
 paragon-video = { path = "crates/paragon-video" }
 paragon-wasm = { path = "crates/paragon-wasm" }
 
-# Correctness and cost; the checks of taste are left out. tools/check.ps1 fails on any warning.
+# Correctness and cost; the checks of taste are left out. tools/check.py fails on any warning.
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
 missing_debug_implementations = "allow"
