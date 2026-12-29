@@ -18,9 +18,9 @@ pub const PARTY_PICKER_CATEGORIES: [&str; 2] = ["ambient", "vfxamb_combat"];
 /// The project's categories as `CContentRenderer_FMOD::AddCategory` (0x005C4980) keeps them for the renderer (the
 /// category table, each node with its direct children at +0x2C), by lower-case name: each category's parent. Built from
 /// the loaded `audio_categories` project, whatever its tree holds. `EventCategoryI::setPaused` (`fmod_event.dll`
-/// 0x10008D10) pauses the category's own channel group, which was added under its parent's (0x10008555), so a pause
-/// reaches the children (that FMOD Ex's `ChannelGroup::setPaused` holds the groups beneath is inferred, DAOLib
-/// dev/AUDIO.md).
+/// 0x10008D10) pauses the category's own channel group, which was added under its parent's (0x10008555); `fmodex.dll`
+/// `ChannelGroup::setPaused` (`0x10041e97` -> `ChannelGroupI::setPaused` `0x1000a88f..0x1000a8fd`) recurses over every
+/// child channel group (`[edi + 0x28]`), so a pause reaches all descendant categories.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CategoryTree {
     parents: std::collections::HashMap<String, String>,

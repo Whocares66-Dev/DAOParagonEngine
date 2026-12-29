@@ -125,69 +125,97 @@ pub fn millibels_to_gain(mb: i32) -> f32 {
     10f64.powf(f64::from(mb as f32 / 2000.0)) as f32
 }
 
-/// What a reverb effect is built from: the I3DL2 mapping of [`ReverbProps`] onto a pre-delayed feedback delay network
-/// with early taps (INFERRED throughout: FMOD's reverb is closed, the exe only hands it the values).
+/// What a reverb effect is built from: the `fmodex.dll` `FMOD_DSP_SFXREVERB` parameter mapping of [`ReverbProps`]
+/// (`0x100854f0` descriptor clamps, `0x100514bd..0x10051fc5` setters, `0x100570b0` `ASfxDsp::DoReverb`).
 ///
-/// - Levels (I3DL2): the early reflections are `room + reflections` mB and the late reverberation `room + reverb` mB,
-///   both relative to the room level; the wet signal's high frequencies are `room_hf` mB down from it, above
-///   `hf_reference`.
-/// - Decay: a delay line of `d` seconds in the network loses 60 dB in `decay_time`, so its loop gain is
-///   `10^(-3 d / decay_time)`; at high frequencies `decay_time * decay_hf_ratio` takes its place.
-/// - Delays: the first reflection at `reflect_delay`, the late reverberation `reverb_delay` after it.
-/// - Diffusion sets the strength of the allpass stages before the network (0 to 0.7 as 0 to 100 %); density scales the
-///   network's delay lengths (100 % the shortest, 0 % one and a half times as long).
-/// - `room_rolloff` (a 3-D distance rolloff of FMOD's own reverbs, which the game's mix does not use) and the
-///   low-frequency pair (`room_lf`, `lf_reference`) are not modelled.
+/// - Levels: `room` clamped to `[-10000, 0]`, `reflections` to `[-10000, 1000]`, `reverb` to `[-10000, 2000]`;
+///   early reflections are `room + reflections` mB (`0x1005168f`) and late reverberation `room + reverb` mB (`0x10051718`);
+///   `room_hf` is clamped to `[-10000, 0]` above `hf_reference` in `[20, 20000]` Hz (`0x10051ac1`, `0x10051f6d`).
+/// - Decay: `decay_time` clamped to `[0.1, 20.0]` s (`0x100854f0`, `0x10051bda`) and `decay_hf_ratio` to `[0.1, 2.0]`
+///   (`0x10051ddd`). In `CalculateLowpassCoeff` (`0x100514c1..0x100514df`), any `decay_hf_ratio >= 1.0` (`g_hi >= g_lo`)
+///   clamps the damping filter to flat (`damp_k = 0.0`, no high-frequency boost).
+/// - Delays: `reflect_delay` clamped to `[0.0, 0.300]` s (`0x10051e23`) and `reverb_delay` to `[0.0, 0.100]` s
+///   (`0x100854f0`), so late reverberation starts at `reflect_delay + reverb_delay`.
+/// - Diffusion (`[0, 100]` %) sets input diffusion strength (`0` to `0.7`); density (`[0, 100]` %) scales the delay
+///   lengths cubically as `clamp(0.1 + 0.9 * (density/100)^3, 0.1, 1.0)` (`SetDensity` `0x10051d23..0x10051dc7`,
+///   `100%` = full modal density / longest lines, `0%` = sparse / shortest).
+/// - `room_lf` (`[-10000, 0]` mB) below `lf_reference` (`[20, 1000]` Hz) shelves low frequencies into the reverb tank;
+///   `room_rolloff` (3-D distance rolloff for FMOD's 3-D reverbs) is unused by the game's global mix.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReverbDesign {
     /// Whether anything sounds.
     pub active: bool,
-    /// The early reflections' linear gain, and when the first arrives (s).
+    /// The early reflections' linear gain (`10^((room + reflections) / 2000)`), and when the first arrives (s).
     pub early_gain: f32,
     pub early_delay: f32,
-    /// The late reverberation's linear gain, and its delay from the start of the effect (s).
+    /// The late reverberation's linear gain (`10^((room + reverb) / 2000)`), and its delay from the start (s).
     pub late_gain: f32,
     pub late_delay: f32,
     /// The wet input's high-frequency gain (linear) above `hf_reference` (Hz).
     pub hf_gain: f32,
     pub hf_reference: f32,
-    /// The decay time (s) at low and at high frequencies.
+    /// The wet input's low-frequency gain (linear) below `lf_reference` (Hz).
+    pub lf_gain: f32,
+    pub lf_reference: f32,
+    /// The decay time (s) at low and at high frequencies (`decay_hf <= decay` per `0x100514c1`).
     pub decay: f32,
     pub decay_hf: f32,
     /// The input allpass coefficient, 0 to 0.7.
     pub diffusion: f32,
-    /// The factor on the network's delay lengths, 1 to 1.5.
+    /// The cubic factor on the network's delay lengths, `0.1..=1.0` (`SetDensity` `0x10051d23`).
     pub length_scale: f32,
 }
 
-/// The least decay time the design takes (s), so a zero or negative one in a file never divides.
-pub const MIN_DECAY: f32 = 0.05;
+/// Minimum decay time clamped by `fmodex.dll` `FMOD_DSP_SFXREVERB` (`0x100854f0`, `0x10051be8`).
+pub const MIN_DECAY: f32 = 0.1;
+
+/// Maximum decay time clamped by `fmodex.dll` `FMOD_DSP_SFXREVERB` (`0x100854f0`).
+pub const MAX_DECAY: f32 = 20.0;
 
 impl ReverbDesign {
     pub fn of(p: &ReverbProps) -> Self {
-        let decay = p.decay_time.max(MIN_DECAY);
-        let ratio = if p.decay_hf_ratio > 0.0 { p.decay_hf_ratio } else { 1.0 };
+        let room = p.room.clamp(-10000, 0);
+        let room_hf = p.room_hf.clamp(-10000, 0);
+        let room_lf = p.room_lf.clamp(-10000, 0);
+        let reflections = p.reflections.clamp(-10000, 1000);
+        let reverb = p.reverb.clamp(-10000, 2000);
+        let reflect_delay = p.reflect_delay.clamp(0.0, 0.300);
+        let reverb_delay = p.reverb_delay.clamp(0.0, 0.100);
+        let decay = if p.decay_time.is_finite() {
+            p.decay_time.clamp(MIN_DECAY, MAX_DECAY)
+        } else {
+            1.0
+        };
+        // `fmodex.dll` clamps `DecayHFRatio` to `[0.1, 2.0]` (`0x10051ddd`) and then `CalculateLowpassCoeff`
+        // (`0x100514c1..0x100514df`) clamps `g_hi / g_lo >= 1.0` to `1.0` (`damp_coeff = 0.0`, flat decay).
+        let ratio = if p.decay_hf_ratio.is_finite() && p.decay_hf_ratio > 0.0 {
+            p.decay_hf_ratio.clamp(0.1, 1.0)
+        } else {
+            1.0
+        };
         let density = p.density.clamp(0.0, 100.0) / 100.0;
+        let length_scale = (0.1 + 0.9 * density * density * density).clamp(0.1, 1.0);
         Self {
             active: !p.is_off(),
-            early_gain: millibels_to_gain(p.room + p.reflections),
-            early_delay: p.reflect_delay.max(0.0),
-            late_gain: millibels_to_gain(p.room + p.reverb),
-            late_delay: p.reflect_delay.max(0.0) + p.reverb_delay.max(0.0),
-            hf_gain: millibels_to_gain(p.room_hf.min(0)),
+            early_gain: millibels_to_gain(room + reflections),
+            early_delay: reflect_delay,
+            late_gain: millibels_to_gain(room + reverb),
+            late_delay: reflect_delay + reverb_delay,
+            hf_gain: millibels_to_gain(room_hf),
             hf_reference: p.hf_reference.clamp(20.0, 20000.0),
+            lf_gain: millibels_to_gain(room_lf),
+            lf_reference: p.lf_reference.clamp(20.0, 1000.0),
             decay,
-            decay_hf: (decay * ratio).max(MIN_DECAY),
+            decay_hf: (decay * ratio).max(MIN_DECAY * 0.1),
             diffusion: p.diffusion.clamp(0.0, 100.0) / 100.0 * 0.7,
-            length_scale: 1.0 + (1.0 - density) * 0.5,
+            length_scale,
         }
     }
 
     /// The loop gain of a delay line of `seconds`, at low and at high frequencies: `10^(-3 d / T60)`.
     pub fn loop_gains(&self, seconds: f32) -> (f32, f32) {
-        (
-            10f64.powf(f64::from(-3.0 * seconds / self.decay)) as f32,
-            10f64.powf(f64::from(-3.0 * seconds / self.decay_hf)) as f32,
-        )
+        let lo = 10f64.powf(f64::from(-3.0 * seconds / self.decay)) as f32;
+        let hi = 10f64.powf(f64::from(-3.0 * seconds / self.decay_hf)) as f32;
+        (lo, hi.min(lo))
     }
 }

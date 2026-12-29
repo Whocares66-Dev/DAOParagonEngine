@@ -12,11 +12,15 @@ pub const AMBIENT_VO: [&str; 3] = ["VOambient", "VOambient_ss", "CRambient_ss"];
 /// The mixer's design: the least distance a rolloff divides by, so a voice at the listener is at its full level.
 const NEAREST: f32 = 1e-3;
 
-/// Open (near-unoccluded) dry low-pass cutoff in Hz (INFERRED: FMOD Ex's closed software occlusion LPF curve).
-pub const OCCLUSION_LPF_OPEN_HZ: f32 = 20_000.0;
+/// `fmodex.dll` `FMOD_DSP_LOWPASS_SIMPLE` max cutoff in Hz (`0x100852D4`, `0x1004ad8a`).
+pub const OCCLUSION_LPF_OPEN_HZ: f32 = 22_000.0;
 
-/// Fully occluded (`occlusion == 1.0`) dry low-pass cutoff in Hz.
-pub const OCCLUSION_LPF_CLOSED_HZ: f32 = 600.0;
+/// `fmodex.dll` `FMOD_DSP_LOWPASS_SIMPLE` min cutoff in Hz (`0x100852D4`), reached at full occlusion (`1.0`).
+pub const OCCLUSION_LPF_CLOSED_HZ: f32 = 10.0;
+
+/// `fmodex.dll` `ChannelSoftware::setVolume` (`0x10007209`, `0x100072ef..0x100072fc`) base frequency for software
+/// occlusion: `cutoff = 22050.0 * (1.0 - occlusion)^2`, clamped to `[10, 22000]` Hz.
+pub const OCCLUSION_BASE_HZ: f32 = 22_050.0;
 
 /// 3D listener-to-source distance (metres) where gentle high-frequency air absorption begins.
 pub const AIR_ABSORPTION_START_M: f32 = 12.0;
@@ -140,12 +144,12 @@ pub fn listener_offset(at: Vec3, listener: Vec3, relative: bool) -> Vec3 {
     if relative { at } else { at - listener }
 }
 
-/// Distance attenuation at `d`: when a distance volume envelope (`curve`) is authored, FMOD clamps `(distance)` to
-/// `[0, reach]` (`fmod_event.dll` `EventParameterI::setValueInternal` `0x1001d160..0x1001d1ae`) and evaluates the
-/// envelope (`EventEnvelopeDef::getValue` `0x10009770..0x1000982b`), skipping built-in 3D rolloff for
-/// `FMOD_3D_CUSTOMROLLOFF` (`0x1000f338..0x1000f34c`) so curves ending at a non-zero floor (e.g. `VOconversation` and
-/// cutscene VO lines at `0.708`–`1.0`) stay audible past `reach` while curves ending at `0.0` still fall silent.
-/// Without a curve, custom rolloff ends at `reach` and inverse rolloff holds `min / reach`.
+/// Distance attenuation at `d`:
+/// - When a distance volume envelope (`curve`) is authored, FMOD clamps `(distance)` to `[0, reach]`
+///   (`fmod_event.dll` `EventParameterI::setValueInternal` `0x1001d160..0x1001d1ae`) and evaluates
+///   `EventEnvelopeDef::getValue` (`0x10009770..0x10009a50`), skipping built-in 3D rolloff for
+///   `FMOD_3D_CUSTOMROLLOFF` (`0x1000f338..0x1000f34c`).
+/// - Without a curve, custom rolloff ends at `reach`, and inverse rolloff holds `min / reach`.
 pub fn rolloff(reach: f32, min: f32, custom: bool, curve: Option<&dyn Fn(f32) -> f32>, d: f32) -> f32 {
     if let Some(curve) = curve {
         return curve((d / reach.max(f32::EPSILON)).clamp(0.0, 1.0));
@@ -157,9 +161,20 @@ pub fn rolloff(reach: f32, min: f32, custom: bool, curve: Option<&dyn Fn(f32) ->
     min / d.min(reach).max(min)
 }
 
-/// A voice's audibility, what `Event::getInfo` answers the occlusion test with (0x005B72F9): its gain before distance,
-/// the rolloff at its distance (`level`) and what its occlusion lets through; 0 beyond a custom curve or fully occluded. The
-/// mixer's design: FMOD's own is closed.
+/// Linear 3D rolloff (`FMOD_3D_LINEARROLLOFF`, `mode & 0x0020_0000`), verified against `fmodex.dll`
+/// `0x1000b9b1..0x1000ba0d`: clamps `d` to `[min, max]`, returning `1.0` when `max <= min`, else `(max - d) / (max - min)`.
+pub fn rolloff_linear(min: f32, max: f32, d: f32) -> f32 {
+    let span = max - min;
+    if span <= 0.0 {
+        return 1.0;
+    }
+    let d = d.clamp(min, max);
+    ((max - d) / span).clamp(0.0, 1.0)
+}
+
+/// A voice's audibility (`fmodex.dll` `ChannelI::getAudibility` `0x1000d76f..0x1000d78c`, read by `Event::getInfo` at
+/// `0x005B72F9`): its gain before distance, the rolloff at its distance (`level`) and `1.0 - occlusion`; 0 beyond a
+/// custom curve or fully occluded.
 pub fn audibility(gain: f32, level: f32, occlusion: f32) -> f32 {
     gain * level * (1.0 - occlusion)
 }
@@ -293,14 +308,35 @@ impl Pan {
     }
 }
 
-/// Maps direct occlusion in `[0, 1]` to a dry-only low-pass cutoff in Hz (`0.0` when bypassed at `<= 0.0`), sweeping
-/// exponentially from [`OCCLUSION_LPF_OPEN_HZ`] down to [`OCCLUSION_LPF_CLOSED_HZ`]. The mixer's design (INFERRED).
+/// Maps direct occlusion in `[0, 1]` to `FMOD_DSP_LOWPASS_SIMPLE` cutoff in Hz (`0.0` when bypassed at `<= 0.0`),
+/// verified against `fmodex.dll` `ChannelSoftware::setVolume` (`0x10007209`, `0x100072ef..0x10007325`):
+/// `cutoff = (22050.0 * (1.0 - occ)^2).clamp(10.0, 22000.0)`.
 pub fn occlusion_lowpass_hz(occlusion: f32) -> f32 {
     if !occlusion.is_finite() || occlusion <= 0.0 {
         return 0.0;
     }
-    let o = occlusion.clamp(0.0, 1.0);
-    OCCLUSION_LPF_OPEN_HZ * f64::from(OCCLUSION_LPF_CLOSED_HZ / OCCLUSION_LPF_OPEN_HZ).powf(f64::from(o)) as f32
+    let open = 1.0 - occlusion.clamp(0.0, 1.0);
+    (OCCLUSION_BASE_HZ * open * open).clamp(OCCLUSION_LPF_CLOSED_HZ, OCCLUSION_LPF_OPEN_HZ)
+}
+
+/// One-pole smoothing coefficient for `FMOD_DSP_LOWPASS_SIMPLE`, verified against `fmodex.dll` `0x1004ad59..0x1004ae11`:
+/// - `cutoff >= 22000 Hz` (or `<= 0`): `1.0` (bypass)
+/// - `cutoff <= sample_rate / pi`: `1 / (1 + sample_rate / (2 * pi * cutoff))`
+/// - `sample_rate / pi < cutoff < 22000`: linear ramp from `2/3` to `1.0`
+pub fn lowpass_simple_coeff(cutoff_hz: f32, sample_rate: f32) -> f32 {
+    if !cutoff_hz.is_finite() || cutoff_hz <= 0.0 || cutoff_hz >= OCCLUSION_LPF_OPEN_HZ {
+        return 1.0;
+    }
+    let rate = sample_rate.max(1.0);
+    let cutoff = cutoff_hz;
+    let knee = rate / std::f32::consts::PI;
+    if cutoff <= knee {
+        let rc = rate / (std::f32::consts::TAU * cutoff);
+        1.0 / (1.0 + rc)
+    } else {
+        let denom = (OCCLUSION_LPF_OPEN_HZ - knee).max(f32::EPSILON);
+        (2.0 / 3.0 + (cutoff - knee) / (3.0 * denom)).clamp(0.0, 1.0)
+    }
 }
 
 /// Maps 3D listener-to-source distance (metres) to a gentle air-absorption low-pass cutoff in Hz (`0.0` within
@@ -332,6 +368,12 @@ pub fn dry_lowpass_hz(occlusion: f32, distance: f32) -> f32 {
 
 /// Gentle C1-continuous soft limiter: exact identity for `|x| <= SOFT_LIMIT_KNEE` (`0.85`), smoothly compressing
 /// louder peaks via hyperbolic tangent so output stays strictly in `(-1.0, 1.0)`. Non-finite inputs return `0.0`.
+///
+/// Improvement over the exe: vanilla FMOD Ex hard-clips mixed float32 output to `[-1.0, 1.0]` on output conversion;
+/// Paragon applies a single C1-continuous soft limiter at the master mix bus so loud combat/reverb peaks never produce
+/// harsh digital clipping while keeping normal levels bit-exact. Pinned by
+/// `soft_limiter_is_linear_below_knee_and_smoothly_bounded_above` and
+/// `master_mixer_soft_limits_hot_dry_peaks_and_stays_linear_below_knee`.
 #[inline]
 pub fn soft_limit(x: f32) -> f32 {
     if !x.is_finite() {
@@ -808,5 +850,28 @@ mod tests {
         assert_eq!(count, 2);
         assert!(!ambient_vo_full(Some(3), count));
         assert!(ambient_vo_full(Some(2), count));
+    }
+
+    #[test]
+    fn fmod_lowpass_simple_coeff_and_linear_rolloff_match_fmodex() {
+        // Bypassed at >= 22000 Hz or non-positive cutoff.
+        assert_eq!(lowpass_simple_coeff(22_000.0, 44_100.0), 1.0);
+        assert_eq!(lowpass_simple_coeff(0.0, 44_100.0), 1.0);
+        // At fs / pi (~14037.5 Hz @ 44.1 kHz): 1 / (1 + 44100 / (2 * 44100)) = 2/3.
+        let knee = 44_100.0 / std::f32::consts::PI;
+        assert!((lowpass_simple_coeff(knee, 44_100.0) - (2.0 / 3.0)).abs() < 1e-5);
+        // Monotone increasing from 10 Hz up to 22000 Hz.
+        let c_low = lowpass_simple_coeff(10.0, 44_100.0);
+        let c_mid = lowpass_simple_coeff(1_000.0, 44_100.0);
+        let c_hi = lowpass_simple_coeff(18_000.0, 44_100.0);
+        assert!(c_low > 0.0 && c_low < c_mid && c_mid < c_hi && c_hi < 1.0);
+
+        // FMOD_3D_LINEARROLLOFF (0x1000b9b1..0x1000ba0d).
+        assert_eq!(rolloff_linear(2.0, 12.0, 0.0), 1.0);
+        assert_eq!(rolloff_linear(2.0, 12.0, 2.0), 1.0);
+        assert!((rolloff_linear(2.0, 12.0, 7.0) - 0.5).abs() < 1e-6);
+        assert_eq!(rolloff_linear(2.0, 12.0, 12.0), 0.0);
+        assert_eq!(rolloff_linear(2.0, 12.0, 50.0), 0.0);
+        assert_eq!(rolloff_linear(10.0, 5.0, 20.0), 1.0);
     }
 }

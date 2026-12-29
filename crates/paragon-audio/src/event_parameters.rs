@@ -16,8 +16,8 @@
 
 /// The name the sound manager asks an event's parameters for as its instance is resolved (`SoundEventInstance::Resolve`
 /// 0x005BA530: `GetParameterIndex(L"time")` at 0x005BAA4A, kept at the instance's +0x20, -1 for none). The projects
-/// spell it `time` (859 events) and `Time` (1,128); FMOD's lookup by name is taken to ignore case, as its other name
-/// lookups do (inferred: `Event::getParameter` is FMOD's).
+/// spell it `time` (859 events) and `Time` (1,128); `fmod_event.dll` `EventImplComplex::getParameter` (`0x100166d8`,
+/// `0x10016ba1`, `0x10016c91`) compares parameter names with ASCII `_stricmp` (`0x10030790`).
 pub const TIME_PARAMETER: &str = "time";
 
 /// How long past the end of its `time` parameter's range a playing instance the manager owns is let play before the
@@ -32,14 +32,14 @@ pub const FIRST_SOUND_SECONDS: f32 = 2.0;
 /// 0x007D3193): a curve of -100 to 0 is a parameter of 0 to 1.
 const CURVE_UNIT: f32 = 100.0;
 
-/// The bit of a parameter's flags word in a project file that is set on the parameters that cycle (`demon_spacialize`,
-/// `Spatialization Time`, `ogre on/off`, a `Time` of eight events: 401 parameters) and on no other; the word is 3 on an
-/// event's first parameter and 2 on the rest otherwise. Inferred from the files: every one of the 401 has a velocity.
+/// `FMOD_EVENTPARAMETER_LOOP_LOOP` (`0x8`), verified in `fmod_event.dll` `EventParameterI::update`
+/// (`0x1001e82a..0x1001e85b`): bit `0x8` wraps the normalized parameter value around `[0, 1]`, bit `0x2` clamps at the
+/// bound (`ONESHOT`), and bit `0x4` stops the event at the bound (`ONESHOT_STOP`).
 pub const PARAMETER_LOOPS: u32 = 8;
 
-/// The curve shape of an envelope's point that is a straight line to the next point: 202,246 of the install's 204,102
-/// points. The shapes 2, 4 and 8 are not known and are taken as straight too.
-pub const SHAPE_LINEAR: u32 = 1;
+/// `fmod_event.dll` `EventEnvelopeDef::getValue` (`0x10009770..0x10009a50`) curve flag for linear segments (`0x2`;
+/// `0x1` is smoothstep Bezier, `0x4` is logarithmic, `0x8` is inverse S-curve — see [`crate::event::envelope_curve_at`]).
+pub const SHAPE_LINEAR: u32 = 2;
 
 /// Whether `name` is the manager's `time` parameter ([`TIME_PARAMETER`]).
 pub fn is_time_parameter(name: &str) -> bool {

@@ -15,14 +15,15 @@
 //!   0, so `ReverbChannelGroup_ApplyToDSP` (0x005BFC70) never runs.
 //! - 0x005BFC70, were there a DSP, sets the fifteen parameters of FMOD's SFX reverb in the order of its switch, 0 to
 //!   14: DryLevel, Room, RoomHF, RoomRolloffFactor, DecayTime, DecayHFRatio, ReflectionsLevel, ReflectionsDelay,
-//!   ReverbLevel, ReverbDelay, Diffusion, Density, HFReference, RoomLF, LFReference (the names are FMOD 4's
-//!   `FMOD_DSP_SFXREVERB` enum, INFERRED from the count and the order the file keeps). The same fifteen are
-//!   [`ReverbProps`]: the file's fourteen and the dry level, which no preset sets and which is 0.
+//!   ReverbLevel, ReverbDelay, Diffusion, Density, HFReference, RoomLF, LFReference (verified against `fmodex.dll`
+//!   `FMOD_DSP_SFXREVERB` parameter descriptor table at `0x100854f0`). The same fifteen are [`ReverbProps`]: the
+//!   file's fourteen and the dry level, which no preset sets and which is 0.
 //! - Routing is [`crate::reverb_groups::reverb_send`]: an event is wet into exactly one instance at full send
 //!   (Room 0 on the channel's send), the others muted, and the gui, music and master groups' events dry.
 //!
-//! What the exe does not say, and FMOD's closed code decides, is INFERRED here and in [`ReverbDesign`]: how the fifteen
-//! values shape the sound. They follow the I3DL2 / EAX conventions FMOD's reverb is documented to take its names from.
+//! Parameter clamps, decay/damping bounds, density scaling, and steady-state energy normalization in [`ReverbDesign`]
+//! and [`Fdn`] are verified directly against `fmodex.dll` (`ReverbI::setProperties` `0x1001535b`, `DSPSFXReverb`
+//! `0x100514bd..0x10051fc5`, `ASfxDsp::DoReverb` `0x100570b0`).
 
 mod fdn;
 mod presets;

@@ -29,10 +29,9 @@ impl ReverbPresets {
 
     /// What `ReverbChannelGroup_SetPreset` (0x005C23E0) sends for a name: nothing asked for an empty one (0x005C2540),
     /// so the properties stay the starting "off"; `force_generic`, compared exactly (0x005C24FD), is the generic
-    /// preset's own; any other name goes to the event system's `getReverbPreset` (vtable +0x64, whose result is not
-    /// tested), which leaves "off" in place for a name it does not know. Names compare without case (INFERRED: FMOD's
-    /// own lookup, `EventSystem::getReverbPreset` (vtable slot 0x64 called at 0x005C26B2, the name from FMOD's header
-    /// order and DAOLib AUDIO.md), is closed code).
+    /// preset's own; any other name goes to the event system's `getReverbPreset` (vtable +0x64 at 0x005C26B2, whose
+    /// result is not tested), which leaves "off" in place for a name it does not know. Names compare without ASCII
+    /// case (`fmod_event.dll` `EventSystemI::getReverbPreset` `0x100239d0` → `0x100223b0` → `0x10030790` `_stricmp`).
     pub fn resolve(&self, name: &str) -> ReverbProps {
         if name.is_empty() {
             return ReverbProps::OFF;

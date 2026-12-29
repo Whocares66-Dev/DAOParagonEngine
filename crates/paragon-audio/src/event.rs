@@ -10,6 +10,10 @@ pub const MODE_3D: u32 = 0x10;
 /// property 19 for 0x40000): the position is an offset from the listener.
 pub const MODE_HEAD_RELATIVE: u32 = 0x0004_0000;
 
+/// FMOD_MODE's linear rolloff bit (`FMOD_3D_LINEARROLLOFF`, `fmodex.dll` `0x1000b9b1..0x1000ba0d`): linear
+/// attenuation from 1.0 at `min_distance` to 0.0 at `max_distance`.
+pub const MODE_LINEAR_ROLLOFF: u32 = 0x0020_0000;
+
 /// FMOD_MODE's custom rolloff bit (`FMOD_3D_CUSTOMROLLOFF`): the event rolls off along its own curve out to its
 /// farthest distance; any other kind (log, linear) by the usual law from the nearest, which fades but does not end
 /// (DAOLib dev/AUDIO.md, "VO is 3-D at its speaker").
@@ -132,10 +136,18 @@ pub fn parameter_fraction(min: f32, max: f32, value: f32) -> f32 {
     (value - min) / (max - min).max(LEAST_RANGE)
 }
 
-/// The value of an envelope's curve at `x`, its points given as (x, y) in x order: linear between the two points `x`
-/// falls between, the first point's value at and before it, the last's after it, and 1 for a curve of no point. The
-/// host's reading of a layer's volume envelope and of a curve over distance (FMOD's own is closed).
+/// The value of an envelope's curve at `x`, with points given as `(x, y)` in x order (linear segments).
 pub fn envelope_at(points: impl IntoIterator<Item = (f32, f32)>, x: f32) -> f32 {
+    envelope_curve_at(points.into_iter().map(|(px, py)| (px, py, 0x2)), x)
+}
+
+/// Evaluates an FMOD Designer envelope at `x`, with points given as `(x, y, curve)` in x order, matching
+/// `fmod_event.dll` `EventEnvelopeDef::getValue` (`0x10009770..0x10009a50`):
+/// - `curve & 0x1` (`FLATENDED` cubic Bezier `0x1000ce60` with horizontal tangents): `y0 + (y1 - y0) * (3t^2 - 2t^3)`
+/// - `curve & 0x2` (`LINEAR` `0x100098c0`): `y0 + (y1 - y0) * t`
+/// - `curve & 0x4` (`LOG` / exponential `0x100098eb..0x100099ba`): `lo + |dy| * (1025^u - 1) / 1024`
+/// - `curve & 0x8` (`POW` inverted cubic `0x100099bf..0x10009a3a`): `lo + |dy| * (0.5 - 4 * (u - 0.5)^3)`
+pub fn envelope_curve_at(points: impl IntoIterator<Item = (f32, f32, u32)>, x: f32) -> f32 {
     let mut points = points.into_iter();
     let Some(mut before) = points.next() else { return 1.0 };
     if x <= before.0 {
@@ -144,7 +156,33 @@ pub fn envelope_at(points: impl IntoIterator<Item = (f32, f32)>, x: f32) -> f32 
     for after in points {
         if x <= after.0 {
             let span = (after.0 - before.0).max(LEAST_SPAN);
-            return before.1 + (after.1 - before.1) * (x - before.0) / span;
+            let t = ((x - before.0) / span).clamp(0.0, 1.0);
+            let (y0, y1, flags) = (before.1, after.1, after.2);
+            if flags & 0x1 != 0 {
+                let s = t * t * (3.0 - 2.0 * t);
+                return y0 + (y1 - y0) * s;
+            }
+            if flags & 0x2 != 0 {
+                return y0 + (y1 - y0) * t;
+            }
+            if flags & 0x4 != 0 {
+                let (lo, dy, u) = if y0 <= y1 {
+                    (y0, y1 - y0, t)
+                } else {
+                    (y1, y0 - y1, 1.0 - t)
+                };
+                return lo + dy * ((1025.0f64.powf(f64::from(u)) - 1.0) / 1024.0) as f32;
+            }
+            if flags & 0x8 != 0 {
+                let (lo, dy, u) = if y0 <= y1 {
+                    (y0, y1 - y0, 1.0 - t)
+                } else {
+                    (y1, y0 - y1, t)
+                };
+                let d = u - 0.5;
+                return lo + dy * (0.5 - 4.0 * d * d * d);
+            }
+            return y0 + (y1 - y0) * t;
         }
         before = after;
     }
@@ -412,6 +450,36 @@ mod tests {
         assert_eq!(envelope_at(points, 2.0), 0.0, "after the last point");
         assert_eq!(envelope_at([(0.2, 0.3)], 0.9), 0.3, "one point is a constant");
         assert_eq!(envelope_at(Vec::<(f32, f32)>::new(), 0.5), 1.0, "no point");
+    }
+
+    /// All four FMOD Designer curve types (`fmod_event.dll` `EventEnvelopeDef::getValue` `0x10009770..0x10009a50`):
+    /// the segment `[p0, p1]` takes `p1`'s curve flag — smoothstep Bezier (`0x1`), linear (`0x2`), logarithmic (`0x4`),
+    /// and inverse S-curve (`0x8`).
+    #[test]
+    fn envelope_curve_at_matches_all_four_fmod_curve_types() {
+        // 0x1: smoothstep 3t^2 - 2t^3: at t=0.25 -> 0.15625, at t=0.5 -> 0.5, at t=0.75 -> 0.84375.
+        let bezier = [(0.0, 0.0, 0x2), (1.0, 1.0, 0x1)];
+        assert!((envelope_curve_at(bezier, 0.25) - 0.15625).abs() < 1e-6);
+        assert!((envelope_curve_at(bezier, 0.5) - 0.5).abs() < 1e-6);
+        assert!((envelope_curve_at(bezier, 0.75) - 0.84375).abs() < 1e-6);
+
+        // 0x2: linear.
+        let linear = [(0.0, 1.0, 0x2), (1.0, 0.0, 0x2)];
+        assert!((envelope_curve_at(linear, 0.25) - 0.75).abs() < 1e-6);
+
+        // 0x4: logarithmic (1025^u - 1) / 1024; at u=0.5 -> (sqrt(1025) - 1) / 1024 ≈ 0.0302887.
+        let log_rise = [(0.0, 0.0, 0x2), (1.0, 1.0, 0x4)];
+        let expected_mid = (1025.0_f64.sqrt() - 1.0) / 1024.0;
+        assert!((f64::from(envelope_curve_at(log_rise, 0.5)) - expected_mid).abs() < 1e-6);
+        let log_fall = [(0.0, 1.0, 0x2), (1.0, 0.0, 0x4)];
+        assert!((f64::from(envelope_curve_at(log_fall, 0.5)) - expected_mid).abs() < 1e-6);
+
+        // 0x8: 0.5 - 4*(u - 0.5)^3; at t=0.25 rising -> u=0.75 -> 0.5 - 4*(0.25)^3 = 0.4375.
+        let s_rise = [(0.0, 0.0, 0x2), (1.0, 1.0, 0x8)];
+        assert!((envelope_curve_at(s_rise, 0.25) - 0.4375).abs() < 1e-6);
+        assert!((envelope_curve_at(s_rise, 0.5) - 0.5).abs() < 1e-6);
+        let s_fall = [(0.0, 1.0, 0x2), (1.0, 0.0, 0x8)];
+        assert!((envelope_curve_at(s_fall, 0.25) - 0.5625).abs() < 1e-6);
     }
 
     /// `LoadEvent` 0x005C3390: a fade-out under 0x22 ms is set to it.
