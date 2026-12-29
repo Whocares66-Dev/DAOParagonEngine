@@ -37,6 +37,7 @@ $scenes=@(
 )
 $choice=$scenes | Where-Object {$_[1] -eq $Scene} | ForEach-Object { [pscustomobject]@{Area=$_[0];Camera=$_[2]} }
 if (!$choice) {throw "Unknown scene. Choose hall, hero, chantry, campfire, library2, lake, royal, wood, castle or bazaar."}
+$patchGain=$null
 $useEnvironment=$Mode -eq 'Environment'
 if($useEnvironment){
     $Mode='Calibrated'
@@ -44,6 +45,8 @@ if($useEnvironment){
         $fitFile="$PSScriptRoot/transport/environment.json"
         $calibration=(Get-Content -Raw $fitFile|ConvertFrom-Json).$Scene
         if(!$calibration){throw "No environmental fit for $Scene"}
+        if (!$FigureFill -and $calibration.PSObject.Properties['figure']) { $FigureFill=$calibration.figure }
+        if ($calibration.PSObject.Properties['patchGain']) { $patchGain=$calibration.patchGain }
         $Fill=$calibration.fill
         if(!$Gains){$Gains=$calibration.gain}
     }
@@ -100,6 +103,9 @@ $envs['PARAGON_OMIT']=[string]$mask
 $envs['PARAGON_FIT']=$Fit.ToString([Globalization.CultureInfo]::InvariantCulture)
 if($useEnvironment){
     $envs['PARAGON_AUTHORED_FOG']='1'
+    if ($null -ne $patchGain) {
+        $envs['PARAGON_PATCH_GAIN']=$patchGain.ToString([Globalization.CultureInfo]::InvariantCulture)
+    }
     $names='R','G','B'
     for($i=0;$i -lt 3;$i++){
         $envs['PARAGON_FILL_'+$names[$i]]=$Fill[$i].ToString([Globalization.CultureInfo]::InvariantCulture)

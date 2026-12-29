@@ -483,7 +483,7 @@ fn trace_gloss(px:vec2<i32>,size:vec2<i32>,here:vec3<f32>){
     if here.z<=0. || here.z>=GTAO_SKY_DEPTH || (u32(u.study.z)&32u)!=0u {return;}
     let dims=vec2<i32>(textureDimensions(transported));
     let at=clamp(vec2<i32>((vec2<f32>(px)+0.5)*vec2<f32>(dims)/vec2<f32>(size)),vec2<i32>(0),dims-1);
-    let bits=pack2x16float(vec2<f32>(-textureLoad(transported,at,0).a,0.))&65535u;
+    let bits=pack2x16float(vec2<f32>(-textureLoad(transported,at,0).a,0.))&49151u;
     if bits<1024u || bits>=15136u {return;}
     let code=bits-1024u;
     let normal=gloss_normal(code);
@@ -1045,10 +1045,13 @@ fn transport_resolve(base:vec4<f32>,incident:vec3<f32>,depth:f32,px:vec2<i32>,di
     let omit=u32(u.study.z);
     if debug==3 || debug==4 || debug==9 {return vec4<f32>(select(vec3<f32>(0.),base.rgb,base.a == -1.),1.);}
     let data=debug!=0 && (debug<19 || debug>22);
-    if base.a>=0. || base.a<=-1. || depth<=0. || depth>=GTAO_SKY_DEPTH {
+    if base.a>=0. || (base.a<=-1. && base.a>=-2.) || depth<=0. || depth>=GTAO_SKY_DEPTH {
         return vec4<f32>(select(base.rgb,vec3<f32>(0.),data),1.);
     }
-    let bits=pack2x16float(vec2<f32>(-base.a,0.))&65535u;
+    // Strip the animated receiver flag before decoding the normal and BRDF.
+    let payload=pack2x16float(vec2<f32>(-base.a,0.))&65535u;
+    let character=(payload&16384u)!=0u;
+    let bits=payload&49151u;
     if bits<1024u || bits>=15136u {return base;}
     let code=bits-1024u;
     let n=gloss_normal(code);
@@ -1076,7 +1079,6 @@ fn transport_resolve(base:vec4<f32>,incident:vec3<f32>,depth:f32,px:vec2<i32>,di
     var indirect=textureLoad(transported,coord,0).rgb;
     var stored=vec4<f32>(0.);
     if is_baking(){
-        let character=id==15u || id==16u;
         if !character {
             stored=cached(cell_key(p,n,false),n,mode==11);
         }
@@ -1176,12 +1178,12 @@ fn transport_resolve(base:vec4<f32>,incident:vec3<f32>,depth:f32,px:vec2<i32>,di
             let d=normalize(n+offset);
             open_sum+=smoothstep(0.015,0.85,trace_distance(origin,basis*d,0.85,4u));
         }
-        let rig=select(0.75+0.25*n.y,1.+0.7*saturate(dot(n,v)),id==15u || id==16u);
+        let rig=select(0.75+0.25*n.y,1.+0.7*saturate(dot(n,v)),character);
         light+=albedo*kd*u.area_fill.rgb*rig*(0.12+0.22*open_sum);
     }
-    if mode>=9 && (omit&8448u)==0u && (id==15u || id==16u) {
+    if mode>=9 && (omit&8448u)==0u && character {
         let key=normalize(v+vec3<f32>(0.,0.45,0.));
-        light+=albedo*kd*u.figure_fill.rgb*(0.22+0.78*saturate(dot(n,key)));
+        light+=albedo*select(kd,vec3<f32>(0.32),mat.metallic>0.5)*u.figure_fill.rgb*(0.22+0.78*saturate(dot(n,key)));
     }
     if debug==24 {return vec4<f32>(abs(light-physical),1.);}
     var scatter=vec3<f32>(0.);
@@ -1222,8 +1224,11 @@ fn water_reflection(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let debug=i32(u.study.y);
     let omit=u32(u.study.z);
     @if(RAY_FETCH) {
-        if u.study.x>=8. && (debug!=0 || !water || surface.w>depth+0.015+0.003*surface.w) {
-            return transport_resolve(base,incident,depth,px,dims,work);
+        if u.study.x>=8. {
+            if u.jitter_uv.z<1.5 {
+                return transport_resolve(base,incident,depth,px,dims,work);
+            }
+            if !water || surface.w>depth+0.015+0.003*surface.w {return base;}
         }
     }
     if debug==2 || debug==5 {return base;}
@@ -1265,7 +1270,7 @@ fn water_reflection(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let water_z = textureLoad(water_surface,source_px,0).w;
         // Never borrow the precomposited water itself as the colour of
         // the bank behind it at a shallow shoreline.
-        if u.study.x<8. && abs(z-v.z)<0.04+0.012*v.z && (water_z<=0. || water_z>z+0.015+0.003*z) {
+        if (u.study.x<8. || u.jitter_uv.z>1.5) && abs(z-v.z)<0.04+0.012*v.z && (water_z<=0. || water_z>z+0.015+0.003*z) {
             reflected = textureLoad(scene_tex,source_px,0).rgb;
             visible = true;
         }

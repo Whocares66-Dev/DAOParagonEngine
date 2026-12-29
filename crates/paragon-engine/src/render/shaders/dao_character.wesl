@@ -1513,6 +1513,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     colour = tint_divide(colour, mat_tint_factors());
     let lab_code=u32(max(0.,-load_scene_fog(mat_fog_scene().x).params.w-2.));
     if (lab_code&15u)>=8u && variant.z<=0.5 {
+        // Reserve bit 14 of the half-float payload for animated receivers.
+        // Keep the native BRDF profile, including metal armour and leather.
+        if figure_receiver<0. && figure_receiver> -1. {
+            figure_receiver=-unpack2x16float(pack2x16float(vec2<f32>(-figure_receiver,0.)) | 16384u).x;
+        }
         colour=srgb_to_linear_extended(albedo_authored)*gore.rgb;
         if ((lab_code>>8u)&8u)==0u && length(emissive_authored)>0.15 {
             colour=srgb_to_linear_extended(emissive_authored);

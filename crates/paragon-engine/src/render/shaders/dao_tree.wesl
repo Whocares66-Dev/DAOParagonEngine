@@ -719,6 +719,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(colour, a2c_alpha);
     }
     @else {
+        let study=u32(max(0.,-fog_row.params.w-2.))&15u;
+        if study>=8u {
+            // Branches and trunks are opaque. Resolve from bark albedo and
+            // the tangent-space normal, without applying lighting and fog twice.
+            if part==0u {
+                return vec4<f32>(srgb_to_linear_extended(decal.rgb),hybrid_alpha(shade_normal,0u));
+            }
+            // Keep the two-sided translucency and billboard fades on the
+            // whole cutout. Alpha is coverage, not a lighting selector.
+            return vec4<f32>(colour,decal.a);
+        }
         if fog_row.params.w < -1.5 && decal.a >= 0.999 {
             return vec4<f32>(colour,hybrid_alpha(geometric,15u));
         }

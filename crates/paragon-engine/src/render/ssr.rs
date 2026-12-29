@@ -115,6 +115,7 @@ pub(crate) fn register(app: &mut App) {
             Core3d,
             capture_water_ssr_scene
                 .after(main_opaque_pass_3d)
+                .after(super::gtao::OpaqueTransport)
                 .before(crate::render::distortion_mask::distortion_mask)
                 .before(main_transparent_pass_3d)
                 .in_set(Core3dSystems::MainPass),

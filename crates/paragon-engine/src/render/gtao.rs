@@ -309,6 +309,10 @@ pub(crate) fn gtao_uniform_with_lights(
 /// in `Core3d` before HDR bloom.
 pub struct GtaoPlugin;
 
+/// Packed receiver alpha is only valid between the opaque and transparent draws.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct OpaqueTransport;
+
 impl Plugin for GtaoPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "shaders/dao_gtao.wesl");
@@ -330,13 +334,23 @@ impl Plugin for GtaoPlugin {
                         .in_set(RenderSystems::PrepareBindGroups)
                         .after(prepare_gtao_pipelines),
                 ),
-            )
-            .add_systems(
-                Core3d,
-                gtao_pass
-                    .before(crate::render::super_resolution::super_resolution_upscale)
-                    .in_set(Core3dSystems::EarlyPostProcess),
             );
+        if lighting_study().x >= 8. {
+            use bevy::core_pipeline::core_3d::{main_opaque_pass_3d, main_transparent_pass_3d};
+            render_app.add_systems(Core3d, (
+                gtao_pass.in_set(OpaqueTransport)
+                    .after(main_opaque_pass_3d)
+                    .before(main_transparent_pass_3d)
+                    .in_set(Core3dSystems::MainPass),
+                resolve_transparent_water
+                    .after(main_transparent_pass_3d)
+                    .in_set(Core3dSystems::MainPass),
+            ));
+        } else {
+            render_app.add_systems(Core3d, gtao_pass
+                .before(crate::render::super_resolution::super_resolution_upscale)
+                .in_set(Core3dSystems::EarlyPostProcess));
+        }
     }
     fn finish(&self, app: &mut App) {
         super::ray_scene::install(app);
@@ -462,6 +476,7 @@ pub(crate) struct GtaoScratch {
     bounce: Option<ScratchTarget>,
     history: Option<(ScratchTarget, ScratchTarget)>,
     uniform: UniformBuffer<GtaoUniform>,
+    water_uniform: UniformBuffer<GtaoUniform>,
     atlas: Option<Buffer>,
     saved: bool,
     ray_lights: Option<bevy::render::render_resource::RawBufferVec<[f32; 4]>>,
@@ -986,6 +1001,17 @@ fn prepare_relighting(
                 scratch.saved=true;
             }
         }
+        if study.x >= 8. && params.jitter_uv.z > 0.5 {
+            // The surface mask is cleared by the SSR capture and filled by
+            // transparent water. Never sample the previous frame's footprint.
+            if study.y == 0. {
+                let mut late = params;
+                late.jitter_uv.z = 2.;
+                scratch.water_uniform.set(late);
+                scratch.water_uniform.write_buffer(&device, &queue);
+            }
+            params.jitter_uv.z = 0.;
+        }
         *last_frame = Some((id, params));
         scratch.uniform.set(params);
         scratch.uniform.write_buffer(&device, &queue);
@@ -1103,6 +1129,19 @@ fn prepare_gtao_resources(
         let settings=lighting_study();
         let lab=settings.x>=8.;
         if lab {
+            // Calibrate reconstructed emitters independently of authored
+            // lights. The unrestricted reference keeps its original energy.
+            if settings.x >= 9. && settings.z as u32 & 8192 == 0 {
+                static PATCH_GAIN: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+                let gain = *PATCH_GAIN.get_or_init(|| {
+                    std::env::var("PARAGON_PATCH_GAIN").ok()
+                        .and_then(|x| x.parse::<f32>().ok()).filter(|x| x.is_finite())
+                        .unwrap_or(1.).clamp(0., 1.)
+                });
+                for light in &mut lights {
+                    if light.source_radius < 0. { light.color *= gain; }
+                }
+            }
             if settings.z as u32 & 512 != 0 { lights.clear(); }
             if settings.z as u32 & 1024 != 0 {params.sun_view_dir.w=0.;}
             if settings.z as u32 & 2048 != 0 {params.window_params=Vec4::ZERO;}
@@ -1296,7 +1335,7 @@ pub(crate) fn gtao_pass(
         });
     let surface = water
         .as_deref()
-        .filter(|w| w.reflecting)
+        .filter(|w| w.reflecting && lighting_study().x < 8.)
         .and_then(|w| w.surface.as_ref());
     let ray = pipelines
         .ray
@@ -1679,6 +1718,82 @@ pub(crate) fn gtao_pass(
                 scratch.uniform.get(),
             );
         }
+    }
+}
+
+/// Only water changes after transparency. The resolved opaque colour is
+/// already in the main target and must not pass through material decoding again.
+#[allow(clippy::too_many_arguments)]
+fn resolve_transparent_water(
+    view: GtaoView,
+    scene: Option<Res<RayScene>>,
+    dynamic: Option<Res<super::ray_dynamic::Dynamic>>,
+    #[cfg(windows)] mut nrd: Local<super::nrd::Denoisers>,
+    water: Option<Res<super::ssr::WaterSsrTarget>>,
+    enhancements: Option<Res<GraphicsEnhancements>>,
+    pipelines: Res<GtaoPipelines>,
+    scratch: Res<GtaoScratch>,
+    cache: Res<PipelineCache>,
+    mut ctx: RenderContext,
+) {
+    let u = scratch.uniform.get();
+    if u.study.x < 8. || u.study.y != 0. { return; }
+    let Some(mask) = water.as_deref().filter(|w| w.reflecting).and_then(|w| w.surface.as_ref()) else { return };
+    let (target, _, _, _) = view.into_inner();
+    if target.main_texture_format() != GTAO_FORMAT { return; }
+    let Some((layout, _, id)) = pipelines.ray.as_ref() else { return };
+    let Some(pipe) = cache.get_render_pipeline(*id) else { return };
+    let device = ctx.render_device();
+    let group = (|| {
+        let tlas = scene.as_ref()?.tlas.as_ref()?;
+        let hits = scene.as_ref()?.hits.buffer.as_ref()?;
+        let animated = dynamic.as_ref()?;
+        let fallback = &scratch.bounce.as_ref()?.view;
+        let atlas = |i: usize| animated.textures.get(i).unwrap_or(fallback);
+        let lamps = scratch.ray_lights.as_ref()?.buffer()?;
+        let storage = scratch.atlas.as_ref()?;
+        let depth = scratch.depth_chain.as_ref()?.mip_views.first()?;
+        Some(device.create_bind_group(
+            "dao_transparent_water",
+            &cache.get_bind_group_layout(layout),
+            &BindGroupEntries::with_indices((
+                (1, scratch.water_uniform.binding()?),
+                (4, target.main_texture_other_view()),
+                (5, depth),
+                (6, tlas.as_binding()),
+                (7, animated.stream.as_entire_binding()),
+                (8, atlas(0)), (9, atlas(1)), (10, atlas(2)), (11, atlas(3)),
+                (12, lamps.as_entire_binding()),
+                (15, mask),
+                (16, hits.as_entire_binding()),
+                (17, storage.as_entire_binding()),
+                (18, fallback),
+            )),
+        ))
+    })();
+    let Some(group) = group else { return };
+    #[cfg(windows)]
+    let gpu = device.wgpu_device().clone();
+    // Keep the main slot stable for the post-processing chain. Snapshot the
+    // transparent colour into the spare slot before sampling it for SSR.
+    let dst = target.main_texture();
+    let src = target.main_texture_other();
+    if !dst.usage().contains(TextureUsages::COPY_SRC) || !src.usage().contains(TextureUsages::COPY_DST) {
+        return;
+    }
+    ctx.command_encoder().copy_texture_to_texture(dst.as_image_copy(), src.as_image_copy(), dst.size());
+    bevy::log::info_once!("PARAGON_RT: resolving transparent water after opaque transport");
+    draw_fullscreen_scissored_timed(
+        ctx.command_encoder(), "dao_transparent_water", target.main_texture_view(),
+        AttachmentLoad::Clear, pipe, &group, &[], None, None,
+    );
+    #[cfg(windows)]
+    if let Some(e) = enhancements.as_deref()
+        && e.ray_denoiser != 0
+        && let Some(buffer) = scratch.water_uniform.buffer()
+    {
+        nrd.run(&gpu, &mut ctx, e.ray_denoiser, true, dst,
+            mask, mask, None, buffer, scratch.water_uniform.get());
     }
 }
 
