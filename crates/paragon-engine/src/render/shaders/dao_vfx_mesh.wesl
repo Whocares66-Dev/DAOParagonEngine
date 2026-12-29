@@ -27,13 +27,11 @@ import paragon_engine::render::shaders::dao_common::{
     SceneFog,
     SceneLight,
     UNIVERSAL_SOFT_PARTICLE_BIAS,
-    universal_soft_particle_fade,
     vfx_output,
 };
-import bevy_pbr::prepass::utils as prepass_utils;
-import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_clip, mesh_normal_local_to_world};
+import paragon_engine::render::shaders::dao_wearers::{scene_fade, WEARER_SOFT_BIAS};
+import bevy_pbr::render::mesh_functions::{get_tag, get_world_from_local, mesh_position_local_to_clip, mesh_normal_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::{globals, view};
-import bevy_pbr::render::view_transformations::depth_ndc_to_view_z;
 
 struct DaoVfxMesh {
     user_colour: vec4<f32>,
@@ -81,6 +79,8 @@ struct VertexOutput {
     @location(1) normal: vec3<f32>,
     @location(2) to_eye: vec3<f32>,
     @location(3) world_pos: vec3<f32>,
+    // The figure that wears the effect (render/wearers.rs), 0 for none.
+    @location(4) @interpolate(flat) wearer: u32,
 };
 
 @vertex
@@ -94,12 +94,14 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     let world = (world_from_local * vec4<f32>(vertex.position, 1.0)).xyz;
     out.to_eye = view.world_position - world;
     out.world_pos = world;
+    out.wearer = get_tag(vertex.instance_index);
     return out;
 }
 
 @if(DEPTH_PREPASS)
 fn soft_mesh_depth_factor(
     clip_position: vec4<f32>,
+    wearer: u32,
     dwdx: vec3<f32>,
     dwdy: vec3<f32>,
     world_pos: vec3<f32>,
@@ -107,12 +109,7 @@ fn soft_mesh_depth_factor(
     @if(DISABLE_UNIVERSAL_SOFT_PARTICLES)
     return 1.0;
     @else {
-        let raw_scene_depth = prepass_utils::prepass_depth(clip_position, 0u);
-        if (raw_scene_depth <= 0.0) {
-            return 1.0;
-        }
-        let depth_delta = depth_ndc_to_view_z(clip_position.z) - depth_ndc_to_view_z(raw_scene_depth);
-        let fade = universal_soft_particle_fade(depth_delta, UNIVERSAL_SOFT_PARTICLE_BIAS);
+        let fade = scene_fade(clip_position, wearer, UNIVERSAL_SOFT_PARTICLE_BIAS, WEARER_SOFT_BIAS);
         let decal_guard = ground_decal_guard(dwdx, dwdy, world_pos, view.world_position);
         return mix(fade, 1.0, decal_guard);
     }
@@ -121,6 +118,7 @@ fn soft_mesh_depth_factor(
 @else
 fn soft_mesh_depth_factor(
     clip_position: vec4<f32>,
+    wearer: u32,
     dwdx: vec3<f32>,
     dwdy: vec3<f32>,
     world_pos: vec3<f32>,
@@ -252,7 +250,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             } else if (signed_square > 0.0) {
                 fade = 1.0;
             }
-            let depth_fade = soft_mesh_depth_factor(in.clip_position, dwdx, dwdy, in.world_pos);
+            let depth_fade = soft_mesh_depth_factor(in.clip_position, in.wearer, dwdx, dwdy, in.world_pos);
             out = vec4<f32>(
                 rgb,
                 tex.a * material.external_colour.a * material.misc.y * fade * depth_fade,

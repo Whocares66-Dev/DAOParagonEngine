@@ -199,6 +199,7 @@ impl PluginGroup for RenderPlugins {
             .add(render::material::DaoMaterialPlugin)
             .add(render::render_path::RenderPathPlugin)
             .add(render::draw_order::DrawOrderPlugin)
+            .add(render::wearers::WearersPlugin)
             .add(render::CoreRenderPlugin)
             .add(render::glow::GlowPlugin)
             .add(render::vfx::VfxPlugin)

@@ -1,4 +1,5 @@
 use super::*;
+use crate::render::material::effects::SoftFade;
 use crate::render::vfx::asset::EffectLibrary;
 
 /// Fixture: a tint an object is given.
@@ -351,7 +352,16 @@ fn dba_materials_resolve_at_sm3_and_sm2_with_depth_bias_and_pass_blend_state() {
         for object in ["fx_depthbias", "smoketemp"] {
             let resolved = {
                 let mut assets = state.get_mut(app.world_mut()).unwrap();
-                library.material_object(&install, &definitions, &mut assets, object, None, None, false, false)
+                library.material_object(
+                    &install,
+                    &definitions,
+                    &mut assets,
+                    object,
+                    None,
+                    None,
+                    false,
+                    SoftFade::Scene,
+                )
             };
             let Some(VfxMaterial::Sprite { sprite: handle, .. }) = resolved else {
                 panic!("{object}.mao did not resolve to a DaoVfx sprite at detail {detail}");
@@ -371,7 +381,7 @@ fn dba_materials_resolve_at_sm3_and_sm2_with_depth_bias_and_pass_blend_state() {
 /// shapes) must suppress universal soft-particle fading so flush weapon/body flames are not erased by the blade
 /// or character armor behind them, while unattached camera-facing emitters retain universal soft particles.
 #[test]
-fn attached_weapon_emitters_suppress_universal_soft_particles() {
+fn emitters_fade_against_the_scene_their_wearer_or_nothing() {
     use bevy::asset::AssetPlugin;
     use bevy::ecs::system::SystemState;
     use paragon_assets::Attachment;
@@ -405,7 +415,12 @@ fn attached_weapon_emitters_suppress_universal_soft_particles() {
         ..attached_emitter.clone()
     };
 
-    let (attached_mat, crust_mat, unattached_mat) = {
+    let flat_emitter = paragon_assets::Emitter {
+        orientation_behavior: 2,
+        ..attached_emitter.clone()
+    };
+
+    let (attached_mat, crust_mat, unattached_mat, flat_mat) = {
         let mut assets = state.get_mut(app.world_mut()).unwrap();
         let a = library.material(
             &install,
@@ -437,7 +452,17 @@ fn attached_weapon_emitters_suppress_universal_soft_particles() {
             None,
             None,
         );
-        (a, c, u)
+        let f = library.material(
+            &install,
+            &definitions,
+            &mut assets,
+            &flat_emitter,
+            false,
+            true,
+            None,
+            None,
+        );
+        (a, c, u, f)
     };
     let Some(VfxMaterial::Sprite { sprite: attached_h, .. }) = attached_mat else {
         panic!("attached emitter did not resolve to sprite");
@@ -451,10 +476,26 @@ fn attached_weapon_emitters_suppress_universal_soft_particles() {
     else {
         panic!("unattached emitter did not resolve to sprite");
     };
+    let Some(VfxMaterial::Sprite { sprite: flat_h, .. }) = flat_mat else {
+        panic!("flat emitter did not resolve to sprite");
+    };
     let vfx_assets = app.world().resource::<Assets<DaoVfx>>();
-    assert_eq!(vfx_assets.get(&attached_h).unwrap().params.depth_alpha.z, 1.0);
-    assert_eq!(vfx_assets.get(&crust_h).unwrap().params.depth_alpha.z, 1.0);
-    assert_eq!(vfx_assets.get(&unattached_h).unwrap().params.depth_alpha.z, 0.0);
+    assert_eq!(
+        vfx_assets.get(&flat_h).unwrap().params.depth_alpha.z,
+        SoftFade::Never.shader_code()
+    );
+    assert_eq!(
+        vfx_assets.get(&attached_h).unwrap().params.depth_alpha.z,
+        SoftFade::Worn.shader_code()
+    );
+    assert_eq!(
+        vfx_assets.get(&crust_h).unwrap().params.depth_alpha.z,
+        SoftFade::Worn.shader_code()
+    );
+    assert_eq!(
+        vfx_assets.get(&unattached_h).unwrap().params.depth_alpha.z,
+        SoftFade::Scene.shader_code()
+    );
 }
 
 fn vfx_app() -> App {
@@ -560,7 +601,7 @@ fn installed_two_pass_distortion_diffuse_emitter_loads_both_passes() {
             None,
             None,
             false,
-            false,
+            SoftFade::Scene,
         )
         .expect("fx_dd_swipe.mao");
     assert!(

@@ -44,6 +44,7 @@ pub mod trees;
 pub mod vfx;
 pub mod vignette;
 pub(crate) mod volumetric_fog;
+pub(crate) mod wearers;
 
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureFormat};

@@ -8,7 +8,7 @@ use super::{
 use crate::render::frame_space::sanitize_authored_rgba;
 use crate::render::material::{
     distortion::{DaoDistortion, DaoDistortionParams, DistortionKind},
-    effects::{DaoVfx, DaoVfxParams},
+    effects::{DaoVfx, DaoVfxParams, SoftFade},
     scene_fog::FogScene,
 };
 use crate::render::vfx::asset::EffectLibrary;
@@ -121,11 +121,17 @@ impl EffectLibrary {
             return self.mesh_particle(install, definitions, assets, emitter);
         }
         // Facing 2 (`WORLD_AXES`) lies flat in the horizontal ground plane (ground mist, water ripples,
-        // spell rings), and character/weapon crusts (`crust`) or mesh-attached emitters (`attachment.is_some()`,
+        // spell rings). Character/weapon crusts (`crust`) and mesh-attached emitters (`attachment.is_some()`,
         // e.g. Flaming/Frost/Telekinetic Weapons and Health Poultice / Regeneration spawn-volume crusts) spawn
-        // directly inside/around weapon or body meshes where a 35 cm universal depth fade erases them whenever
-        // they sit flush against the blade, limbs, or armor. Authored `_DBA` materials still use their own bias.
-        let suppress_soft_particles = crust || emitter.orientation_behavior == 2 || emitter.attachment.is_some();
+        // directly inside/around weapon or body meshes, where a 35 cm depth fade against those erases them.
+        // Authored `_DBA` materials still use their own bias.
+        let soft_fade = if emitter.orientation_behavior == 2 {
+            SoftFade::Never
+        } else if crust || emitter.attachment.is_some() {
+            SoftFade::Worn
+        } else {
+            SoftFade::Scene
+        };
         self.material_object(
             install,
             definitions,
@@ -134,7 +140,7 @@ impl EffectLibrary {
             contact_sheet.map(|[columns, rows, frames, _]| Vec3::new(columns, rows, frames)),
             tint,
             emitter.use_variation_tint,
-            suppress_soft_particles,
+            soft_fade,
         )
     }
 
@@ -191,7 +197,7 @@ impl EffectLibrary {
             Some(Vec3::ONE),
             None,
             false,
-            false,
+            SoftFade::Scene,
         )? {
             VfxMaterial::Sprite { sprite, .. } => sprite,
             VfxMaterial::Distortion(_) | VfxMaterial::Mesh(..) => return None,
@@ -307,14 +313,14 @@ impl EffectLibrary {
         sheet: Option<Vec3>,
         tint: Option<Vec4>,
         use_variation_tint: bool,
-        suppress_soft_particles: bool,
+        soft_fade: SoftFade,
     ) -> Option<VfxMaterial> {
         let object = object.to_ascii_lowercase();
         let key = format!(
-            "{object}/{sheet:?}/{:?}/{}/{}",
+            "{object}/{sheet:?}/{:?}/{}/{:?}",
             set_variation_tint(tint, use_variation_tint, None),
             definitions.detail(),
-            suppress_soft_particles,
+            soft_fade,
         );
         if let Some(found) = self.materials.get(&key) {
             return found.clone();
@@ -363,7 +369,11 @@ impl EffectLibrary {
             } else {
                 1.0
             };
-            let suppress_universal = suppress_soft_particles || loaded.semantic.to_ascii_lowercase().contains("splat");
+            let soft_fade = if loaded.semantic.to_ascii_lowercase().contains("splat") {
+                SoftFade::Never
+            } else {
+                soft_fade
+            };
             let params = DaoVfxParams {
                 user_colour,
                 contact_sheet: sheet.extend(if sheet_shader { 1.0 } else { 0.0 }),
@@ -378,7 +388,7 @@ impl EffectLibrary {
                 depth_alpha: Vec4::new(
                     depth_alpha_bias,
                     if shader.depth_bias_alpha { 1.0 } else { 0.0 },
-                    if suppress_universal { 1.0 } else { 0.0 },
+                    soft_fade.shader_code(),
                     0.0,
                 ),
             };

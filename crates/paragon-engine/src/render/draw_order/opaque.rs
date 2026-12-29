@@ -113,8 +113,8 @@ pub(super) struct StageQueue<'w, 's> {
 /// indirect-parameter metadata not rebuilt this frame, so `mesh_preprocess.wesl` stored `MeshUniform`s far outside the
 /// phase's output buffer (`output[base_output_index + early + late]`). Unchecked on Metal, those stores page-faulted or
 /// wedged the GPU (dev/qa/gpu-hang.md).
-fn prepare_stage_phases<const GUI: bool>(
-    phases: &mut ViewBinnedRenderPhases<StagedOpaque3d<GUI>>,
+pub(in crate::render) fn prepare_stage_phases<Item: BinnedPhaseItem>(
+    phases: &mut ViewBinnedRenderPhases<Item>,
     views: impl IntoIterator<Item = (RetainedViewEntity, GpuPreprocessingMode)>,
     staged: bool,
 ) {

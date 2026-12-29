@@ -78,6 +78,7 @@ const FULLSCREEN_POSTPROCESS_SHADERS: &[(&str, &str)] = &[
     ("dao_sun_glare.wesl", include_str!("shaders/dao_sun_glare.wesl")),
     ("dao_sun_shafts.wesl", include_str!("shaders/dao_sun_shafts.wesl")),
     ("dao_vfx_composite.wesl", include_str!("shaders/dao_vfx_composite.wesl")),
+    ("dao_wearer_number.wesl", include_str!("shaders/dao_wearer_number.wesl")),
     (
         "dao_volumetric_fog.wesl",
         include_str!("shaders/dao_volumetric_fog.wesl"),
@@ -672,7 +673,7 @@ impl LinkedModule {
 }
 
 /// Shared Bevy/WESL shader linking harness registering all Bevy stub modules and Paragon's
-/// library shaders (`dao_common.wesl`, `dao_shadow.wesl`, `dao_ssr.wesl`) once.
+/// library shaders (`dao_common.wesl`, `dao_shadow.wesl`, `dao_ssr.wesl`, `dao_wearers.wesl`) once.
 pub(super) struct LinkedShaderCache {
     cache: bevy::shader::ShaderCache<String, ()>,
     shaders: bevy::asset::Assets<bevy::shader::Shader>,
@@ -683,6 +684,7 @@ impl LinkedShaderCache {
         ("dao_common.wesl", include_str!("shaders/dao_common.wesl")),
         ("dao_shadow.wesl", include_str!("shaders/dao_shadow.wesl")),
         ("dao_ssr.wesl", include_str!("shaders/dao_ssr.wesl")),
+        ("dao_wearers.wesl", include_str!("shaders/dao_wearers.wesl")),
     ];
 
     pub(super) fn new() -> Self {
@@ -1080,8 +1082,10 @@ fn fullscreen_and_postprocess_shaders_validate_for_vulkan_and_metal() {
             | "dao_distance_blur.wesl"
             | "dao_volumetric_fog.wesl"
             | "dao_dof.wesl"
-            | "dao_gtao.wesl" => {
+            | "dao_gtao.wesl"
+            | "dao_wearer_number.wesl" => {
                 let flag = match name {
+                    "dao_wearer_number.wesl" => "MULTISAMPLED",
                     "dao_vfx_composite.wesl" => "VFX_MSAA",
                     "dao_sun_shafts.wesl" => "SUN_SHAFTS_MSAA",
                     "dao_sun_glare.wesl" => "SUN_GLARE_MSAA",
@@ -1211,7 +1215,7 @@ fn vfx_meshes_and_soft_particles_validate_in_both_colour_spaces() {
         let id = harness.register_shader(name, source);
         match name {
             "dao_vfx_mesh.wesl" => {
-                for (authored, prepass, msaa, disabled, chunky_dd) in [
+                for ((authored, prepass, msaa, disabled, chunky_dd), worn) in [
                     (false, false, false, false, false),
                     (true, false, false, false, false),
                     (true, true, false, false, false),
@@ -1219,12 +1223,16 @@ fn vfx_meshes_and_soft_particles_validate_in_both_colour_spaces() {
                     (true, true, false, true, false),
                     (false, false, false, true, true),
                     (true, true, false, true, true),
-                ] {
+                ]
+                .into_iter()
+                .flat_map(|case| [(case, false), (case, true)])
+                {
                     let mut defs = vec![
                         mat_group.clone(),
                         ShaderDefVal::Bool(VFX_AUTHORED.into(), authored),
                         ShaderDefVal::Bool("DEPTH_PREPASS".into(), prepass),
                         ShaderDefVal::Bool("MULTISAMPLED".into(), msaa),
+                        ShaderDefVal::Bool("WEARERS".into(), worn),
                     ];
                     if disabled {
                         defs.push(ShaderDefVal::Bool("DISABLE_UNIVERSAL_SOFT_PARTICLES".into(), true));
@@ -1232,8 +1240,10 @@ fn vfx_meshes_and_soft_particles_validate_in_both_colour_spaces() {
                     if chunky_dd {
                         defs.push(ShaderDefVal::Bool(VFX_CHUNKY_DD.into(), true));
                     }
-                    let label =
-                        format!("{name} (auth={authored}, pre={prepass}, msaa={msaa}, dis={disabled}, dd={chunky_dd})");
+                    let label = format!(
+                        "{name} (auth={authored}, pre={prepass}, msaa={msaa}, dis={disabled}, dd={chunky_dd}, \
+                         worn={worn})"
+                    );
                     let m = validate_and_lower_with_msl(&label, &harness.link(id, &defs, &label), msl_2_1_options());
                     if chunky_dd {
                         assert!(m.has_ro_storage(3, 41), "{label}");
@@ -1242,18 +1252,22 @@ fn vfx_meshes_and_soft_particles_validate_in_both_colour_spaces() {
                 }
             }
             "dao_vfx.wesl" => {
-                for (prepass, msaa, disabled, persp, ortho) in [
+                for ((prepass, msaa, disabled, persp, ortho), worn) in [
                     (false, false, false, true, false),
                     (true, false, false, true, false),
                     (true, true, false, true, false),
                     (true, false, false, false, true),
                     (true, false, true, false, false),
                     (true, true, true, false, false),
-                ] {
+                ]
+                .into_iter()
+                .flat_map(|case| [(case, false), (case, true)])
+                {
                     let mut defs = vec![
                         mat_group.clone(),
                         ShaderDefVal::Bool("DEPTH_PREPASS".into(), prepass),
                         ShaderDefVal::Bool("MULTISAMPLED".into(), msaa),
+                        ShaderDefVal::Bool("WEARERS".into(), worn),
                     ];
                     if disabled {
                         defs.push(ShaderDefVal::Bool("DISABLE_UNIVERSAL_SOFT_PARTICLES".into(), true));
@@ -1267,11 +1281,13 @@ fn vfx_meshes_and_soft_particles_validate_in_both_colour_spaces() {
                     for authored in [false, true] {
                         defs.push(ShaderDefVal::Bool(VFX_AUTHORED.into(), authored));
                         let label = format!(
-                            "{name} (pre={prepass}, msaa={msaa}, dis={disabled}, p={persp}, o={ortho}, auth={authored})"
+                            "{name} (pre={prepass}, msaa={msaa}, dis={disabled}, p={persp}, o={ortho}, \
+                             auth={authored}, worn={worn})"
                         );
                         let m =
                             validate_and_lower_with_msl(&label, &harness.link(id, &defs, &label), msl_2_1_options());
                         assert_eq!(m.has_binding(0, 18), prepass, "{label}");
+                        assert_eq!(m.has_binding(4, 1), worn && prepass, "{label}");
                         check_vfx(&label, &m, authored, false);
                         defs.pop();
                     }

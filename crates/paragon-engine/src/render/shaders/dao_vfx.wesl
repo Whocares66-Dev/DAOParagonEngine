@@ -20,9 +20,10 @@
 //
 // Not yet: the alternate decal (vfx0_alt.psh: lerp to a second texture by TEXCOORD0.w).
 
-import paragon_engine::render::shaders::dao_common::{fog_authored, SceneFog, vfx_output, UNIVERSAL_SOFT_PARTICLE_BIAS, universal_soft_particle_fade, ground_decal_guard};
+import paragon_engine::render::shaders::dao_common::{fog_authored, SceneFog, vfx_output, UNIVERSAL_SOFT_PARTICLE_BIAS, ground_decal_guard};
+import paragon_engine::render::shaders::dao_wearers::{scene_fade, wearer_bias, wearer_known};
 import bevy_pbr::prepass::utils as prepass_utils;
-import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_clip};
+import bevy_pbr::render::mesh_functions::{get_tag, get_world_from_local, mesh_position_local_to_clip};
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::view_transformations::depth_ndc_to_view_z;
 
@@ -35,7 +36,8 @@ struct DaoVfx {
     // Unused x, family (0 blend, 1 additive, 2 unfogged), volume mode, alpha test.
     misc: vec4<f32>,
     // Soft-particle depth fade (_DBA): x = mml_fDepthAlphaBias (metres), y = DBA enabled flag,
-    // z = suppress universal soft-particle fade (1.0 for ground-draped splats and world-flat facing 2).
+    // z = what the universal soft-particle fade leaves out (effects.rs's SoftFade): 0 nothing, 1 everything where the
+    // wearer is unknown, 2 everything (ground-draped splats and world-flat facing 2).
     depth_alpha: vec4<f32>,
 };
 
@@ -59,6 +61,8 @@ struct VertexOutput {
     @location(0) uv: vec4<f32>,
     @location(1) colour: vec4<f32>,
     @location(2) world_pos: vec3<f32>,
+    // The figure that wears the effect (render/wearers.rs), 0 for none.
+    @location(3) @interpolate(flat) wearer: u32,
 };
 
 @vertex
@@ -82,6 +86,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     let world = (world_from_local * vec4<f32>(vertex.position, 1.0)).xyz;
     out.colour = vertex.colour;
     out.world_pos = world;
+    out.wearer = get_tag(vertex.instance_index);
     return out;
 }
 
@@ -102,6 +107,8 @@ fn soft_particle_depth_fade(depth_delta: f32, bias: f32) -> f32 {
 @if(DEPTH_PREPASS)
 fn dba_depth_factor(
     clip_position: vec4<f32>,
+    wearer: u32,
+    own: f32,
     depth_alpha: vec4<f32>,
     is_volume: bool,
     dwdx: vec3<f32>,
@@ -109,11 +116,11 @@ fn dba_depth_factor(
     world_pos: vec3<f32>,
 ) -> f32 {
     let is_dba = depth_alpha.y > 0.5;
-    let suppress_universal = depth_alpha.z > 0.5;
+    let suppress_universal = depth_alpha.z > 1.5 || (depth_alpha.z > 0.5 && !wearer_known(wearer));
     // `alpha_tested` in DaoVfx is only `out.a <= 0.0` (ALPHAREF 0 on `VFXBlendVolTex.sta` / `_DBA`),
     // never an opaque cutout, while non-blended / depth-writing pipelines disable universal soft
     // particles via `DISABLE_UNIVERSAL_SOFT_PARTICLES` in `effects.rs`, and ground-draped splats
-    // plus world-flat horizontal (`facing 2`) emitters set `depth_alpha.z = 1.0`.
+    // plus world-flat horizontal (`facing 2`) emitters set `depth_alpha.z = 2.0`.
     @if(DISABLE_UNIVERSAL_SOFT_PARTICLES)
     let use_universal = false;
     @else
@@ -122,18 +129,18 @@ fn dba_depth_factor(
     if (!is_dba && !use_universal) {
         return 1.0;
     }
-    let raw_scene_depth = prepass_utils::prepass_depth(clip_position, 0u);
-    // In Bevy's reverse-Z infinite perspective, 0.0 is the cleared far background (no opaque surface).
-    if (raw_scene_depth <= 0.0) {
-        return 1.0;
-    }
-    // View space looks down -Z, so particle_view_z - scene_view_z == scene_depth - particle_depth (metres).
-    let depth_delta = depth_ndc_to_view_z(clip_position.z) - depth_ndc_to_view_z(raw_scene_depth);
     if (is_dba) {
+        let raw_scene_depth = prepass_utils::prepass_depth(clip_position, 0u);
+        // In Bevy's reverse-Z infinite perspective, 0.0 is the cleared far background (no opaque surface).
+        if (raw_scene_depth <= 0.0) {
+            return 1.0;
+        }
+        // View space looks down -Z, so particle_view_z - scene_view_z == scene_depth - particle_depth (metres).
+        let depth_delta = depth_ndc_to_view_z(clip_position.z) - depth_ndc_to_view_z(raw_scene_depth);
         return soft_particle_depth_fade(depth_delta, depth_alpha.x);
     }
     let bias = select(UNIVERSAL_SOFT_PARTICLE_BIAS, VOLUME_SOFT_PARTICLE_BIAS, is_volume);
-    let fade = universal_soft_particle_fade(depth_delta, bias);
+    let fade = scene_fade(clip_position, wearer, bias, own);
     let decal_guard = ground_decal_guard(dwdx, dwdy, world_pos, view.world_position);
     return mix(fade, 1.0, decal_guard);
 }
@@ -141,6 +148,8 @@ fn dba_depth_factor(
 @else
 fn dba_depth_factor(
     clip_position: vec4<f32>,
+    wearer: u32,
+    own: f32,
     depth_alpha: vec4<f32>,
     is_volume: bool,
     dwdx: vec3<f32>,
@@ -155,6 +164,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Compute world-position derivatives in uniform control flow before any branches.
     let dwdx = dpdx(in.world_pos);
     let dwdy = dpdy(in.world_pos);
+    let duvdx = dpdx(in.uv.xy);
+    let duvdy = dpdy(in.uv.xy);
     let is_volume = material.misc.z > 0.5;
     var tex = textureSample(decal_texture, decal_sampler, in.uv.xy);
     if (is_volume) {
@@ -171,7 +182,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         alpha = min(alpha, max(rgb.r, max(rgb.g, rgb.b)));
     }
     let alpha_tested = material.misc.w > 0.5;
-    alpha *= dba_depth_factor(in.clip_position, material.depth_alpha, is_volume, dwdx, dwdy, in.world_pos);
+    // The fade only scales alpha: the empty part of a sprite, most of a large glow, needs no depth.
+    if (alpha > 0.0) {
+        let cells = select(vec2<f32>(1.0), material.contact_sheet.xy, material.contact_sheet.w > 0.0);
+        let own = wearer_bias(dwdx, dwdy, duvdx, duvdy, cells);
+        let depth_alpha = material.depth_alpha;
+        alpha *= dba_depth_factor(in.clip_position, in.wearer, own, depth_alpha, is_volume, dwdx, dwdy, in.world_pos);
+    }
     if (alpha_tested && alpha <= 0.0) {
         discard;
     }

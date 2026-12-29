@@ -30,6 +30,7 @@ use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 
 mod opaque;
 mod transparent;
+pub(super) use opaque::prepare_stage_phases;
 use opaque::{CharacterOpaque3d, GuiOpaque3d, queue_stage};
 pub(super) mod composite;
 use transparent::{DrawBlended, DrawNextBlended, order_transparent};

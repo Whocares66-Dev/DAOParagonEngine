@@ -47,7 +47,9 @@ fn specialize_effect(descriptor: &mut bevy::render::render_resource::RenderPipel
     if draw.alpha_mode() != AlphaMode::Opaque {
         super::apply_authored_target(descriptor);
     }
-    if !universal_soft_particles_enabled_for_draw(draw, soft_particles_env_enabled()) {
+    if universal_soft_particles_enabled_for_draw(draw, soft_particles_env_enabled()) {
+        crate::render::wearers::bind(descriptor);
+    } else {
         disable_universal_soft_particles(descriptor);
     }
 }
@@ -104,6 +106,29 @@ pub const ATTRIBUTE_VFX_BINORMAL: bevy::mesh::MeshVertexAttribute = bevy::mesh::
     bevy::render::render_resource::VertexFormat::Float32x3,
 );
 
+/// What an emitter's sprites fade against where they meet the scene ([`DaoVfxParams::depth_alpha`]'s `z`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SoftFade {
+    /// Whatever is behind them.
+    #[default]
+    Scene,
+    /// The scene and, over a shorter ramp, their wearer ([`crate::render::wearers`]): crusts, and emitters born on their
+    /// owner's shapes. They sit on limbs and blades, so in a view that cannot tell the wearer they do not fade at all.
+    Worn,
+    /// Nothing: they lie flat on the ground (`facing 2`, splats).
+    Never,
+}
+
+impl SoftFade {
+    pub(crate) fn shader_code(self) -> f32 {
+        match self {
+            Self::Scene => 0.0,
+            Self::Worn => 1.0,
+            Self::Never => 2.0,
+        }
+    }
+}
+
 /// The uniform block of [`DaoVfx`], laid out as `shaders/dao_vfx.wesl`'s `DaoVfx`.
 #[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
 pub struct DaoVfxParams {
@@ -118,8 +143,8 @@ pub struct DaoVfxParams {
     pub misc: Vec4,
     /// Soft-particle depth fade (`_DBA` families: `vfx0_dba.psh` / `sm2_vfx0_dba.psh`, #225):
     /// `x` is `mml_fDepthAlphaBias` in metres (default `1.0`), `y` is `1.0` when DBA is active
-    /// and `0.0` otherwise, `z` is `1.0` to suppress universal soft-particle fading (ground-draped
-    /// splats and world-flat `facing 2` emitters), and `w` is unused.
+    /// and `0.0` otherwise, `z` is what the universal soft-particle fade leaves out ([`SoftFade`]), and
+    /// `w` is unused.
     pub depth_alpha: Vec4,
 }
 

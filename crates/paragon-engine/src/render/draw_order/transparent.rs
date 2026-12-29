@@ -1,6 +1,7 @@
 //! Transparent distance ordering and batching boundaries for blended meshes.
 
 use super::apply_order;
+use crate::render::wearers::{SetWearers, WEARERS_GROUP};
 use bevy::core_pipeline::core_3d::{Transparent3d, TransparentSortingInfo3d};
 use bevy::math::{Affine3, Affine3Ext, FloatOrd};
 use bevy::pbr::{DrawMaterial, MeshInputUniform, MeshUniform, RenderMeshInstances};
@@ -13,7 +14,7 @@ use bevy::render::render_resource::PipelineCache;
 use bevy::render::sync_world::{MainEntity, MainEntityHashMap};
 use bevy::render::view::ExtractedView;
 // Bevy includes the draw function ID in its batch key. These commands both delegate to DrawMaterial.
-pub(super) type DrawBlended = (DrawMaterial,);
+pub(super) type DrawBlended = (SetWearers<WEARERS_GROUP>, DrawMaterial);
 pub(super) type DrawNextBlended = (DrawBlended,);
 
 /// The game sorts its blended objects farthest first (`SODistanceSort::SortFarthestFirst` 0x00472060, `std::_Sort` by

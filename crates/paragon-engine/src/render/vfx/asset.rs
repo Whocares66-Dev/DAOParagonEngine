@@ -1,7 +1,7 @@
 //! An effect read once ([`EffectAsset`]): its row, its model's parts, its phases' clips with the channels they drive,
 //! and each emitter's material; and the library of the effects and materials read (`EffectLibrary`).
 
-use crate::render::material::{distortion::DaoDistortion, effects::DaoVfx, effects::DaoVfxMesh};
+use crate::render::material::{distortion::DaoDistortion, effects::DaoVfx, effects::DaoVfxMesh, effects::SoftFade};
 use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -525,7 +525,16 @@ impl EffectLibrary {
                 let sheet = splat
                     .contact_sheet()
                     .map(|[columns, rows, frames, _]| Vec3::new(columns, rows, frames));
-                match self.material_object(install, definitions, assets, &splat.material, sheet, None, false, true)? {
+                match self.material_object(
+                    install,
+                    definitions,
+                    assets,
+                    &splat.material,
+                    sheet,
+                    None,
+                    false,
+                    SoftFade::Never,
+                )? {
                     VfxMaterial::Sprite { sprite, .. } => Some(sprite),
                     _ => None,
                 }
