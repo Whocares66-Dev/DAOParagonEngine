@@ -2041,3 +2041,47 @@ fn generic_target_scaling_infers_arbitrary_curves_and_rank_multipliers() {
     assert!(notes.contains(&"(Boss: 50%)".to_owned()));
     assert!(notes.contains(&"(Elite Boss: 0)".to_owned()));
 }
+
+#[test]
+fn renewed_assault_positive_enemy_stats_render_green() {
+    use super::probe::CasterSnapshot;
+    use super::specs::{EffectScopeFilter, format_ability_spec_html_scoped};
+
+    let tables = make_tables();
+    let mut world = World::default();
+    let shale = world.add(ObjectType::Creature, "shale", "", OBJECT_INVALID, Vec3::ZERO);
+    world.abilities_mut(shale).unwrap().give(AbilityType::Talent, 300_400); // Stone Aura
+    world.abilities_mut(shale).unwrap().give(AbilityType::Talent, 300_402); // Renewed Assault
+    let snap = CasterSnapshot::from_world(&world, Some(shale));
+
+    for ability in [300_400, 300_402] {
+        let html = format_ability_spec_html_scoped(
+            &world,
+            &tables,
+            Some(shale),
+            Some(shale),
+            &snap,
+            ability,
+            None,
+            TooltipTheme::Parchment,
+            EffectScopeFilter::All,
+        )
+        .unwrap();
+        let (_, enemies_section) = html
+            .split_once("Effects (Enemies)")
+            .expect("must have Effects (Enemies) section");
+        assert!(
+            enemies_section.contains("Attack\t<font color='#1E6B24'>+5</font>")
+                && enemies_section.contains("Defense\t<font color='#1E6B24'>+5</font>"),
+            "ability {ability}: positive enemy Attack/Defense (+5) must render green: {enemies_section}"
+        );
+        assert!(
+            !enemies_section.contains("#990000'>+5</font>"),
+            "ability {ability}: positive enemy Attack/Defense (+5) must not render red: {enemies_section}"
+        );
+        assert!(
+            enemies_section.contains("Movement speed\t<font color='#990000'>-25%</font>"),
+            "ability {ability}: enemy Movement speed (-25%) must remain red: {enemies_section}"
+        );
+    }
+}

@@ -323,8 +323,8 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             if has_ra {
                 b.section("Effects (Enemies)");
                 // Vanilla sign bug in `shale_aoe_duration.ncs` 0x07b8: passes +5.0 to `EffectModifyPropertyHostile`.
-                b.bad("Attack", "+5");
-                b.bad("Defense", "+5");
+                b.prop(ATTACK, 5.0);
+                b.prop(DEFENSE, 5.0);
                 b.bad("Movement speed", "-25%");
             }
         }
@@ -355,8 +355,9 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.sub_prop(ARMOR_PENETRATION, 3.0);
             b.section("Effects (Enemies)");
             b.skill_group(300_400);
-            b.sub_bad("Attack", "+5");
-            b.sub_bad("Defense", "+5");
+            // Vanilla sign bug in `shale_aoe_duration.ncs` 0x07b8: passes +5.0 to `EffectModifyPropertyHostile`.
+            b.sub_prop(ATTACK, 5.0);
+            b.sub_prop(DEFENSE, 5.0);
             b.sub_bad("Movement speed", "-25%");
         }
         // Supernatural Resilience (300403)
