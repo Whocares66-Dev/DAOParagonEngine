@@ -64,6 +64,12 @@ pub struct ItemView {
     pub indestructible: bool,
     /// Item +0x5D0, `DefaultAmmo`: the engine's made ammunition.
     pub default_ammo: bool,
+    /// Detailed Stats `Set Bonus` section formatted for `tooltips.gfx` (`TooltipTheme::Dark`), read by
+    /// `ItemUtils.SetupEquipableTooltip`; empty when Detailed Stats is disabled or the item is not part of a set.
+    pub set_bonus_tooltip: String,
+    /// Detailed Stats `Set Bonus` section formatted for `itemexamine.gfx` (`TooltipTheme::ItemExamine`), read by
+    /// `ItemExamine.GetExamineText`; empty when Detailed Stats is disabled or the item is not part of a set.
+    pub set_bonus_examine: String,
 }
 
 /// The container the loot panel shows (`Container.*`, `GUIInventory.ContainerView`).
@@ -155,6 +161,8 @@ impl ItemView {
             ["NewlyAcquired"] => Some(flag(self.newly_acquired)),
             ["Indestructible"] => Some(flag(self.indestructible)),
             ["DefaultAmmo"] => Some(flag(self.default_ammo)),
+            ["SetBonus"] => Some(self.set_bonus_tooltip.clone()),
+            ["ExamineSetBonus"] => Some(self.set_bonus_examine.clone()),
             // The two lists as the movies read them (ItemUtils.as: `GetNumMembers` of the list, then each member by its
             // index): the count, then a property's itemprps row or its power.
             ["Properties"] => Some(self.properties.len().to_string()),

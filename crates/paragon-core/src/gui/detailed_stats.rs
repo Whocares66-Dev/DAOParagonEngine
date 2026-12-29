@@ -602,26 +602,22 @@ fn render_ability_spec_shared(
     )
 }
 
-/// Appends item set bonus details (`item_sets.gda`) to an item's description when [`DetailedStats`] is enabled.
+/// Returns the formatted `Set Bonus` section HTML (`item_sets.gda`) for an item when [`DetailedStats`] is enabled, or
+/// an empty string when disabled or when the item does not belong to a set.
 ///
 /// Items declare membership in an equipment set via their `ITEM_SET` local integer variable (checked by
-/// `player_core.ncs`).
-pub fn annotate_item_description(world: &World, tables: &dyn Data, item_id: u32, description: String) -> String {
+/// `player_core.ncs`). Kept separate from the item's flavor `Description` so UI movies place `Set Bonus` in its own
+/// section after requirements, stats, properties, and runes.
+pub fn item_set_bonus_html(world: &World, tables: &dyn Data, item_id: u32, theme: TooltipTheme) -> String {
     if !world.detailed_stats() {
-        return description;
+        return String::new();
     }
     let Some(set_id) = world
         .script_state(item_id)
         .and_then(|s| s.locals.ints.get("ITEM_SET").copied())
         .filter(|&id| id > 0)
     else {
-        return description;
+        return String::new();
     };
-    let suffix = format_item_set_details(tables, set_id, TooltipTheme::Dark);
-    if suffix.is_empty() {
-        description
-    } else {
-        let body = trim_trailing_breaks(&description);
-        format!("{body}{suffix}")
-    }
+    format_item_set_details(tables, set_id, theme)
 }

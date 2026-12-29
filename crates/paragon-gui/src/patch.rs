@@ -27,6 +27,7 @@ const TAG_PLACE_OBJECT3: u16 = 70;
 
 const OP_POP: u8 = 0x17;
 const OP_CALL_FUNCTION: u8 = 0x3D;
+const OP_STORE_REGISTER: u8 = 0x87;
 const OP_CONSTANT_POOL: u8 = 0x88;
 const OP_DEFINE_FUNCTION2: u8 = 0x8E;
 const OP_TRY: u8 = 0x8F;
@@ -90,6 +91,7 @@ impl Value {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Op {
+    Subtract = 0x0B,
     Divide = 0x0D,
     Not = 0x12,
     Pop = 0x17,
@@ -1311,6 +1313,203 @@ pub fn inject_horizontal_rule_export(movie: &[u8], export_name: &str, width: u16
     out.splice(insert_at..insert_at, injected);
     out[4..8].copy_from_slice(&new_header_len.to_le_bytes());
     Some(out)
+}
+
+/// Wraps `_global.ItemExamine.GetExamineText` (when `__Packages.ItemExamine` is exported) and/or
+/// `_global.ItemUtils.SetupEquipableTooltip` (when `__Packages.ItemUtils` is exported) via a Frame-1 `DoAction` so
+/// Detailed Stats `Set Bonus` sections appear at the very end of the stats/properties block (after requirements,
+/// stats, properties, and runes) instead of inside the item flavor description.
+///
+/// Reads `<token>.ExamineSetBonus` in `ItemExamine` (14pt, `itemexamine_linebreak`) and `<item.TokenName>.SetBonus`
+/// in `ItemUtils.SetupEquipableTooltip` (11pt, `tooltip_linebreak`), trimming trailing `\n` from the base text before
+/// appending so section spacing matches ability tooltips.
+pub fn append_item_set_bonus_hook(movie: &[u8]) -> Option<Vec<u8>> {
+    let has_examine = exported_character(movie, "__Packages.ItemExamine").is_some();
+    let has_utils = exported_character(movie, "__Packages.ItemUtils").is_some();
+    if !has_examine && !has_utils {
+        return None;
+    }
+
+    let store_reg = |r: u8| -> Vec<u8> { vec![OP_STORE_REGISTER, 1, 0, r] };
+    let global_class = |class_name: &str| -> Vec<u8> {
+        join(&[
+            push(&[Value::text("_global")]),
+            do_op(Op::GetVariable),
+            push(&[Value::text(class_name)]),
+            do_op(Op::GetMember),
+        ])
+    };
+    let wrap_method = |class_name: &str,
+                       method_name: &str,
+                       orig_prop: &str,
+                       token_member: Option<&str>,
+                       field_suffix: &str|
+     -> Vec<u8> {
+        // Registers: r1 = this (class), r2 = arg (token or item), r3 = text, r4 = bonus.
+        let token_expr = match token_member {
+            Some(member) => join(&[push(&[Value::Register(2), Value::text(member)]), do_op(Op::GetMember)]),
+            None => push(&[Value::Register(2)]),
+        };
+
+        // Trim loop body: r3 = r3.substr(0, r3.length - 1);
+        let trim_step = join(&[
+            push(&[Value::Register(3), Value::text("length")]),
+            do_op(Op::GetMember),
+            push(&[Value::Integer(1)]),
+            do_op(Op::Subtract),
+            push(&[
+                Value::Integer(0),
+                Value::Integer(2),
+                Value::Register(3),
+                Value::text("substr"),
+            ]),
+            do_op(Op::CallMethod),
+            store_reg(3),
+            do_op(Op::Pop),
+        ]);
+        // Check r3.charAt(r3.length - 1) == "\n"
+        let char_check = join(&[
+            push(&[Value::Register(3), Value::text("length")]),
+            do_op(Op::GetMember),
+            push(&[Value::Integer(1)]),
+            do_op(Op::Subtract),
+            push(&[Value::Integer(1), Value::Register(3), Value::text("charAt")]),
+            do_op(Op::CallMethod),
+            push(&[Value::text("\n")]),
+            do_op(Op::Equals2),
+            do_op(Op::Not),
+        ]);
+        // Check r3.length > 0
+        let len_check = join(&[
+            push(&[Value::Register(3), Value::text("length")]),
+            do_op(Op::GetMember),
+            push(&[Value::Integer(0)]),
+            do_op(Op::Greater),
+            do_op(Op::Not),
+        ]);
+        // Back-jump covers: len_check + branch_if(5) + char_check + branch_if(5) + trim_step + jump(5)
+        let loop_body_after_char = trim_step.len() + 5;
+        let loop_body_after_len = char_check.len() + 5 + loop_body_after_char;
+        let back_offset = -i16::try_from(len_check.len() + 5 + loop_body_after_len).expect("loop fits i16");
+        let trim_loop = join(&[
+            len_check,
+            branch_if(i16::try_from(loop_body_after_len).expect("branch fits i16")),
+            char_check,
+            branch_if(i16::try_from(loop_body_after_char).expect("branch fits i16")),
+            trim_step,
+            jump(back_offset),
+        ]);
+
+        let append_block = join(&[
+            trim_loop,
+            push(&[Value::Register(3), Value::Register(4)]),
+            do_op(Op::Add2),
+            store_reg(3),
+            do_op(Op::Pop),
+        ]);
+
+        let fn_body = join(&[
+            // r3 = this.<orig_prop>(arg)
+            push(&[
+                Value::Register(2),
+                Value::Integer(1),
+                Value::Register(1),
+                Value::text(orig_prop),
+            ]),
+            do_op(Op::CallMethod),
+            store_reg(3),
+            do_op(Op::Pop),
+            // r4 = ExternalCommands.GetValue(<token> + <field_suffix>)
+            token_expr,
+            push(&[Value::text(field_suffix)]),
+            do_op(Op::Add2),
+            push(&[Value::Integer(1), Value::text("ExternalCommands")]),
+            do_op(Op::GetVariable),
+            push(&[Value::text("GetValue")]),
+            do_op(Op::CallMethod),
+            store_reg(4),
+            do_op(Op::Pop),
+            // if (r4.length > 0) { trim trailing '\n'; r3 += r4; }
+            push(&[Value::Register(4), Value::text("length")]),
+            do_op(Op::GetMember),
+            push(&[Value::Integer(0)]),
+            do_op(Op::Greater),
+            do_op(Op::Not),
+            branch_if(i16::try_from(append_block.len()).expect("append block fits i16")),
+            append_block,
+            // return r3
+            push(&[Value::Register(3)]),
+            do_op(Op::Return),
+        ]);
+
+        // Anonymous DefineFunction2 with 1 param (r2), `this` in r1, and 5 total registers (r0..r4).
+        let mut record = Vec::new();
+        append_cstr(&mut record, "");
+        record.extend_from_slice(&1u16.to_le_bytes());
+        record.push(5); // register count: r0 reserved, r1=this, r2=arg, r3=text, r4=bonus
+        record.extend_from_slice(&0x0029u16.to_le_bytes()); // preload this, suppress arguments/super
+        record.push(2);
+        append_cstr(&mut record, "arg");
+        record.extend_from_slice(&(fn_body.len() as u16).to_le_bytes());
+        let mut wrapper_fn = Vec::with_capacity(3 + record.len() + fn_body.len());
+        wrapper_fn.push(OP_DEFINE_FUNCTION2);
+        wrapper_fn.extend_from_slice(&(record.len() as u16).to_le_bytes());
+        wrapper_fn.extend_from_slice(&record);
+        wrapper_fn.extend_from_slice(&fn_body);
+
+        let install = join(&[
+            // _global.<class>.<orig_prop> = _global.<class>.<method>
+            global_class(class_name),
+            push(&[Value::text(orig_prop)]),
+            global_class(class_name),
+            push(&[Value::text(method_name)]),
+            do_op(Op::GetMember),
+            do_op(Op::SetMember),
+            // _global.<class>.<method> = wrapper_fn
+            global_class(class_name),
+            push(&[Value::text(method_name)]),
+            wrapper_fn,
+            do_op(Op::SetMember),
+        ]);
+        let guard_orig = join(&[
+            global_class(class_name),
+            push(&[Value::text(orig_prop)]),
+            do_op(Op::GetMember),
+            push(&[Value::Undefined]),
+            do_op(Op::Equals2),
+            do_op(Op::Not),
+            branch_if(i16::try_from(install.len()).expect("install block fits i16")),
+            install,
+        ]);
+        join(&[
+            global_class(class_name),
+            push(&[Value::Undefined]),
+            do_op(Op::Equals2),
+            branch_if(i16::try_from(guard_orig.len()).expect("guard block fits i16")),
+            guard_orig,
+        ])
+    };
+
+    let mut pieces = Vec::new();
+    if has_examine {
+        pieces.push(wrap_method(
+            "ItemExamine",
+            "GetExamineText",
+            "__origGetExamineText",
+            None,
+            ".ExamineSetBonus",
+        ));
+    }
+    if has_utils {
+        pieces.push(wrap_method(
+            "ItemUtils",
+            "SetupEquipableTooltip",
+            "__origSetupEquipableTooltip",
+            Some("TokenName"),
+            ".SetBonus",
+        ));
+    }
+    append_do_action(movie, &join(&pieces))
 }
 
 /// Enables `EditTextFlag::HTML` (`0x0200`) on any `DefineEditText` character placed directly inside the sprite

@@ -740,3 +740,401 @@ fn header_total_parens_stay_one_unit_across_locales_and_font_scales() {
         });
     }
 }
+
+/// Verifies end-to-end on real `itemexamine.gfx` (14pt, 320.55px) and `tooltips.gfx` (11pt, 200px) that:
+/// 1. `Set Bonus` is NOT placed inside `ItemDescriptionText_mc` (flavor description stays clean).
+/// 2. `append_item_set_bonus_hook` appends `Set Bonus` at the end of `ItemExamineText_mc` AFTER Type / Material /
+///    Stats / Properties, with an exported `itemexamine_linebreak` divider and no internal GDA label parenthetical.
+/// 3. Labels and values (e.g. `Electrical resistance` `+25%` and `Armor` `+1`) have clean horizontal separation
+///    (zero collision), exact ones-digit alignment (`< 0.6px`), and zero wrapping in both `ItemExamine` and `Dark`.
+#[test]
+fn real_itemexamine_and_tooltip_place_and_align_item_set_bonus() {
+    let game = paragon_assets::game_install();
+    if !game.exists() {
+        return;
+    }
+    let index = Arc::new(paragon_assets::Index::build(&game, None, None).expect("open game install"));
+
+    // Build real Stormchaser-style set bonus (`Electrical resistance +25%`, `Armor +1`) dynamically from table data.
+    struct SetData;
+    impl paragon_core::world::game::Data for SetData {
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _name: &str) -> Option<String> {
+            if table == paragon_core::tables::item_sets::ID && row == 42 && column == "Label" {
+                return Some("warrior heavy armor set".into());
+            }
+            None
+        }
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _name: &str) -> Option<i32> {
+            if table == paragon_core::tables::item_sets::ID && row == 42 {
+                return match column {
+                    "Prop1" => Some(16), // Electrical resistance
+                    "Prop2" => Some(11), // Armor
+                    _ => None,
+                };
+            }
+            if table == paragon_core::tables::properties::ID && column == "NameStrRef" {
+                return match row {
+                    16 => Some(1001),
+                    11 => Some(1002),
+                    _ => None,
+                };
+            }
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _name: &str) -> Option<f32> {
+            if table == paragon_core::tables::item_sets::ID && row == 42 {
+                return match column {
+                    "Prop1Value" => Some(25.0),
+                    "Prop2Value" => Some(1.0),
+                    _ => None,
+                };
+            }
+            None
+        }
+        fn string(&self, strref: i32) -> Option<String> {
+            match strref {
+                1001 => Some("Electrical resistance".into()),
+                1002 => Some("Armor".into()),
+                _ => None,
+            }
+        }
+    }
+
+    let mut w = paragon_core::world::World::default();
+    w.set_detailed_stats(true);
+    let area = w.add(
+        paragon_core::world::state::object::ObjectType::Area,
+        "a",
+        "",
+        0,
+        paragon_core::math::Vec3::ZERO,
+    );
+    let helm = w.add(
+        paragon_core::world::state::object::ObjectType::Item,
+        "stormchaser_helm",
+        "",
+        area,
+        paragon_core::math::Vec3::ZERO,
+    );
+    w.script_state_mut(helm)
+        .unwrap()
+        .locals
+        .ints
+        .insert("ITEM_SET".to_owned(), 42);
+
+    let examine_bonus = paragon_core::gui::detailed_stats::item_set_bonus_html(
+        &w,
+        &SetData,
+        helm,
+        paragon_core::gui::detailed_stats::TooltipTheme::ItemExamine,
+    );
+    let tooltip_bonus = paragon_core::gui::detailed_stats::item_set_bonus_html(
+        &w,
+        &SetData,
+        helm,
+        paragon_core::gui::detailed_stats::TooltipTheme::Dark,
+    );
+    assert!(examine_bonus.contains(">Set Bonus</font>"), "{examine_bonus}");
+    assert!(
+        !examine_bonus.contains("warrior heavy armor set"),
+        "must not emit internal GDA label: {examine_bonus}"
+    );
+    assert!(examine_bonus.contains("itemexamine_linebreak"), "{examine_bonus}");
+    assert!(tooltip_bonus.contains("tooltip_linebreak"), "{tooltip_bonus}");
+
+    let fonts_raw = index.read("fonts_en-us.gfx").expect("read fonts_en-us.gfx");
+    let (fonts_swf, _) = gfx::to_swf(&fonts_raw, &mut |_| None).expect("convert fonts_en-us.gfx");
+    let fonts_swf = paragon_gui::fonts::with_font_lib_exports(&fonts_swf).expect("export font aliases");
+
+    // 1. Real `itemexamine.gfx` patched with `itemexamine_linebreak` + `append_item_set_bonus_hook`.
+    let ie_raw = index.read("itemexamine.gfx").expect("read itemexamine.gfx");
+    let (ie_swf, _) = gfx::to_swf(&ie_raw, &mut |_| None).expect("convert itemexamine.gfx");
+    let ie_swf =
+        paragon_gui::patch::inject_horizontal_rule_export(&ie_swf, "itemexamine_linebreak", 300, [0xCE, 0xB8, 0x74])
+            .expect("inject itemexamine_linebreak");
+    assert!(
+        paragon_gui::patch::exported_character(&ie_swf, "itemexamine_linebreak").is_some(),
+        "itemexamine_linebreak must be exported"
+    );
+    let ie_swf = paragon_gui::patch::append_item_set_bonus_hook(&ie_swf).expect("append item set bonus hook");
+    let ie_swf = paragon_gui::bridge::inject(&ie_swf, &[]).expect("inject bridge");
+
+    struct ExamineHost {
+        examine_bonus: String,
+        tooltip_bonus: String,
+    }
+    impl Host for ExamineHost {
+        fn fscommand(&mut self, name: &str, args: &str) -> Option<Reply> {
+            match name {
+                "GetNumMembers" => Some(ExternalValue::Number(0.0).into()),
+                "Get2DAValue" => Some(ExternalValue::String("1".into()).into()),
+                "GetTlkString" => Some(ExternalValue::String("Heavy Helmet".into()).into()),
+                "GetNum2DARows" => Some(ExternalValue::Number(0.0).into()),
+                "GetItemRequirements" => Some(ExternalValue::List(Vec::new()).into()),
+                "ReplaceDesignerTags" => Some(ExternalValue::String(args.to_owned()).into()),
+                _ => None,
+            }
+        }
+        fn external(&mut self, name: &str, args: &[ExternalValue]) -> ExternalValue {
+            let key = match args.first() {
+                Some(ExternalValue::String(s)) => s.as_str(),
+                _ => return ExternalValue::Null,
+            };
+            match name {
+                "GetValue" | "GetString" | "GetNumber" => match key {
+                    "GUIItemExamine.ItemToken" => ExternalValue::String("TestItem".into()),
+                    "GUIItemExamine.RightSide" | "GUIItemExamine.CheckRequirements" => {
+                        ExternalValue::String("0".into())
+                    }
+                    "DebugOptions.EnableDebugHelpers" => ExternalValue::String("0".into()),
+                    "TestItem.ID" => ExternalValue::String("42".into()),
+                    "TestItem.Name" => ExternalValue::String("Stormchaser Helm".into()),
+                    "TestItem.BaseItemID" => ExternalValue::String("17".into()),
+                    "TestItem.Icon" => ExternalValue::String(String::new()),
+                    "TestItem.Cost" => ExternalValue::String("79250".into()),
+                    "TestItem.StackSize" => ExternalValue::String("1".into()),
+                    "TestItem.MaterialType" => ExternalValue::String("6".into()),
+                    "TestItem.Description" => ExternalValue::String("This helmet was made for a templar.".into()),
+                    "TestItem.ExamineSetBonus" => ExternalValue::String(self.examine_bonus.clone()),
+                    "TestItem.SetBonus" => ExternalValue::String(self.tooltip_bonus.clone()),
+                    _ => ExternalValue::Null,
+                },
+                _ => ExternalValue::Undefined,
+            }
+        }
+    }
+
+    let files_index = index.clone();
+    let files = Box::new(move |url: &str| {
+        let file = url.rsplit('/').next().unwrap_or("");
+        let bytes = files_index.read(&file.replace(".swf", ".gfx")).ok()?;
+        gfx::to_swf(&bytes, &mut |_| None).ok().map(|(s, _)| Arc::from(s))
+    });
+    let renderer = NullRenderer::new(ViewportDimensions {
+        width: 1024,
+        height: 768,
+        scale_factor: 1.0,
+    });
+    let mut ie_gui = Gui::new_with_scale_factor(
+        Box::new(renderer),
+        &ie_swf,
+        "itemexamine.swf",
+        (1024, 768),
+        files,
+        Some(Box::new(ExamineHost {
+            examine_bonus: examine_bonus.clone(),
+            tooltip_bonus: tooltip_bonus.clone(),
+        })),
+        &[],
+        MovieScaleMode::NoScale,
+        1.0,
+    )
+    .expect("create itemexamine gui");
+    ie_gui.register_global_font_library(&fonts_swf);
+    if let (Ok(text), Ok(title)) = (index.read("nogard_text.ttf"), index.read("nogard.ttf")) {
+        ie_gui.register_font_shared(&["$BodyFont", "Dragon Text"], Arc::from(text));
+        ie_gui.register_font_shared(&["$TitleFont", "Nogard"], Arc::from(title));
+    }
+    ie_gui.tick(34.0);
+    ie_gui.invoke("_root", "StartSceneFromGame", &[]);
+    for _ in 0..20 {
+        ie_gui.tick(34.0);
+    }
+
+    fn find_named_edit_text<'gc>(obj: DisplayObject<'gc>, target: &str) -> Option<DisplayObject<'gc>> {
+        if let Some(c) = obj.as_container() {
+            for child in c.iter_render_list() {
+                if child.name().is_some_and(|n| n.to_utf8_lossy() == target) {
+                    return find_any_edit_text(child);
+                }
+                if let Some(found) = find_named_edit_text(child, target) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+
+    let check_set_bonus_alignment = |obj: DisplayObject<'_>, min_gap_px: f64, label: &str| {
+        let et = obj.as_edit_text().expect("EditText");
+        let field_width = et.width();
+        let mut rows: Vec<(String, f64, f64, f64, f64)> = Vec::new();
+        let mut lines_dump = Vec::new();
+        for i in 0..et.layout_lines() {
+            let text = et.line_text(i).map_or_default(|w| w.to_utf8_lossy().into_owned());
+            lines_dump.push(text.clone());
+            let offset = et.line_offset(i).unwrap_or(0);
+            if let Some(tab_pos) = text.find('\t') {
+                let lbl_chars = text[..tab_pos].chars().count();
+                let after_tab_chars = lbl_chars + 1;
+                let val_str = text[tab_pos + 1..].trim_end_matches(['\r', '\n']);
+                let val_char_len = val_str.chars().count();
+                // Right edge of last label character.
+                let lbl_end = et
+                    .char_bounds(offset + lbl_chars - 1)
+                    .map(|b| b.x_max.to_pixels())
+                    .unwrap_or(0.0);
+                // Left edge of first value character.
+                let val_start = et
+                    .char_bounds(offset + after_tab_chars)
+                    .map(|b| b.x_min.to_pixels())
+                    .unwrap_or(0.0);
+                // Right edge of ones digit (digit before trailing '%', or last char).
+                let ones_rel = val_str.trim_end_matches('%').chars().count().saturating_sub(1);
+                let ones_right = et
+                    .char_bounds(offset + after_tab_chars + ones_rel)
+                    .map(|b| b.x_max.to_pixels())
+                    .unwrap_or(0.0);
+                let val_right = et
+                    .char_bounds(offset + after_tab_chars + val_char_len - 1)
+                    .map(|b| b.x_max.to_pixels())
+                    .unwrap_or(0.0);
+                rows.push((val_str.to_owned(), lbl_end, val_start, ones_right, val_right));
+            }
+        }
+        assert_eq!(
+            rows.len(),
+            2,
+            "{label}: expected 2 set bonus rows, lines={lines_dump:?}"
+        );
+        let first_ones = rows[0].3;
+        for (val, lbl_end, val_start, ones_right, val_right) in &rows {
+            let gap = val_start - lbl_end;
+            assert!(
+                gap >= min_gap_px,
+                "{label}: value {val:?} gap={gap:.2}px < {min_gap_px}px (lbl_end={lbl_end:.2}, val_start={val_start:.2}); rows={rows:?}"
+            );
+            assert!(
+                (ones_right - first_ones).abs() < 0.6,
+                "{label}: value {val:?} ones_right={ones_right:.2} misaligned with {first_ones:.2}; rows={rows:?}"
+            );
+            assert!(
+                *val_right <= field_width,
+                "{label}: value {val:?} right edge {val_right:.2} overflows width {field_width:.2}; rows={rows:?}"
+            );
+        }
+    };
+
+    ie_gui.with_player(|player| {
+        player.mutate_with_update_context(|context| {
+            let root = context
+                .stage
+                .root_clip()
+                .and_then(DisplayObject::as_movie_clip)
+                .unwrap();
+            let desc_et = find_named_edit_text(root.into(), "ItemDescriptionText_mc")
+                .and_then(|o| o.as_edit_text())
+                .expect("ItemDescriptionText_mc EditText");
+            let desc_text = desc_et.text().to_utf8_lossy().into_owned();
+            assert!(
+                desc_text.contains("This helmet was made for a templar."),
+                "description missing: {desc_text:?}"
+            );
+            assert!(
+                !desc_text.contains("Set Bonus"),
+                "Set Bonus must NOT appear in ItemDescriptionText_mc: {desc_text:?}"
+            );
+
+            let exam_obj =
+                find_named_edit_text(root.into(), "ItemExamineText_mc").expect("ItemExamineText_mc EditText");
+            let exam_et = exam_obj.as_edit_text().expect("ItemExamineText_mc EditText");
+            let exam_text = exam_et.text().to_utf8_lossy().into_owned();
+            let type_pos = exam_text.find("Heavy Helmet").expect("Type line in ItemExamineText_mc");
+            let set_pos = exam_text.find("Set Bonus").expect("Set Bonus in ItemExamineText_mc");
+            assert!(
+                set_pos > type_pos,
+                "Set Bonus must appear AFTER item stats/properties in ItemExamineText_mc: {exam_text:?}"
+            );
+            assert!(
+                !exam_text.contains("warrior heavy armor set"),
+                "must not show internal GDA label: {exam_text:?}"
+            );
+            check_set_bonus_alignment(exam_obj, 12.0, "ItemExamine (14pt)");
+        });
+    });
+
+    // 2. Verify `ItemUtils.SetupEquipableTooltip` hook appends `.SetBonus` after trimming trailing newlines.
+    let mut item_obj = std::collections::BTreeMap::new();
+    item_obj.insert("TokenName".to_owned(), ExternalValue::String("TestItem".into()));
+    item_obj.insert("Name".to_owned(), ExternalValue::String("Stormchaser Helm".into()));
+    item_obj.insert("ObjectID".to_owned(), ExternalValue::Number(42.0));
+    item_obj.insert("BaseItemID".to_owned(), ExternalValue::Number(17.0));
+    item_obj.insert("CheckRequirements".to_owned(), ExternalValue::Bool(false));
+    let tooltip_from_hook = ie_gui.invoke(
+        "_global.ItemUtils",
+        "SetupEquipableTooltip",
+        &[ExternalValue::Object(item_obj)],
+    );
+    let ExternalValue::String(hook_html) = tooltip_from_hook else {
+        panic!("SetupEquipableTooltip did not return String: {tooltip_from_hook:?}");
+    };
+    let hdr_pos = hook_html
+        .find("Stormchaser Helm")
+        .expect("header in SetupEquipableTooltip");
+    let bonus_pos = hook_html.find("Set Bonus").expect("Set Bonus in SetupEquipableTooltip");
+    assert!(
+        bonus_pos > hdr_pos,
+        "Set Bonus must appear at the end of SetupEquipableTooltip: {hook_html:?}"
+    );
+    assert!(
+        !hook_html.contains("\n<br><br>"),
+        "trailing newline before Set Bonus should be trimmed: {hook_html:?}"
+    );
+    assert!(
+        hook_html.contains("tooltip_linebreak"),
+        "hover tooltip Set Bonus must use tooltip_linebreak: {hook_html:?}"
+    );
+
+    // 3. Also verify `TooltipTheme::Dark` on real `tooltips.gfx` FloatingTooltip (11pt, 200px).
+    let tt_raw = index.read("tooltips.gfx").expect("read tooltips.gfx");
+    let (tt_swf, _) = gfx::to_swf(&tt_raw, &mut |_| None).expect("convert tooltips.gfx");
+    let files_index = index.clone();
+    let files = Box::new(move |url: &str| {
+        let file = url.rsplit('/').next().unwrap_or("");
+        let bytes = files_index.read(&file.replace(".swf", ".gfx")).ok()?;
+        gfx::to_swf(&bytes, &mut |_| None).ok().map(|(s, _)| Arc::from(s))
+    });
+    let renderer = NullRenderer::new(ViewportDimensions {
+        width: 1024,
+        height: 768,
+        scale_factor: 1.0,
+    });
+    let mut tt_gui = Gui::new_with_scale_factor(
+        Box::new(renderer),
+        &tt_swf,
+        "tooltips.swf",
+        (1024, 768),
+        files,
+        Some(Box::new(TooltipHost {
+            tooltip_text: String::new(),
+        })),
+        &[],
+        MovieScaleMode::NoScale,
+        1.0,
+    )
+    .expect("create tooltips gui");
+    tt_gui.register_global_font_library(&fonts_swf);
+    if let (Ok(text), Ok(title)) = (index.read("nogard_text.ttf"), index.read("nogard.ttf")) {
+        tt_gui.register_font_shared(&["$BodyFont", "Dragon Text"], Arc::from(text));
+        tt_gui.register_font_shared(&["$TitleFont", "Nogard"], Arc::from(title));
+    }
+    for _ in 0..3 {
+        tt_gui.tick(1.0 / 60.0);
+    }
+    tt_gui.with_player(|player| {
+        player.mutate_with_update_context(|context| {
+            let root = context.stage.root_clip().and_then(DisplayObject::as_movie_clip).unwrap();
+            let obj = find_floating_text(root.into()).unwrap();
+            let et = obj.as_edit_text().unwrap();
+            et.set_is_html(true);
+            et.set_multiline(true, context);
+            et.set_word_wrap(true, context);
+            et.set_width(context, 200.0);
+            let html = format!(
+                "<font size='14'>Stormchaser Helm</font>\n<img src='tooltip_linebreak' align='baseline' vspace='12'/>\nArmor: 2.00{tooltip_bonus}"
+            );
+            et.set_html_text(&ruffle_core::string::WString::from_utf8(&html), context);
+            check_set_bonus_alignment(obj, 8.0, "FloatingTooltip Dark (11pt)");
+        });
+    });
+}

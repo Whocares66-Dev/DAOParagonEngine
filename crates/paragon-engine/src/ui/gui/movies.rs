@@ -311,6 +311,28 @@ impl MovieCache {
             {
                 swf = patched;
             }
+            // Export a gold horizontal rule for Detailed Stats `Set Bonus` dividers on `itemexamine.gfx` and hook
+            // `ItemExamine.GetExamineText` / `ItemUtils.SetupEquipableTooltip` so `Set Bonus` renders in its own
+            // section after requirements, stats, properties, and runes.
+            if stem.eq_ignore_ascii_case("itemexamine")
+                && let Some(patched) = paragon_gui::patch::inject_horizontal_rule_export(
+                    &swf,
+                    "itemexamine_linebreak",
+                    300,
+                    [0xCE, 0xB8, 0x74],
+                )
+            {
+                swf = patched;
+            }
+            if (stem.eq_ignore_ascii_case("itemexamine")
+                || stem.eq_ignore_ascii_case("inventory")
+                || stem.eq_ignore_ascii_case("store")
+                || stem.eq_ignore_ascii_case("itemupgrade")
+                || stem.eq_ignore_ascii_case("quickbar"))
+                && let Some(patched) = paragon_gui::patch::append_item_set_bonus_hook(&swf)
+            {
+                swf = patched;
+            }
             // Strip the dead online "Logged Out" widget from every screen (startmenu2, mainmenu/Esc, optionsmenu,
             // chargen, prccontentmanager, guicommunityfeatures): no BioWare online servers exist.
             for instance in ["LoginWidgetContainer_mc", "LoginWidget_mc"] {

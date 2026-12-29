@@ -2092,7 +2092,7 @@ fn crowd_control_label(kind: i32) -> Option<&'static str> {
     }
 }
 
-fn immunity_label(kind: i32) -> Option<&'static str> {
+pub(super) fn immunity_label(kind: i32) -> Option<&'static str> {
     match kind {
         TYPE_FLANK_IMMUNITY => Some("Flanking"),
         TYPE_SPELL_WARD => Some("Spells"),

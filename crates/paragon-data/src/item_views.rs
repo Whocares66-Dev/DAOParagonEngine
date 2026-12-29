@@ -157,11 +157,19 @@ pub fn item_view(
         })
     };
     let icon = icon_of(template.icon.as_deref(), variation_icon, &base.icon);
-    let description = paragon_core::gui::detailed_stats::annotate_item_description(
+    let description = template.description.clone().unwrap_or_default();
+    let install_data = crate::install_data::InstallData::new(install, Some(talks));
+    let set_bonus_tooltip = paragon_core::gui::detailed_stats::item_set_bonus_html(
         w,
-        &crate::install_data::InstallData::new(install, Some(talks)),
+        &install_data,
         id,
-        template.description.clone().unwrap_or_default(),
+        paragon_core::gui::detailed_stats::TooltipTheme::Dark,
+    );
+    let set_bonus_examine = paragon_core::gui::detailed_stats::item_set_bonus_html(
+        w,
+        &install_data,
+        id,
+        paragon_core::gui::detailed_stats::TooltipTheme::ItemExamine,
     );
     let slots = base.slots;
     let panel = base.panel;
@@ -182,6 +190,8 @@ pub fn item_view(
         powers: data.props.powers.clone(),
         indestructible: data.indestructible,
         default_ammo: data.made,
+        set_bonus_tooltip,
+        set_bonus_examine,
         ability: data.ability,
         irremovable: data.irremovable,
         icon,

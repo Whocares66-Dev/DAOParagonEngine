@@ -28,8 +28,8 @@ use crate::world::state::object::{ObjectType, TlkString};
 use super::breakdown::stat_breakdown;
 use super::format::{PROP_RANGED_AIM_SPEED, colored_delta, format_property_delta};
 use super::{
-    DetailedStats, TooltipTheme, annotate_item_description, annotate_tlk_string, annotate_tlk_string_themed,
-    deduplicate_breakdown_summary_lines, format_stat_breakdown_html,
+    DetailedStats, TooltipTheme, annotate_tlk_string, annotate_tlk_string_themed, deduplicate_breakdown_summary_lines,
+    format_stat_breakdown_html, item_set_bonus_html,
 };
 
 const PROP_STR: i32 = 1;
@@ -93,6 +93,7 @@ fn make_world_with_props() -> (World, u32, u32) {
     (w, area, hero)
 }
 
+#[derive(Default)]
 struct TestData {
     rows: TableRows,
     strings: HashMap<i32, String>,
@@ -567,17 +568,49 @@ fn gda_details_cover_injuries_specializations_ability_fatigue_cost_and_item_sets
     );
     assert!(!abi_html.contains("Range"), "must not duplicate Range: {abi_html}");
 
-    // Item set bonus via ITEM_SET local variable
+    // Item set bonus via ITEM_SET local variable: clean `Set Bonus` header (no designer label parenthetical)
+    // formatted separately for hover tooltips (`Dark`) and item examine (`ItemExamine`).
     let boots = w.add(ObjectType::Item, "effort_boots", "", area, Vec3::ZERO);
     w.script_state_mut(boots)
         .unwrap()
         .locals
         .ints
         .insert("ITEM_SET".to_owned(), 2);
-    let item_html = annotate_item_description(&w, &tables, boots, "Armored boots.".into());
-    assert!(item_html.contains("Set Bonus (Effort)"), "{item_html}");
-    assert!(item_html.contains("Fatigue"), "{item_html}");
-    assert!(item_html.contains("-10%"), "{item_html}");
+    let tooltip_html = item_set_bonus_html(&w, &tables, boots, TooltipTheme::Dark);
+    assert!(tooltip_html.contains(">Set Bonus</font>"), "{tooltip_html}");
+    assert!(
+        !tooltip_html.contains("(Effort)"),
+        "must not emit internal GDA label: {tooltip_html}"
+    );
+    assert!(tooltip_html.contains("tooltip_linebreak"), "{tooltip_html}");
+    assert!(tooltip_html.contains("Fatigue"), "{tooltip_html}");
+    assert!(tooltip_html.contains("-10%"), "{tooltip_html}");
+
+    let examine_html = item_set_bonus_html(&w, &tables, boots, TooltipTheme::ItemExamine);
+    assert!(examine_html.contains(">Set Bonus</font>"), "{examine_html}");
+    assert!(examine_html.contains("itemexamine_linebreak"), "{examine_html}");
+    assert!(examine_html.contains("Fatigue"), "{examine_html}");
+    assert!(examine_html.contains("-10%"), "{examine_html}");
+
+    // Effect-type item set bonus (val == 0.0 -> Effect(prop), e.g. Griffon 1050 = Flanking immunity).
+    let tables_with_effect = TestData {
+        rows: TableRows::default()
+            .ids(item_sets::ID, &[1])
+            .text(item_sets::ID, "Label", 1, "Griffon")
+            .int(item_sets::ID, "Prop1", 1, 1050)
+            .float(item_sets::ID, "Prop1Value", 1, 0.0),
+        strings: HashMap::new(),
+    };
+    let griffon = w.add(ObjectType::Item, "griffon_helm", "", area, Vec3::ZERO);
+    w.script_state_mut(griffon)
+        .unwrap()
+        .locals
+        .ints
+        .insert("ITEM_SET".to_owned(), 1);
+    let griffon_html = item_set_bonus_html(&w, &tables_with_effect, griffon, TooltipTheme::ItemExamine);
+    assert!(griffon_html.contains(">Set Bonus</font>"), "{griffon_html}");
+    assert!(griffon_html.contains("Immunity"), "{griffon_html}");
+    assert!(griffon_html.contains("Flanking"), "{griffon_html}");
 }
 
 struct MapScripts(HashMap<String, Arc<Script>>);

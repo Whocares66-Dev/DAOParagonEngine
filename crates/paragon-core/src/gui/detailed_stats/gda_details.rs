@@ -309,7 +309,9 @@ pub(crate) fn format_specialization_details(
     format_section_html("Specialization Bonus", &rows, theme)
 }
 
-/// Formats item set bonuses from `item_sets.gda` (`Prop1`/`Prop1Value`, `Prop2`/`Prop2Value`).
+/// Formats item set bonuses dynamically from `item_sets.gda` (`Prop1`/`Prop1Value`, `Prop2`/`Prop2Value`),
+/// matching `player_core.ncs`: non-zero values apply `EffectModifyProperty(prop, val)`, while zero values apply
+/// `Effect(prop)` (e.g. `1050` `EFFECT_TYPE_FLANK_IMMUNITY`).
 pub(crate) fn format_item_set_details(tables: &dyn Data, set_id: i32, theme: TooltipTheme) -> String {
     if set_id <= 0 {
         return String::new();
@@ -319,22 +321,26 @@ pub(crate) fn format_item_set_details(tables: &dyn Data, set_id: i32, theme: Too
         (item_sets::prop1(tables, set_id), item_sets::prop1_value(tables, set_id)),
         (item_sets::prop2(tables, set_id), item_sets::prop2_value(tables, set_id)),
     ] {
-        if prop > 0 && val.abs() >= 0.005 {
+        if prop <= 0 {
+            continue;
+        }
+        if val.abs() >= 0.005 {
             let (delta, good) = format_property_delta(prop, val);
             rows.push((
                 format_row_label(&property_name(tables, prop), None, theme),
                 colored_delta(&delta, good, theme),
                 delta,
             ));
+        } else if let Some(immunity) = super::probe::immunity_label(prop) {
+            let localized = crate::i18n::tr(immunity);
+            rows.push((
+                format_row_label(&crate::i18n::tr("Immunity"), None, theme),
+                colored_delta(&localized, true, theme),
+                localized.into_owned(),
+            ));
         }
     }
-    let label = item_sets::label(tables, set_id);
-    let title = if label.is_empty() {
-        crate::i18n::tr("Set Bonus").into_owned()
-    } else {
-        crate::i18n::trf("Set Bonus ({0})", &[&label])
-    };
-    format_section_html(&title, &rows, theme)
+    format_section_html("Set Bonus", &rows, theme)
 }
 
 /// Extracts the ability's AoE label (`"Radius"` or `"Cone Length"`) and meters from `persistent.gda` / `AOE_Param1`

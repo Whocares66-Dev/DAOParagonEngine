@@ -118,6 +118,7 @@ fn estimate_label_px(label_html: &str, theme: TooltipTheme) -> f32 {
     let px_per_unit = match theme {
         TooltipTheme::Dark => 6.4,
         TooltipTheme::Parchment => 7.6,
+        TooltipTheme::ItemExamine => 8.9,
         TooltipTheme::ConsolePanel => 11.4,
     };
     units * px_per_unit
@@ -130,6 +131,7 @@ fn decimal_aligned_tab_stop(plain_value: &str, decimals: usize, percent: bool, t
     let num_scale = match theme {
         TooltipTheme::Dark => 1.0,
         TooltipTheme::Parchment => 7.6 / 6.4,
+        TooltipTheme::ItemExamine => 14.0 / 11.0,
         TooltipTheme::ConsolePanel => 11.4 / 6.4,
     };
     let suffix_px = if decimals > 0 {
@@ -156,6 +158,9 @@ fn decimal_aligned_tab_stop(plain_value: &str, decimals: usize, percent: bool, t
 /// - `Parchment`: light parchment panels (`abilities.gfx` `351px`, `levelup.gfx` `347px`, `chargen.gfx` `250px`) with
 ///   DAO's unmet-requirement crimson (`#990000`), matching deep forest green (`#1E6B24`), and a wider label column so
 ///   longer stat names like `Combat Stamina Regen` display in full without ellipses.
+/// - `ItemExamine`: PC `itemexamine.gfx` (`ItemExamineText_mc`, `320.55px` wide, `14pt` `Dragon Text`, `kerning="0"`)
+///   with `#CEB874` warm gold text, bright green/red deltas, `<font size='16'>` section headers, and an injected
+///   `itemexamine_linebreak` divider.
 /// - `ConsolePanel`: dark console cards (`gp_abilities.gfx`, `gp_levelup.gfx`, `gp_chargen.gfx`, `gp_popuplayer.gfx`)
 ///   authored at `18pt` (`1.5×` PC's `12pt` parchment body font) with `#CEB874` warm gold text, bright green/red
 ///   deltas, `<font size='20'>` section headers, and the console's own `img://daogp_abilities_IB2` header divider.
@@ -164,30 +169,31 @@ pub enum TooltipTheme {
     #[default]
     Dark,
     Parchment,
+    ItemExamine,
     ConsolePanel,
 }
 
 impl TooltipTheme {
     const fn good_color(self) -> &'static str {
         match self {
-            Self::Dark | Self::ConsolePanel => "#6BE06B",
+            Self::Dark | Self::ItemExamine | Self::ConsolePanel => "#6BE06B",
             Self::Parchment => "#1E6B24",
         }
     }
 
     const fn bad_color(self) -> &'static str {
         match self {
-            Self::Dark | Self::ConsolePanel => "#E05555",
+            Self::Dark | Self::ItemExamine | Self::ConsolePanel => "#E05555",
             Self::Parchment => "#990000",
         }
     }
 
-    /// Explicit base text color for dark floating tooltips and dark console cards (`#CEB874`, matching `tooltips.gfx`
-    /// and `gp_abilities.gfx`'s native `DefineEditText` color) so appended sections never inherit green `<font>`
-    /// styling from inventory `"Use: ..."` descriptions.
+    /// Explicit base text color for dark floating tooltips, item examine panels, and dark console cards (`#CEB874`,
+    /// matching `tooltips.gfx`, `itemexamine.gfx`, and `gp_abilities.gfx`'s native `DefineEditText` color) so appended
+    /// sections never inherit green `<font>` styling from inventory `"Use: ..."` descriptions.
     const fn base_text_color(self) -> Option<&'static str> {
         match self {
-            Self::Dark | Self::ConsolePanel => Some("#CEB874"),
+            Self::Dark | Self::ItemExamine | Self::ConsolePanel => Some("#CEB874"),
             Self::Parchment => None,
         }
     }
@@ -195,6 +201,7 @@ impl TooltipTheme {
     const fn right_edge_px(self) -> f32 {
         match self {
             Self::Dark => 186.0,
+            Self::ItemExamine => 300.0,
             Self::Parchment | Self::ConsolePanel => 315.0,
         }
     }
@@ -202,6 +209,7 @@ impl TooltipTheme {
     const fn min_value_stop_px(self) -> f32 {
         match self {
             Self::Dark => 136.0,
+            Self::ItemExamine => 210.0,
             Self::Parchment => 255.0,
             Self::ConsolePanel => 220.0,
         }
@@ -210,6 +218,7 @@ impl TooltipTheme {
     const fn default_tab_stop_px(self) -> f32 {
         match self {
             Self::Dark => 150.0,
+            Self::ItemExamine => 240.0,
             Self::Parchment => 270.0,
             Self::ConsolePanel => 250.0,
         }
@@ -218,6 +227,7 @@ impl TooltipTheme {
     const fn max_label_units(self) -> f32 {
         match self {
             Self::Dark => 20.5,
+            Self::ItemExamine => 28.0,
             Self::Parchment => 36.0,
             Self::ConsolePanel => 21.5,
         }
@@ -544,13 +554,14 @@ impl SectionColumns {
         let num_scale = match theme {
             TooltipTheme::Dark => 1.0,
             TooltipTheme::Parchment => 7.6 / 6.4,
+            TooltipTheme::ItemExamine => 14.0 / 11.0,
             TooltipTheme::ConsolePanel => 11.4 / 6.4,
         };
         let use_kerning = matches!(theme, TooltipTheme::Dark);
         let min_gap = match theme {
             TooltipTheme::Dark => 10.0,
             TooltipTheme::Parchment => 18.0,
-            TooltipTheme::ConsolePanel => 20.0,
+            TooltipTheme::ItemExamine | TooltipTheme::ConsolePanel => 20.0,
         };
         let mut max_label_px = 0.0_f32;
         let mut max_int_px = 0.0_f32;
@@ -581,6 +592,10 @@ impl SectionColumns {
                 let content_anchor = (max_label_px + 30.0 + max_int_px).max(110.0);
                 content_anchor.min(max_anchor)
             }
+            TooltipTheme::ItemExamine => {
+                let content_anchor = (max_label_px + 28.0 + max_int_px).max(150.0);
+                content_anchor.min(max_anchor)
+            }
             TooltipTheme::ConsolePanel => {
                 let content_anchor = (max_label_px + 30.0 + max_int_px).max(150.0);
                 content_anchor.min(max_anchor)
@@ -592,7 +607,7 @@ impl SectionColumns {
                     + match theme {
                         TooltipTheme::Dark => 16.0,
                         TooltipTheme::Parchment => 24.0,
-                        TooltipTheme::ConsolePanel => 20.0,
+                        TooltipTheme::ItemExamine | TooltipTheme::ConsolePanel => 20.0,
                     },
             )
             .min(theme.default_tab_stop_px());
@@ -657,6 +672,10 @@ fn format_section_with_columns(
         ),
         (TooltipTheme::Parchment, _) => format!(
             "<br><br><font size='14'>{}</font><br><img src='parchment_linebreak' align='baseline' vspace='5'/><br>",
+            escape_html(&localized_title)
+        ),
+        (TooltipTheme::ItemExamine, _) => format!(
+            "<br><br><font size='16' color='#CEB874'>{}</font><br><img src='itemexamine_linebreak' align='baseline' vspace='8'/><br>",
             escape_html(&localized_title)
         ),
         (TooltipTheme::ConsolePanel, _) => format!(
