@@ -38,6 +38,13 @@ fn pbr_incident(color: vec3<f32>, linear: bool) -> vec3<f32> {
     return PI * select(sign(color) * srgb_to_linear_extended(abs(color)), color, linear);
 }
 
+// The reflectance at a grazing angle. It is 1 for every real material. The darkest ones reflect 2 percent seen straight
+// on, so less than that stands for a place in shadow, whose edge fades with it (Lagarde and de Rousiers, "Moving
+// Frostbite to Physically Based Rendering", 2014). Otherwise black in a map turns white at the edge against a lamp.
+fn grazing_reflectance(f0: vec3<f32>) -> f32 {
+    return saturate(50.0 * dot(f0, vec3<f32>(1.0 / 3.0)));
+}
+
 // The glTF metallic-roughness highlight of a light: GGX, height-correlated Smith visibility and Schlick Fresnel. The
 // diffuse is not worked out by light: the game adds its lights' roots before the transfer, where they strengthen each
 // other, so a surface lit one light at a time comes out darker than its neighbours. The callers use the game's sum.
@@ -55,7 +62,7 @@ fn pbr_specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, color: vec3<f32>, surf
     let denom = (1.0 - nh * nh) + nh * nh * a2;
     let distribution = a2 / (PI * denom * denom);
     let visibility = 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2));
-    let fresnel = mix(surface.f0, vec3<f32>(1.0), pow(1.0 - vh, 5.0));
+    let fresnel = mix(surface.f0, vec3<f32>(grazing_reflectance(surface.f0)), pow(1.0 - vh, 5.0));
     return color * nl * fresnel * distribution * visibility;
 }
 
@@ -71,7 +78,7 @@ fn pbr_indirect(surface: PbrSurface, ao: f32, nv: f32, ambient: vec3<f32>, env: 
     let r = mix(vec4<f32>(1.0, 0.0425, 1.04, -0.04), vec4<f32>(0.0, 0.015, 0.468, -0.018), roughness);
     let a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
     let ab = vec2<f32>(-1.04, 1.04) * a004 + r.zw;
-    let specular = clamp(surface.f0 * ab.x + ab.y, vec3<f32>(0.0), vec3<f32>(1.0));
+    let specular = clamp(surface.f0 * ab.x + ab.y * grazing_reflectance(surface.f0), vec3<f32>(0.0), vec3<f32>(1.0));
     return ao * (ambient * surface.diffuse * (1.0 - specular) + env * specular);
 }
 

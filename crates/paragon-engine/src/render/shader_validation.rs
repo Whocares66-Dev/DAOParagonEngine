@@ -1746,6 +1746,44 @@ fn particle_depth_fade_reaches_full_alpha_at_the_bias() {
     }
 }
 
+/// Materials that reflect 2 percent or more straight on keep the plain Schlick edge to the last bit.
+#[test]
+fn only_reflectances_no_material_has_lose_their_bright_edge() {
+    let shader = include_str!("shaders/dao_common.wesl");
+    let grazing = shader_section(super::shader_fn_body(shader, "grazing_reflectance"), "return ", ";");
+    let grazing = grazing.trim_start_matches("return ");
+    let line = |function, start| {
+        shader_section(super::shader_fn_body(shader, function), start, ";")
+            .replace("grazing_reflectance(surface.f0)", &format!("({grazing})"))
+            .replace("surface.f0", "f0")
+    };
+    let direct = line("pbr_specular", "let fresnel =");
+    let room = line("pbr_indirect", "let specular =");
+    for (f0, edge) in [
+        ("0.04, 0.04, 0.04", 1.0),
+        ("0.021, 0.021, 0.021", 1.0),
+        ("0.95, 0.64, 0.54", 1.0),
+        ("0.06, 0.01, 0.0", 1.0),
+        ("0.01, 0.01, 0.01", 0.5),
+        ("0.0, 0.0, 0.0", 0.0),
+    ] {
+        for vh in [0.0, 0.1, 0.5, 1.0] {
+            check_constants(&format!(
+                "const f0 = vec3f({f0}); const vh = {vh:?}f; const ab = vec2f(0.6, 0.3);
+                const_assert abs({grazing} - {edge:?}) < 1e-5;
+                {direct};
+                {room};
+                const plain = mix(f0, vec3f(1.0), pow(1.0 - vh, 5.0));
+                const plain_room = clamp(f0 * ab.x + ab.y, vec3f(0.0), vec3f(1.0));
+                const_assert {edge:?} < 1.0 || all(fresnel == plain);
+                const_assert {edge:?} < 1.0 || all(specular == plain_room);
+                const_assert all(fresnel <= plain) && all(specular <= plain_room);
+                const_assert {edge:?} > 0.0 || all(max(fresnel, specular) == vec3f(0.0));"
+            ));
+        }
+    }
+}
+
 #[test]
 fn ssr_converts_game_axes_back_to_bevy() {
     let to_game = super::shader_fn_body(include_str!("shaders/dao_common.wesl"), "game_axes")
