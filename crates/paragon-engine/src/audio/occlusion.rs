@@ -6,12 +6,12 @@
 //! which it smooths at 1.2 per second and hands to FMOD (`Event::set3DOcclusion`). The reverb occlusion it also hands
 //! is never written, so it is always 0.
 //!
-//! FMOD turns the direct occlusion into a dry gain and, as the event system is started with software occlusion
-//! (`EventSystem::init` flags 0x88 at 0x005C54B0; 0x08 read as `FMOD_INIT_SOFTWARE_OCCLUSION` from FMOD Ex's header by
-//! memory), a low-pass. The exact FMOD curves are closed: this mixer applies dry gain `1 - occlusion` together with a
-//! dry-only exponential one-pole low-pass (`paragon_core::audio::voice::occlusion_lowpass_hz`, combined with gentle
-//! distance air absorption `air_absorption_lowpass_hz`) after the wet reverb send, so direct sound behind walls is
-//! muffled while reverb wet sends bleed around rooms un-occluded (`set3DOcclusion(direct, 0)`).
+//! FMOD turns direct occlusion into a dry-only `FMOD_DSP_LOWPASS_SIMPLE` cutoff under `FMOD_INIT_SOFTWARE_OCCLUSION`
+//! (`EventSystem::init` flags `0x88` at `0x005C54B0`; `fmodex.dll` `ChannelSoftware::setVolume`
+//! `0x100071e4..0x10007328`: `cutoff = clamp(22050 * (1 - occ)^2, 10, 22000)` Hz without scaling dry volume by
+//! `1 - occ`). This mixer applies that exact dry-only low-pass (`paragon_core::audio::voice::occlusion_lowpass_hz`,
+//! combined with gentle distance air absorption `air_absorption_lowpass_hz`) after the wet reverb send, so direct
+//! sound behind walls is muffled while reverb wet sends bleed around rooms un-occluded (`set3DOcclusion(direct, 0)`).
 //!
 //! The query's cache of eight rays is not kept: the sound manager's update empties it each pass (`Invalidate`
 //! 0x00A2C560), so it only spares casting a ray already cast in the pass, and the answer is the same (a `left` row of

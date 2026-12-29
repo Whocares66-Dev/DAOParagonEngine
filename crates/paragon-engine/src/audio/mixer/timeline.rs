@@ -141,6 +141,7 @@ fn estimate_audibility(event: &EventRef, parts: &[Part], values: &[(&str, f32)])
         occludable: false,
         scale: 1.0,
         custom_rolloff: props.custom_rolloff,
+        linear_rolloff: e.mode & paragon_core::audio::event::MODE_LINEAR_ROLLOFF != 0,
         relative: false,
         cone: paragon_core::audio::voice::Cone::OMNI,
         random_offset: Vec3::ZERO,
@@ -429,7 +430,7 @@ impl Slot {
                 match &mut entry.state {
                     State::Live(l) => {
                         l.target = 0.0;
-                        l.rate = 1.0 / entry.spec.fade_out;
+                        l.rate = paragon_core::audio::voice::fade_rate(Some(entry.spec.fade_out), 0.0);
                         l.stopping = true;
                     }
                     State::Loading(_) => entry.state = State::Dormant,
@@ -464,7 +465,7 @@ impl Slot {
                 self.played = true;
                 self.armed = false;
                 self.began = now;
-                entry.state = State::load(bank, &entry.spec.wave);
+                entry.state = State::load(bank, &entry.spec);
                 self.respawn = None;
             }
         }

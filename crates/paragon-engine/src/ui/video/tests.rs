@@ -17,8 +17,7 @@ fn a_new_player_plays_nothing() {
 fn a_new_players_sound_is_on_at_full_volume() {
     let settings = movie_playback(true);
     assert!(!settings.muted);
-    assert!(!settings.paused);
-    assert_eq!(settings.volume, bevy::audio::Volume::Linear(1.0));
+    assert_eq!(settings.volume, 1.0);
 }
 
 /// ApplyVolume 0x00468270 with the sound off (+0x54 clear, the sound effects disabled or at 0): the movie is
@@ -315,12 +314,11 @@ fn sound(places: std::ops::Range<u16>) -> impl Iterator<Item = f32> {
 /// silence was given for are dropped when they come, not played late for the rest of the movie.
 #[test]
 fn sound_late_after_an_underrun_is_dropped_to_the_clocks_place() {
-    use bevy::audio::Decodable;
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
     let stream = Arc::new(stream::Stream::new(1000, 2, true));
-    let mut device = MovieSound(stream.clone()).decoder();
+    let mut device = stream::MovieDecoder::new(stream.clone());
     stream.samples.lock().unwrap().extend(sound(0..4));
     let mut given: Vec<f32> = device.by_ref().take(4).collect();
     // The decoder falls behind: three frames are asked for before any more is decoded.
@@ -352,12 +350,11 @@ fn sound_late_after_an_underrun_is_dropped_to_the_clocks_place() {
 /// goes on with whole frames of silence until the sound due comes.
 #[test]
 fn sound_shorter_than_the_silence_given_leaves_the_rest_owed() {
-    use bevy::audio::Decodable;
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
     let stream = Arc::new(stream::Stream::new(1000, 2, true));
-    let mut device = MovieSound(stream.clone()).decoder();
+    let mut device = stream::MovieDecoder::new(stream.clone());
     // Five samples asked for with nothing decoded: the third frame of silence is begun.
     assert_eq!(device.by_ref().take(5).collect::<Vec<_>>(), [0.0; 5]);
     assert_eq!(stream.late.load(Ordering::Relaxed), 3);
@@ -379,12 +376,11 @@ fn sound_shorter_than_the_silence_given_leaves_the_rest_owed() {
 /// and nothing more is given, so the movie's end does not wait on them.
 #[test]
 fn sound_ends_when_what_is_left_is_all_late() {
-    use bevy::audio::Decodable;
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
     let stream = Arc::new(stream::Stream::new(1000, 1, true));
-    let mut device = MovieSound(stream.clone()).decoder();
+    let mut device = stream::MovieDecoder::new(stream.clone());
     assert_eq!(device.by_ref().take(4).collect::<Vec<_>>(), [0.0; 4]);
     stream.samples.lock().unwrap().extend(sound(0..3));
     stream.done.store(true, Ordering::Relaxed);
@@ -397,12 +393,11 @@ fn sound_ends_when_what_is_left_is_all_late() {
 /// key frame, owes nothing after, and keeps the sound decoded after from before the key frame out of the queue.
 #[test]
 fn a_jump_drops_the_sound_before_the_key_frame_and_what_was_owed() {
-    use bevy::audio::Decodable;
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
     let stream = Arc::new(stream::Stream::new(1000, 1, true));
-    let mut device = MovieSound(stream.clone()).decoder();
+    let mut device = stream::MovieDecoder::new(stream.clone());
     // Two frames of silence, then the sound from the place the silence began at.
     assert_eq!(device.by_ref().take(2).collect::<Vec<_>>(), [0.0; 2]);
     stream.samples.lock().unwrap().extend(sound(0..600));
@@ -417,12 +412,11 @@ fn a_jump_drops_the_sound_before_the_key_frame_and_what_was_owed() {
 /// silence given before, and the time decoded sound is kept from never goes back.
 #[test]
 fn the_sound_starts_again_at_the_clock_with_nothing_queued_or_owed() {
-    use bevy::audio::Decodable;
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
     let stream = Arc::new(stream::Stream::new(1000, 1, true));
-    let mut device = MovieSound(stream.clone()).decoder();
+    let mut device = stream::MovieDecoder::new(stream.clone());
     assert_eq!(device.by_ref().take(3).collect::<Vec<_>>(), [0.0; 3]);
     stream.samples.lock().unwrap().extend(sound(0..8));
     stream.restart_at(2.0);
@@ -445,7 +439,6 @@ fn present_app() -> App {
     app.init_resource::<Time<Real>>()
         .init_resource::<Movies>()
         .init_resource::<Assets<Image>>()
-        .init_resource::<Assets<MovieSound>>()
         .init_resource::<crate::conversation::cutscene::Cutscenes>()
         .add_systems(Update, playback::present);
     app

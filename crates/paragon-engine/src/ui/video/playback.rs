@@ -1,4 +1,4 @@
-use super::stream::{Frame, MovieSound, Stream, decode, read_header};
+use super::stream::{Frame, Stream, decode, read_header};
 use super::{Movies, Origin, Request, movie_playback, quad};
 use crate::render::bink_picture::BinkPicture;
 use crate::world::level::Install;
@@ -26,7 +26,6 @@ pub(super) struct Active {
     planes: BinkPicture,
     node: Entity,
     picture: Entity,
-    sound: Option<Entity>,
     /// Seconds into the movie; it starts at the first frame.
     pub(super) clock: f32,
     /// A cut's movie: the cut it plays for, closed when that cut is gone or replaced.
@@ -82,7 +81,6 @@ impl Active {
             planes,
             node,
             picture,
-            sound: None,
             clock: 0.0,
             cut: None,
             cut_began: None,
@@ -164,12 +162,16 @@ pub(super) fn take(mut movies: ResMut<Movies>, mut interface: ResMut<Interface>)
 }
 
 /// Ends the movie playing: its thread told, its sound and picture gone.
-fn stop(commands: &mut Commands, done: Active) -> String {
+fn stop(
+    commands: &mut Commands,
+    audio_output: Option<&crate::audio::audio_device::AudioOutput>,
+    done: Active,
+) -> String {
     if let Some(stream) = &done.stream {
         stream.cancelled.store(true, Ordering::Relaxed);
     }
-    if let Some(sound) = done.sound {
-        commands.entity(sound).try_despawn();
+    if let Some(output) = audio_output {
+        output.stop_movie();
     }
     commands.entity(done.node).try_despawn();
     done.request.name
@@ -233,7 +235,7 @@ fn play_movies(frame: &mut PlayFrame, movie_mode: bool) -> bool {
             };
             info!("movie {} {why} at {:.2} s", active.request.name, active.clock);
             let done = movies.active.take().unwrap();
-            movies.last = Some(stop(commands, done));
+            movies.last = Some(stop(commands, audio_output.as_deref(), done));
         }
     }
     while movies.active.is_none() {
@@ -334,7 +336,6 @@ fn play_movies(frame: &mut PlayFrame, movie_mode: bool) -> bool {
             planes,
             node,
             picture,
-            sound: None,
             clock: 0.0,
             cut,
             cut_began: None,
@@ -362,18 +363,16 @@ fn play_movies(frame: &mut PlayFrame, movie_mode: bool) -> bool {
 /// The picture of the movie's clock, and the sound started with it; the picture fitted to the window.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct PresentAudio<'w> {
-    sounds: ResMut<'w, Assets<MovieSound>>,
     volumes: Option<Res<'w, crate::audio::mixer::Volumes>>,
     output: Option<Res<'w, crate::audio::audio_device::AudioOutput>>,
 }
 
 /// The picture of the movie's clock, and the sound started with it; the picture fitted to the window.
 pub(super) fn present(
-    mut commands: Commands,
     time: Res<Time<Real>>,
     mut movies: ResMut<Movies>,
     mut images: ResMut<Assets<Image>>,
-    mut audio: PresentAudio,
+    audio: PresentAudio,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut nodes: Query<&mut Node>,
@@ -413,11 +412,11 @@ pub(super) fn present(
         active.cut_began = cut_t;
         if let Some(stream) = active.stream.clone()
             && active.info.audio_rate > 0
+            && let Some(output) = audio.output.as_deref()
         {
-            let handle = audio.sounds.add(MovieSound(stream));
             // The sound's switch as the options have it when the movie opens (`ApplyVolume` 0x00468270 in the open).
             let sound = audio.volumes.as_ref().is_none_or(|v| v.movie_sound);
-            active.sound = Some(commands.spawn((AudioPlayer(handle), movie_playback(sound))).id());
+            output.play_movie(stream, movie_playback(sound).muted);
         }
     }
     // The external clock (+0x48): a cut's time since its movie began, 0 for any other (`Play` 0x00469390 clears it).

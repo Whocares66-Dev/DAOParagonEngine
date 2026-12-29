@@ -3,9 +3,11 @@
 use super::bus::send_of;
 use super::limits::PlaybackLimit;
 use super::spatial_gains;
-use super::{Clip, Controls, Listener, Spatial, Volumes};
-use crate::audio::reverb::{NO_SEND, ReverbBuses};
-use crate::audio::soundbank::{PcmData, Wave};
+use super::{Controls, Listener, Spatial, VoiceStream, Volumes};
+use crate::audio::audio_device::AudioOutput;
+use crate::audio::mpeg_stream::WaveAudio;
+use crate::audio::reverb::NO_SEND;
+use crate::audio::soundbank::Wave;
 use bevy::prelude::*;
 use bevy::tasks::Task;
 use paragon_core::audio::mixer::Channel;
@@ -95,9 +97,8 @@ impl VoiceSpec {
 pub type VoiceId = u64;
 
 pub(super) struct Live {
-    pub(super) entity: Entity,
-    /// The wave, whose markers are the sound's sync points.
-    pub(super) pcm: Arc<PcmData>,
+    /// The wave (cached PCM or streamed MPEG), whose markers are the sound's sync points.
+    pub(super) audio: WaveAudio,
     pub(super) start: f32,
     pub(super) lead: f32,
     pub(super) controls: Arc<Controls>,
@@ -111,15 +112,19 @@ pub(super) struct Live {
 
 pub(super) enum State {
     Dormant,
-    Loading(Task<Result<Arc<PcmData>, String>>),
+    Loading(Task<Result<WaveAudio, String>>),
     Live(Live),
 }
 
 impl State {
-    pub(super) fn load(bank: &Arc<crate::audio::soundbank::SoundBank>, wave: &Wave) -> Self {
+    pub(super) fn load(bank: &Arc<crate::audio::soundbank::SoundBank>, spec: &VoiceSpec) -> Self {
         let bank = bank.clone();
-        let wave = wave.clone();
-        Self::Loading(bevy::tasks::AsyncComputeTaskPool::get().spawn(async move { bank.load(&wave) }))
+        let wave = spec.wave.clone();
+        let start = spec.start;
+        let looping = spec.looping;
+        Self::Loading(
+            bevy::tasks::AsyncComputeTaskPool::get().spawn(async move { bank.open_wave(&wave, start, looping) }),
+        )
     }
 }
 
@@ -162,7 +167,7 @@ pub(super) struct Entry {
 impl Live {
     pub(super) fn restart(&mut self, spec: &VoiceSpec) {
         self.controls
-            .seek_to((spec.start * self.pcm.rate.max(1) as f32) as usize);
+            .seek_to((spec.start * self.audio.rate().max(1) as f32) as usize);
         (self.start, self.lead, self.age, self.fade, self.target) = (spec.start, 0.0, 0.0, 0.0, 1.0);
         self.rate = voice::fade_rate(None, spec.fade_in);
     }
@@ -170,7 +175,7 @@ impl Live {
 
 pub(super) enum Step {
     Dormant,
-    Ended(Entity),
+    Ended,
     Playing(Channel),
 }
 
@@ -223,14 +228,13 @@ impl Entry {
 
     pub(super) fn finish_loading(
         &mut self,
-        done: Result<Arc<PcmData>, String>,
-        buses: &Arc<ReverbBuses>,
+        id: VoiceId,
+        done: Result<WaveAudio, String>,
+        output: Option<&AudioOutput>,
         speakers: voice::SpeakerMode,
-        commands: &mut Commands,
-        clips: &mut ResMut<Assets<Clip>>,
     ) -> bool {
-        let pcm = match done {
-            Ok(pcm) => pcm,
+        let audio = match done {
+            Ok(audio) => audio,
             Err(e) => {
                 warn!("sound {}: {e}", self.spec.label);
                 return false;
@@ -238,26 +242,20 @@ impl Entry {
         };
         let spec = &self.spec;
         let controls = Arc::new(Controls::new(speakers));
-        let rate = pcm.rate.max(1) as f32;
+        let rate = audio.rate().max(1) as f32;
         let (start, lead) = (spec.start, spec.lead);
         controls.set_modulation(self.playback_modulation());
-        let length_secs = pcm.seconds();
-        let clip = Clip {
-            pcm: pcm.clone(),
-            controls: controls.clone(),
-            start: (start * rate) as usize,
-            lead: (lead * rate) as usize,
-            looping: spec.looping,
-            tap: Some(buses.clone()),
-            bus: None,
-        };
-        let entity = commands
-            .spawn((
-                Name::new(format!("sound {}", spec.label)),
-                AudioPlayer::<Clip>(clips.add(clip)),
-                PlaybackSettings::ONCE,
-            ))
-            .id();
+        let length_secs = audio.seconds();
+        if let Some(output) = output {
+            output.add_voice(VoiceStream::from_wave(
+                id,
+                audio.clone(),
+                controls.clone(),
+                (start * rate) as usize,
+                (lead * rate) as usize,
+                spec.looping,
+            ));
+        }
         debug!(
             "sound: {} ({}#{}, {:.1} s{})",
             spec.label,
@@ -268,8 +266,7 @@ impl Entry {
         );
         let stopping = self.stop_after.is_some();
         self.state = State::Live(Live {
-            entity,
-            pcm,
+            audio,
             start,
             lead,
             controls,
@@ -291,7 +288,7 @@ impl Entry {
         listener: &Listener,
         volumes: &Volumes,
         c: &CategoryFrame,
-        sink_empty: Option<bool>,
+        hardware_clock: bool,
     ) -> Step {
         // The duck's gain per category as the backend's SetCategory holds it (0x005B6224).
         let category = self.category_gain(volumes, c) * self.volume;
@@ -317,13 +314,17 @@ impl Entry {
         live.controls.set_modulation(modulation);
         let gain = spec.gain * self.random_gain * self.modulation.gain * live.fade * category;
         let length = live.lead + (live.seconds - live.start).max(0.0);
-        // When a live `AudioSink` is attached, trust rodio's actual playback completion (`sink.empty()`) instead of
-        // the uncapped main-thread wall clock `live.age` so frame hitches (e.g. opening/closing Inventory) and audio
-        // output buffer latency never truncate the tail of short one-shot sounds. Fall back to `live.age >= length`
-        // when no audio sink is attached (headless tests or lost output device).
-        let done = !spec.looping && sink_empty.unwrap_or(live.age >= length);
+        // When a hardware output stream is active, trust the audio thread's exact playback completion (`is_finished()`)
+        // instead of the uncapped main-thread wall clock `live.age` so frame hitches and output buffer latency never
+        // truncate short one-shot sounds. Fall back to `live.age >= length` when headless or when the device is lost.
+        let done = !spec.looping
+            && if hardware_clock {
+                live.controls.is_finished()
+            } else {
+                live.age >= length
+            };
         if done || (live.stopping && live.fade <= 0.0) {
-            return Step::Ended(live.entity);
+            return Step::Ended;
         }
         let audibility = if held || live.age < live.lead {
             0.0
@@ -343,20 +344,19 @@ impl Entry {
     pub(super) fn mix(&self, gain: f32, occ: f32, listener: &Listener, groups: Option<&ReverbGroups>) {
         let State::Live(live) = &self.state else { return };
         let spec = &self.spec;
-        let wet = gain * spec.reverb_wet * self.modulation.wet;
-        let (mut wet_left, mut wet_right) = (wet, wet);
+        let mut wet = gain * spec.reverb_wet * self.modulation.wet;
         let mut dry_lp = 0.0;
         if let Some(s) = &spec.spatial {
             let speakers = live.controls.speakers;
             let mut pan = spec.pan;
             pan.level *= self.modulation.pan;
-            let (dry, stereo, d) = spatial_gains(listener, s, speakers, pan);
-            // Dry gain + dry-only low-pass under direct occlusion and distance air absorption (INFERRED, occlusion.rs);
-            // the reverb occlusion is always 0 so wet sends remain un-muffled. Skip distance air absorption for
-            // non-occludable dialogue/narration voices so movie-cutscene VO emitters far from the camera stay crisp.
-            live.controls.set_speakers(dry.map(|g| g * gain * (1.0 - occ)));
-            wet_left *= stereo[0];
-            wet_right *= stereo[1];
+            let (dry, level, d) = spatial_gains(listener, s, speakers, pan);
+            // Under `FMOD_INIT_SOFTWARE_OCCLUSION` (DAO init flags `0x88`), `fmodex.dll` `ChannelSoftware::setVolume`
+            // (`0x100071e4..0x10007328`) drives `FMOD_DSP_LOWPASS_SIMPLE` (`22050 * (1 - occ)^2` Hz) on the dry path
+            // without multiplying dry volume by `1 - occ`, while reverb occlusion stays 0 (`0x005B6EB0`). Skip distance
+            // air absorption for non-occludable dialogue/narration voices so distant movie-cutscene VO stays crisp.
+            live.controls.set_speakers(dry.map(|g| g * gain));
+            wet *= level;
             dry_lp = voice::dry_lowpass_hz(occ, if s.occludable { d } else { 0.0 });
         } else {
             let dry = live.controls.speakers.event_gains(spec.pan.speakers);
@@ -366,7 +366,7 @@ impl Entry {
         let send = groups.map_or(NO_SEND, |g| {
             send_of(&spec.reverb_path, &spec.reverb_preset, spec.music, g)
         });
-        live.controls.set_wet(wet_left, wet_right, send);
+        live.controls.set_wet(wet, send);
         live.controls.set_virtual(false);
     }
 }

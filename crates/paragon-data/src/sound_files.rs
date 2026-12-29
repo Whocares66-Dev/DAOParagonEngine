@@ -130,6 +130,11 @@ impl Bank {
         })
     }
 
+    /// The `.fsb` file path this bank was opened from.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// The index of the sample of a name, in any case, with or without its extension ([`fsb::Bank::find`]).
     pub fn find(&self, name: &str) -> Option<usize> {
         let sample = self.bank.find(name)?;

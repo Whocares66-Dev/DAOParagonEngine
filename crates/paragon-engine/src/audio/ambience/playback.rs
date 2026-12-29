@@ -217,8 +217,8 @@ pub(super) fn play(
     region_at_listener: &mut Option<(usize, bool)>,
 ) {
     // An object taken out of the world (a script's SetObjectActive, `CCSoundObject::SetActive(unsigned char)`
-    // 0x007C2090) is stopped and its instance deleted at once, which cuts the fade as the area's teardown does
-    // (INFERRED, #169), and nothing of it sounds until it is put back.
+    // 0x007C2090) calls `Stop(false)` (`0x007C1FF0`) followed immediately by `~SoundEventInstance` (`0x005BA350`) and
+    // `delete` (`0x004136C0`), cutting the sound at once; nothing of it sounds until it is put back.
     if !o.in_world {
         if let Some(v) = o.instance.take() {
             mixer.stop_event(v, true);
@@ -293,6 +293,7 @@ pub(super) fn play_object(o: &mut Object, mixer: &mut Mixer, listener: &Listener
             occludable: o.sound.occludable,
             scale: 1.0,
             custom_rolloff: props.custom_rolloff,
+            linear_rolloff: event.event().mode & paragon_core::audio::event::MODE_LINEAR_ROLLOFF != 0,
             relative: event.event().mode & MODE_HEAD_RELATIVE != 0,
             cone: Cone::new(
                 props.cone_inside,

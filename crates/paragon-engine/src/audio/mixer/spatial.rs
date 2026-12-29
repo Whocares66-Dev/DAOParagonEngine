@@ -26,6 +26,9 @@ pub struct Spatial {
     /// The event's rolloff is its own curve (the mode's 0x04000000), the only kind `ApplyMaxDistanceScale` (0x005B6AF0)
     /// widens: the scale times the max distance is then what the curve is laid along.
     pub custom_rolloff: bool,
+    /// `FMOD_3D_LINEARROLLOFF` (`mode & 0x0020_0000`, `fmodex.dll` `0x1000b9b1..0x1000ba0d`): linear attenuation from
+    /// 1.0 at `min` to 0.0 at `max` (used when `custom_rolloff` is false).
+    pub linear_rolloff: bool,
     /// The position is already relative to the listener (the instance's +0x1C, the mode's head-relative 0x40000).
     pub relative: bool,
     /// Directional 3D cone settings (`FMOD_EVENT_PROPERTY` 0x14–0x16) and emitter forward axis (`Set3DOrientation`
@@ -68,8 +71,12 @@ impl Default for Listener {
     }
 }
 
-/// The level a voice's distance gives it ([`voice::rolloff`]): its own curve over the distance, or FMOD's rolloff.
+/// The level a voice's distance gives it ([`voice::rolloff`], or [`voice::rolloff_linear`] under
+/// `FMOD_3D_LINEARROLLOFF`): its own curve over the distance, or FMOD's rolloff.
 pub(super) fn rolloff(s: &Spatial, d: f32) -> f32 {
+    if !s.custom_rolloff && s.linear_rolloff {
+        return voice::rolloff_linear(s.min, s.max, d);
+    }
     let curve = s.envelope.as_ref().map(|e| move |x: f32| envelope_value(e, x));
     voice::rolloff(
         s.reach(),
@@ -87,14 +94,15 @@ pub fn audibility(s: &Spatial, listener: &Listener, gain: f32, occlusion: f32) -
     voice::audibility(gain, level, occlusion)
 }
 
-/// Speaker gains, stereo reverb send and distance. Both paths share the distance and cone attenuation.
-/// Occlusion is applied to the dry speakers alone by the mixer.
+/// Speaker dry gains, unpanned mono wet attenuation (`rolloff * cone`), and distance.
+/// Both dry and wet paths share distance and cone attenuation; FMOD Ex feeds `FMOD_DSP_SFXREVERB` unpanned mono, so
+/// hard-panned sources retain full wet energy instead of losing 3 dB when summed to mono.
 pub fn spatial_gains(
     listener: &Listener,
     s: &Spatial,
     speakers: voice::SpeakerMode,
     pan: voice::Pan,
-) -> ([f32; voice::MAX_SPEAKERS], [f32; 2], f32) {
+) -> ([f32; voice::MAX_SPEAKERS], f32, f32) {
     let to = s.offset(listener).core();
     let (right, forward) = if s.relative {
         // FMOD head-relative coordinates are already in listener space (+X right, +Z forward).
@@ -105,13 +113,7 @@ pub fn spatial_gains(
     let d = to.length();
     let level = rolloff(s, d) * voice::cone_gain(&s.cone, to);
     let dry = pan.gains(speakers, right, forward).map(|g| g * level);
-    let wet = if speakers == voice::SpeakerMode::Stereo {
-        [dry[0], dry[1]]
-    } else {
-        let [l, r, ..] = pan.gains(voice::SpeakerMode::Stereo, right, forward);
-        [l * level, r * level]
-    };
-    (dry, wet, d)
+    (dry, level, d)
 }
 
 /// FMOD's listener, placed as `CClientExoApp::UpdateSoundListener` (0x005D6610) and a playing cut place it

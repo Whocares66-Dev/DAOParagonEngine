@@ -36,13 +36,10 @@
 //! 0x0064CB50 (at 0x0064CCE2)).
 
 mod playback;
-mod stream;
+pub(crate) mod stream;
 #[cfg(test)]
 mod tests;
 
-pub use stream::MovieSound;
-
-use crate::audio::audio_device::AddDeviceAudio;
 use bevy::prelude::*;
 use paragon_core::gui::GameMode;
 use paragon_core::world::World as RulesWorld;
@@ -54,7 +51,6 @@ pub struct VideoPlugin;
 impl Plugin for VideoPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Movies>()
-            .add_device_audio::<MovieSound>()
             .add_systems(PreUpdate, playback::keys.after(crate::input::InputSet::Read))
             // The movie mode's update (`GameModeMovie::Update` 0x006DC200) plays what was queued.
             .add_systems(
@@ -189,11 +185,17 @@ fn start_with(world: &mut World, names: Vec<String>) {
 /// How a movie's sound plays (`ApplyVolume` 0x00468270, on each movie as it opens): with the sound on (+0x54, which the
 /// constructor `MoviePlayerInternal::MoviePlayerInternal` 0x00468D00 sets at 0x00468D87 and the audio options keep,
 /// [`paragon_core::video::movie_player::sound_enabled`]) at Bink's full volume (+0x50 = 0x8000 at 0x00468D7D), with it
-/// off at volume 0; let go with the movie.
-pub fn movie_playback(sound: bool) -> PlaybackSettings {
-    PlaybackSettings {
+/// off muted.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MoviePlayback {
+    pub muted: bool,
+    pub volume: f32,
+}
+
+pub fn movie_playback(sound: bool) -> MoviePlayback {
+    MoviePlayback {
         muted: !sound,
-        ..PlaybackSettings::DESPAWN
+        volume: 1.0,
     }
 }
 

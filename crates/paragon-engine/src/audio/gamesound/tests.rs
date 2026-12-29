@@ -349,7 +349,7 @@ fn audio_banks_follow_active_install_sources() {
 /// A sound-set entry with one guaranteed choice. Its event plays loop.wav, without a sample named 7_m.
 fn cry_app() -> (App, u32, Entity) {
     use crate::audio::{
-        Pcm, RestartVoice, SpeakSet, StartVoice, VoiceAnswered, VoiceBegan, VoiceDecideSet, VoiceQueue, mixer::Mixer,
+        RestartVoice, SpeakSet, StartVoice, VoiceAnswered, VoiceBegan, VoiceDecideSet, VoiceQueue, mixer::Mixer,
         paper_creature, sound_voices, speak,
     };
     use crate::scripting::install_data::test_table;
@@ -368,8 +368,7 @@ fn cry_app() -> (App, u32, Entity) {
         test_table(&["ID", "StrID"], &[&[Int(100), Int(7)], &[Int(1800), Int(7)]]),
     );
     let mut app = sound_app(Arc::new(install));
-    app.init_resource::<Assets<Pcm>>()
-        .add_message::<StartVoice>()
+    app.add_message::<StartVoice>()
         .add_message::<RestartVoice>()
         .add_message::<VoiceBegan>()
         .add_message::<VoiceAnswered>()

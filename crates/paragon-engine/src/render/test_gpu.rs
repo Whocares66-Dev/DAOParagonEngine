@@ -53,7 +53,6 @@ pub(super) fn app() -> Option<App> {
             .disable::<bevy::log::LogPlugin>()
             .disable::<bevy::winit::WinitPlugin>()
             .disable::<PipelinedRenderingPlugin>()
-            .disable::<bevy::audio::AudioPlugin>()
             .disable::<bevy::gilrs::GilrsPlugin>(),
     );
     Some(app)

@@ -22,7 +22,6 @@ fn bark(no_vo_in_game: bool) -> (App, u32, Entity) {
         .init_resource::<Talks>()
         .init_resource::<crate::scripting::ScriptCache>()
         .init_resource::<Time<crate::frame::Frame>>()
-        .init_resource::<Assets<audio::Pcm>>()
         .add_message::<Speak>()
         .add_message::<Hush>()
         .add_message::<audio::StartVoice>()

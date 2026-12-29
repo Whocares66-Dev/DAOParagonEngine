@@ -10,7 +10,7 @@
 //! (0x00A5DA60) plays it, 3-D at its speaker with the event's volume, category and rolloff ([`speak`],
 //! `creature_sound::start_voice`; the `#music:` order of the line's event is gamesound.rs's).
 //!
-//! The test tone, which no event plays, is played apart by Bevy's audio (bevy_audio over rodio) as samples made in
+//! The test tone, which no event plays, is played through [`audio_device::AudioOutput`] as samples made in
 //! code, [`Pcm`]. A line's time comes from its sample's length in the bank, not from the sound playing, so a machine
 //! without an audio device times lines as one with does.
 //!
@@ -26,21 +26,20 @@ pub mod ducking;
 pub mod effect_sounds;
 pub mod gamesound;
 pub mod mixer;
+pub mod mpeg_stream;
 pub mod music;
 pub mod occlusion;
 pub mod reverb;
 pub mod soundbank;
 
-use crate::audio::audio_device::AddDeviceAudio;
-use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
 use paragon_core::audio::voice_play::VoiceOverName;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::AtomicU64;
 
 /// Samples decoded or made, interleaved, from -1 to 1.
-#[derive(Asset, TypePath, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct Pcm {
     pub samples: Arc<[f32]>,
     pub rate: u32,
@@ -71,49 +70,11 @@ impl Pcm {
     }
 }
 
-/// [`Pcm`] played: its samples in turn.
-pub struct PcmDecoder {
-    pcm: Pcm,
-    at: usize,
-}
-
-impl Iterator for PcmDecoder {
-    type Item = f32;
-
-    fn next(&mut self) -> Option<f32> {
-        let s = self.pcm.samples.get(self.at).copied();
-        self.at += 1;
-        s
-    }
-}
-
-impl Source for PcmDecoder {
-    fn current_span_len(&self) -> Option<usize> {
-        Some(self.pcm.samples.len().saturating_sub(self.at))
-    }
-
-    fn channels(&self) -> ChannelCount {
-        ChannelCount::new(self.pcm.channels.max(1)).unwrap_or(ChannelCount::MIN)
-    }
-
-    fn sample_rate(&self) -> SampleRate {
-        SampleRate::new(self.pcm.rate.max(1)).unwrap_or(SampleRate::MIN)
-    }
-
-    fn total_duration(&self) -> Option<Duration> {
-        Some(Duration::from_secs_f32(self.pcm.seconds()))
-    }
-}
-
-impl Decodable for Pcm {
-    type Decoder = PcmDecoder;
-
-    fn decoder(&self) -> PcmDecoder {
-        PcmDecoder {
-            pcm: self.clone(),
-            at: 0,
-        }
-    }
+/// A playing test tone (`PARAGON_VOICE=tone`) owned by [`audio_device::AudioOutput`].
+#[derive(Component)]
+pub(crate) struct ToneVoice {
+    pub(crate) id: u64,
+    pub(crate) position_us: Arc<AtomicU64>,
 }
 
 /// The face uses the unsigned line name. The mixer uses the event selected with the signed
@@ -405,8 +366,18 @@ fn voice_playing(voice: Option<&MixerVoice>, mixer: &mixer::Mixer) -> bool {
     voice.is_none_or(|v| v.voices.iter().any(|&id| mixer.is_sounding(id)))
 }
 
+fn stop_removed_tone(
+    remove: On<Remove<ToneVoice>>,
+    tones: Query<&ToneVoice>,
+    output: Option<Res<audio_device::AudioOutput>>,
+) {
+    if let (Some(output), Ok(tone)) = (output, tones.get(remove.entity)) {
+        output.stop_tone(tone.id);
+    }
+}
+
 pub(crate) fn register_sound(app: &mut App) {
-    app.add_device_audio::<Pcm>()
+    app.add_observer(stop_removed_tone)
         .add_message::<Speak>()
         .add_message::<Hush>()
         .add_message::<CancelFadeOut>()
@@ -731,8 +702,8 @@ pub(crate) fn sound_voices(
     mut state: ResMut<VoiceQueue>,
     mut stopped: Local<Vec<Entity>>,
     playing: Query<(Entity, &Speaking, Option<&VoiceSpeaker>, Option<&MixerVoice>)>,
-    (mut pcm, volumes, mut mixer, listener, cutscenes): (
-        ResMut<Assets<Pcm>>,
+    (output, volumes, mut mixer, listener, cutscenes): (
+        Option<Res<audio_device::AudioOutput>>,
         Option<Res<crate::audio::mixer::Volumes>>,
         Option<ResMut<crate::audio::mixer::Mixer>>,
         Option<Res<crate::audio::mixer::Listener>>,
@@ -844,11 +815,11 @@ pub(crate) fn sound_voices(
             }
         }
         if let Some(tone) = &s.clip.tone {
-            let mut entity = commands.spawn((
-                Speaking(s.slot),
-                PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(dialog)),
-                AudioPlayer::<Pcm>(pcm.add(tone.clone())),
-            ));
+            let mut entity = commands.spawn(Speaking(s.slot));
+            if let Some(output) = output.as_deref() {
+                let (id, position_us) = output.play_tone(tone.clone(), dialog);
+                entity.insert(ToneVoice { id, position_us });
+            }
             if let Some(who) = s.speaker {
                 entity.insert(VoiceSpeaker(who));
             }
@@ -930,10 +901,8 @@ mod tests {
         assert_eq!(tone.samples.len(), 36_000);
         assert!((tone.seconds() - 1.5).abs() < 1e-6);
         assert!(tone.samples[0].abs() < 1e-6);
+        assert!(tone.samples.last().unwrap().abs() < 1e-2);
         assert!(tone.samples.iter().all(|s| s.abs() <= 0.25));
-        let played: Vec<f32> = tone.decoder().collect();
-        assert_eq!(played.len(), tone.samples.len());
-        assert_eq!(tone.decoder().total_duration(), Some(Duration::from_secs_f32(1.5)));
     }
 
     #[test]
@@ -985,8 +954,7 @@ mod tests {
         const ACTOR_B: u32 = 202;
         let mut app = App::new();
         paragon_core::world::World::install(app.world_mut());
-        app.init_resource::<Assets<Pcm>>()
-            .add_message::<Speak>()
+        app.add_message::<Speak>()
             .add_message::<Hush>()
             .add_message::<StartVoice>()
             .add_message::<RestartVoice>()
@@ -1095,8 +1063,7 @@ mod tests {
     fn a_stop_asked_of_a_speaker_stops_its_voice_of_any_slot() {
         let mut app = App::new();
         paragon_core::world::World::install(app.world_mut());
-        app.init_resource::<Assets<Pcm>>()
-            .add_message::<Speak>()
+        app.add_message::<Speak>()
             .add_message::<Hush>()
             .add_message::<VoiceAnswered>()
             .init_resource::<VoiceQueue>()
@@ -1126,8 +1093,7 @@ mod tests {
     fn a_cut_line_naming_its_actors_drawing_waits_for_the_face_and_one_with_none_starts_at_once() {
         let mut app = App::new();
         paragon_core::world::World::install(app.world_mut());
-        app.init_resource::<Assets<Pcm>>()
-            .add_message::<Speak>()
+        app.add_message::<Speak>()
             .add_message::<Hush>()
             .add_message::<StartVoice>()
             .add_message::<RestartVoice>()
@@ -1189,8 +1155,7 @@ mod tests {
         const ACTOR_A: u32 = 101;
         let mut app = App::new();
         paragon_core::world::World::install(app.world_mut());
-        app.init_resource::<Assets<Pcm>>()
-            .init_resource::<crate::scripting::rules::RulesReplaced>()
+        app.init_resource::<crate::scripting::rules::RulesReplaced>()
             .add_message::<Speak>()
             .add_message::<Hush>()
             .add_message::<StartVoice>()
@@ -1315,8 +1280,7 @@ mod tests {
         let rules = paragon_core::world::World::default();
         let mapped_creature = rules.hero();
         crate::scripting::rules::rules_into(app.world_mut(), rules);
-        app.init_resource::<Assets<Pcm>>()
-            .insert_resource(test_mixer())
+        app.insert_resource(test_mixer())
             .init_resource::<Listener>()
             .add_message::<Speak>()
             .add_message::<Hush>()

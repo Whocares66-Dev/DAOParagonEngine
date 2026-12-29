@@ -182,6 +182,7 @@ fn play_parts(
             occludable,
             scale,
             custom_rolloff,
+            linear_rolloff: e.mode & paragon_core::audio::event::MODE_LINEAR_ROLLOFF != 0,
             relative,
             cone: paragon_core::audio::voice::Cone::new(
                 e.cone_inside,

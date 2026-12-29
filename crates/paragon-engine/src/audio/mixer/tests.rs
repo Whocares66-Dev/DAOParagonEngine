@@ -4,9 +4,9 @@ use super::bus::send_of;
 use super::systems::{add_mode_hooks, drive, track_mode};
 use super::voice::{Live, State};
 use super::*;
+use crate::audio::audio_device::AudioOutput;
 use crate::audio::reverb::NO_SEND;
 use crate::audio::soundbank::{EventRef, PcmData, SoundBank, Wave};
-use bevy::audio::{Decodable, Source};
 use bevy::prelude::*;
 use bevy::tasks::AsyncComputeTaskPool;
 use paragon_core::audio::event_properties::{SoundPlayParams, decibels_to_gain};
@@ -103,22 +103,22 @@ pub(crate) fn spatial(at: Vec3) -> Spatial {
         occludable: true,
         scale: 1.0,
         custom_rolloff: true,
+        linear_rolloff: false,
         relative: false,
         cone: paragon_core::audio::voice::Cone::OMNI,
         random_offset: Vec3::ZERO,
     }
 }
 
-/// A voice that sounds as `entity`, a wave of no samples with `seconds` left from its start, at full gain.
-fn sounding(entity: Entity, seconds: f32) -> Live {
+/// A live voice of no samples with `seconds` left from its start, at full gain.
+fn sounding(_entity: Entity, seconds: f32) -> Live {
     Live {
-        entity,
-        pcm: Arc::new(PcmData {
+        audio: crate::audio::mpeg_stream::WaveAudio::Pcm(Arc::new(PcmData {
             samples: Vec::new(),
             rate: 100,
             channels: 1,
             markers: Vec::new(),
-        }),
+        })),
         start: 0.0,
         lead: 0.0,
         controls: Arc::new(Controls::default()),
@@ -131,7 +131,7 @@ fn sounding(entity: Entity, seconds: f32) -> Live {
     }
 }
 
-/// A voice of the mixer that sounds as `entity`, `position` seconds into a wave of `seconds`: what
+/// A voice of the mixer that sounds, `position` seconds into a wave of `seconds`: what
 /// [`Mixer::position_ms`] answers of it.
 pub(crate) fn test_voice_sounding(m: &mut Mixer, entity: Entity, seconds: f32, position: f32) -> VoiceId {
     let id = m.play(test_spec());
@@ -155,23 +155,30 @@ pub(crate) fn stop_delay(mixer: &Mixer, id: VoiceId) -> Option<f32> {
     mixer.voices[&id].stop_after
 }
 
-fn clip(samples: Vec<i16>, channels: u16, start: usize, lead: usize, looping: bool) -> Clip {
+fn voice_stream(
+    samples: Vec<i16>,
+    channels: u16,
+    start: usize,
+    lead: usize,
+    looping: bool,
+) -> (VoiceStream, Arc<Controls>) {
     let controls = Arc::new(Controls::default());
     controls.set(1.0, 0.5);
-    Clip {
-        pcm: Arc::new(PcmData {
-            samples,
-            rate: 100,
-            channels,
-            markers: vec![],
-        }),
-        controls,
-        start,
-        lead,
-        looping,
-        tap: None,
-        bus: None,
-    }
+    let pcm = Arc::new(PcmData {
+        samples,
+        rate: 100,
+        channels,
+        markers: vec![],
+    });
+    let stream = VoiceStream::new(1, pcm, controls.clone(), start, lead, looping);
+    (stream, controls)
+}
+
+fn render_stream(stream: &mut VoiceStream, frames: usize, out_channels: usize, rate: u32) -> (Vec<f32>, bool) {
+    let mut out = vec![0.0; frames * out_channels];
+    let mut reverb_in: [Vec<f32>; paragon_core::audio::reverb::INSTANCES] = std::array::from_fn(|_| vec![0.0; frames]);
+    let alive = stream.mix_block(&mut out, &mut reverb_in, out_channels, rate);
+    (out, alive)
 }
 
 #[test]
@@ -796,7 +803,6 @@ fn driven(m: Mixer) -> App {
     app.init_resource::<Time<crate::frame::Frame>>()
         .init_resource::<Listener>()
         .init_resource::<Volumes>()
-        .init_resource::<Assets<Clip>>()
         .insert_resource(m)
         .add_systems(Update, drive);
     app
@@ -967,7 +973,6 @@ fn exceeding_the_total_channel_budget_steals_the_quietest_of_the_lowest_priority
         sounding_in(&mut app, "vfx", 10.0);
     }
     let mut m = app.world_mut().resource_mut::<Mixer>();
-    let entity = m.live_entity(lost).unwrap();
     for id in [lost, kept] {
         m.voices.get_mut(&id).unwrap().spec.priority = 230;
     }
@@ -976,7 +981,6 @@ fn exceeding_the_total_channel_budget_steals_the_quietest_of_the_lowest_priority
     app.update();
     let m = app.world().resource::<Mixer>();
     assert!(!m.alive(lost));
-    assert!(app.world().get_entity(entity).is_err());
     assert!(m.alive(kept) && m.alive(speech));
     assert_eq!(m.voices.len(), 384);
 }
@@ -985,22 +989,23 @@ fn exceeding_the_total_channel_budget_steals_the_quietest_of_the_lowest_priority
 fn a_virtual_decoder_skips_samples_at_pitch_and_resumes_at_its_current_frame() {
     let mut samples = vec![0; 512];
     samples.push(i16::MAX / 2);
-    let c = clip(samples, 1, 0, 0, false);
-    c.controls.set_modulation(super::timeline::Modulation {
+    let (mut stream, controls) = voice_stream(samples, 1, 0, 0, false);
+    controls.set_modulation(super::timeline::Modulation {
         speed: 2.0,
         ..default()
     });
-    c.controls.set_virtual(true);
-    let mut decoder = c.decoder();
-    for _ in 0..512 {
-        assert_eq!(decoder.next(), Some(0.0));
-    }
-    assert_eq!(decoder.frame, 512);
-    c.controls.set(1.0, 1.0);
-    c.controls.set_virtual(false);
-    assert!(decoder.next().unwrap() > 0.0);
-    assert!(decoder.next().unwrap() > 0.0);
-    assert_eq!(decoder.next(), None);
+    controls.set_virtual(true);
+    let (out, alive) = render_stream(&mut stream, 256, 2, 100);
+    assert!(alive);
+    assert!(out.iter().all(|&s| s == 0.0));
+    assert_eq!(stream.frame, 512);
+    controls.set(1.0, 1.0);
+    controls.set_virtual(false);
+    let (out, alive) = render_stream(&mut stream, 2, 2, 100);
+    assert!(!alive);
+    assert!(out[0] > 0.0 && out[1] > 0.0);
+    assert_eq!(out[2], 0.0);
+    assert_eq!(out[3], 0.0);
 }
 
 /// FMOD Ex 4.24.24 measured at a right-hand emitter. Use the shipped
@@ -1068,7 +1073,9 @@ fn shipped_pan_follows_listener_distance() {
         )[0];
         mixer.voices.get_mut(&id).unwrap().state = State::Live(sounding(Entity::PLACEHOLDER, 5.0));
 
-        for (distance, factor) in [(1.25, 0.5), (2.5, 1.0), (0.625, 0.25)] {
+        // Both shipped pan envelopes author `curve = 0x1` (FMOD smoothstep Bezier `3t^2 - 2t^3`):
+        // at t = 0.5 -> 0.5, at t = 1.0 -> 1.0, at t = 0.25 -> 0.15625.
+        for (distance, factor) in [(1.25, 0.5), (2.5, 1.0), (0.625, 0.15625)] {
             listener.at = at - Vec3::X * distance;
             mixer.step_events(0.016, &listener, &mut Vec::new());
             let entry = &mixer.voices[&id];
@@ -1219,52 +1226,56 @@ fn update_0x005bd880_without_a_backend_walks_nothing() {
 // A paused voice sounds nothing and keeps its place.
 #[test]
 fn a_paused_clip_plays_silence_and_does_not_move_on() {
-    let c = clip(vec![i16::MAX; 8], 1, 0, 0, false);
-    c.controls.set_paused(true);
-    let mut d = c.decoder();
-    let out: Vec<f32> = (&mut d).take(6).collect();
+    let (mut stream, controls) = voice_stream(vec![i16::MAX; 8], 1, 0, 0, false);
+    controls.set_paused(true);
+    let (out, alive) = render_stream(&mut stream, 3, 2, 100);
+    assert!(alive);
     assert!(out.iter().all(|s| *s == 0.0));
-    assert_eq!(d.frame, 0);
+    assert_eq!(stream.frame, 0);
 }
 
 #[test]
 fn a_mono_clip_plays_to_both_sides_by_their_gains_and_ends() {
-    let c = clip(vec![i16::MAX, i16::MAX], 1, 0, 0, false);
-    let out: Vec<f32> = c.decoder().collect();
-    assert_eq!(out.len(), 4);
-    assert!((out[0] - voice::soft_limit(1.0)).abs() < 1e-3 && (out[1] - 0.5).abs() < 1e-3);
+    let (mut stream, _) = voice_stream(vec![i16::MAX, i16::MAX], 1, 0, 0, false);
+    let (out, alive) = render_stream(&mut stream, 3, 2, 100);
+    assert!(!alive);
+    assert!((out[0] - 1.0).abs() < 1e-3 && (out[1] - 0.5).abs() < 1e-3);
+    assert_eq!(&out[4..], &[0.0, 0.0]);
 }
 
 /// `CContentRenderer_FMOD::Init` (0x005C54B0)'s speaker mode carried out: a stereo wave on a 5.1 voice plays six
 /// channels, each speaker its side of the wave (the centre and the LFE the mean) times its gain; on stereo, two.
 #[test]
 fn a_clip_plays_its_layouts_channels_each_speaker_its_side_by_its_gain() {
-    let c = clip(vec![i16::MAX, 0], 2, 0, 0, false);
-    let c = Clip {
-        controls: Arc::new(Controls::new(voice::SpeakerMode::Surround51)),
-        ..c
-    };
-    c.controls.set_speakers([0.5, 0.5, 0.5, 0.0, 0.25, 0.25, 0.0, 0.0]);
-    assert_eq!(c.decoder().channels().get(), 6);
-    let out: Vec<f32> = c.decoder().collect();
+    let controls = Arc::new(Controls::new(voice::SpeakerMode::Surround51));
+    controls.set_speakers([0.5, 0.5, 0.5, 0.0, 0.25, 0.25, 0.0, 0.0]);
+    let pcm = Arc::new(PcmData {
+        samples: vec![i16::MAX, 0],
+        rate: 100,
+        channels: 2,
+        markers: vec![],
+    });
+    let mut stream = VoiceStream::new(1, pcm, controls, 0, 0, false);
+    let (out, alive) = render_stream(&mut stream, 2, 6, 100);
+    assert!(!alive);
     let want = [0.5, 0.0, 0.25, 0.0, 0.25, 0.0];
-    assert_eq!(out.len(), 6);
-    assert!(out.iter().zip(want).all(|(o, w)| (o - w).abs() < 1e-3), "{out:?}");
-    assert_eq!(clip(vec![0, 0], 2, 0, 0, false).decoder().channels().get(), 2);
+    assert!(out[..6].iter().zip(want).all(|(o, w)| (o - w).abs() < 1e-3), "{out:?}");
 }
 
 #[test]
-fn reverb_keeps_the_same_stereo_pan_across_speaker_layouts() {
+fn reverb_send_is_unpanned_mono_invariant_across_speaker_layouts() {
     use voice::SpeakerMode::{Stereo, Surround51, Surround71};
     let listener = Listener::default();
     let source = spatial(Vec3::new(3.0, 4.0, 0.0));
     let ([left, right, ..], wet, distance) = spatial_gains(&listener, &source, Stereo, Default::default());
     assert_eq!(distance, 5.0);
     assert!(right > left && left > 0.0);
-    assert_eq!(wet, [left, right]);
+    assert!(
+        (left.hypot(right) - wet).abs() < 1e-5,
+        "unpanned mono wet equals total 3-D attenuation"
+    );
     for speakers in [Surround51, Surround71] {
-        let (dry, send, _) = spatial_gains(&listener, &source, speakers, Default::default());
-        assert_ne!([dry[0], dry[1]], wet);
+        let (_, send, _) = spatial_gains(&listener, &source, speakers, Default::default());
         assert_eq!(send, wet);
     }
 }
@@ -1296,8 +1307,9 @@ fn a_surround_voice_ahead_is_the_centres() {
 
 #[test]
 fn a_clip_starts_where_asked_after_its_lead_and_a_loop_wraps() {
-    let c = clip(vec![0, 0, i16::MAX, i16::MAX], 2, 1, 2, true);
-    let out: Vec<f32> = c.decoder().take(10).collect();
+    let (mut stream, _) = voice_stream(vec![0, 0, i16::MAX, i16::MAX], 2, 1, 2, true);
+    let (out, alive) = render_stream(&mut stream, 5, 2, 100);
+    assert!(alive);
     // Two frames of silence, then frame 1, then frame 0 again.
     assert!(out[..4].iter().all(|s| *s == 0.0));
     assert!(out[4] > 0.9 && out[5] > 0.4);
@@ -1520,17 +1532,21 @@ fn pinning_a_cutscene_transfers_the_existing_clock_to_the_manager() {
 
 #[test]
 fn decoder_updates_filter_and_pitch_on_an_already_sounding_wave() {
-    let c = clip([i16::MAX, -i16::MAX].repeat(512), 1, 0, 0, false);
-    let mut decoder = c.decoder();
-    assert!(decoder.by_ref().take(512).all(|v| v.abs() >= 0.5));
-    c.controls.set_modulation(super::timeline::Modulation {
+    let (mut stream, controls) = voice_stream([i16::MAX, -i16::MAX].repeat(512), 1, 0, 0, false);
+    let (first, alive) = render_stream(&mut stream, 256, 2, 100);
+    assert!(alive);
+    assert!(first.iter().all(|v| v.abs() >= 0.49));
+    controls.set_modulation(super::timeline::Modulation {
         speed: 0.5,
         lowpass: 1.0,
         ..Default::default()
     });
-    let filtered: Vec<_> = decoder.by_ref().take(512).collect();
-    assert!(filtered.iter().all(|v| v.abs() < 0.1));
-    assert_eq!(decoder.frame, 384);
+    let (filtered, alive) = render_stream(&mut stream, 256, 2, 100);
+    assert!(alive);
+    // Bumpless low-pass engagement starts from the last bypassed sample rather than stepping to zero,
+    // then settles smoothly below 0.1 within a few time constants.
+    assert!(filtered[128..].iter().all(|v| v.abs() < 0.1));
+    assert_eq!(stream.frame, 384);
 }
 
 #[test]
@@ -1639,7 +1655,6 @@ fn directional_cone_attenuates_spatial_gains_and_audibility() {
 
 #[test]
 fn dry_only_occlusion_lowpass_muffles_dry_while_leaving_wet_reverb_send_unmuffled() {
-    let buses = Arc::new(crate::audio::reverb::ReverbBuses::default());
     // High-frequency 10 kHz tone at 44.1 kHz, amplitude 0.5 (well below soft-limit knee).
     let rate = 44_100u32;
     let freq = 10_000.0f32;
@@ -1647,54 +1662,50 @@ fn dry_only_occlusion_lowpass_muffles_dry_while_leaving_wet_reverb_send_unmuffle
     let samples: Vec<i16> = (0..n_frames)
         .map(|i| ((std::f32::consts::TAU * freq * i as f32 / rate as f32).sin() * 0.5 * f32::from(i16::MAX)) as i16)
         .collect();
+    let pcm = Arc::new(PcmData {
+        samples,
+        rate,
+        channels: 1,
+        markers: Vec::new(),
+    });
+
+    // Occluded voice: full occlusion LPF on dry path, wet send to bus 0.
     let controls = Arc::new(Controls::default());
     controls.set(1.0, 1.0);
-    controls.set_wet(1.0, 1.0, 0);
-    // Full occlusion low-pass (~600 Hz) on dry signal only.
+    controls.set_wet(1.0, 0);
     controls.set_dry_lowpass(voice::occlusion_lowpass_hz(1.0));
-    let clip = Clip {
-        pcm: Arc::new(PcmData {
-            samples,
-            rate,
-            channels: 1,
-            markers: Vec::new(),
-        }),
-        controls,
-        start: 0,
-        lead: 0,
-        looping: false,
-        tap: Some(buses.clone()),
-        bus: None,
-    };
-    let dry: Vec<f32> = clip.decoder().collect();
-    // Skip the first 512 stereo samples (ramp/transient), measure dry RMS on left channel.
+    let mut occluded = VoiceStream::new(1, pcm.clone(), controls, 0, 0, false);
+    let mut dry = vec![0.0; n_frames * 2];
+    let mut reverb_in: [Vec<f32>; paragon_core::audio::reverb::INSTANCES] =
+        std::array::from_fn(|_| vec![0.0; n_frames]);
+    occluded.mix_block(&mut dry, &mut reverb_in, 2, rate);
     let dry_tail: Vec<f32> = dry.iter().skip(1024).step_by(2).copied().collect();
     let dry_rms = (dry_tail.iter().map(|s| s * s).sum::<f32>() / dry_tail.len() as f32).sqrt();
 
-    let inst = &buses.instances[0];
-    let unoccluded_controls = Arc::new(Controls::default());
-    unoccluded_controls.set(1.0, 1.0);
-    let unoccluded_clip = Clip {
-        pcm: clip.pcm,
-        controls: unoccluded_controls,
-        start: 0,
-        lead: 0,
-        looping: false,
-        tap: None,
-        bus: None,
-    };
-    let ref_dry: Vec<f32> = unoccluded_clip.decoder().collect();
+    // Unoccluded reference dry RMS.
+    let ref_controls = Arc::new(Controls::default());
+    ref_controls.set(1.0, 1.0);
+    let mut unoccluded = VoiceStream::new(2, pcm.clone(), ref_controls, 0, 0, false);
+    let (ref_dry, _) = render_stream(&mut unoccluded, n_frames, 2, rate);
     let ref_tail: Vec<f32> = ref_dry.iter().skip(1024).step_by(2).copied().collect();
     let ref_rms = (ref_tail.iter().map(|s| s * s).sum::<f32>() / ref_tail.len() as f32).sqrt();
 
-    // 10 kHz tone through 600 Hz dry LPF must be heavily attenuated (>15 dB).
+    // 10 kHz tone through full-occlusion dry LPF must be heavily attenuated (>15 dB).
     assert!(
         dry_rms < ref_rms * 0.15,
         "expected strong high-frequency muffling on dry: dry_rms={dry_rms}, ref_rms={ref_rms}"
     );
 
-    // Wet send must still contain strong un-muffled high-frequency energy: configure a bright early-reflections
-    // design (RoomHF = 0) and confirm the bus outputs strong high-frequency energy compared to muffled dry output.
+    // Wet send captured in `reverb_in[0]` must stay un-muffled (matching full high-frequency energy).
+    let wet_tail = &reverb_in[0][512..];
+    let wet_in_rms = (wet_tail.iter().map(|s| s * s).sum::<f32>() / wet_tail.len() as f32).sqrt();
+    assert!(
+        wet_in_rms > dry_rms * 5.0,
+        "wet reverb send must remain un-muffled: wet_in_rms={wet_in_rms}, dry_rms={dry_rms}"
+    );
+
+    // End-to-end synchronous reverb in AudioOutput produces bright wet output from the occluded voice.
+    let output = AudioOutput::headless_with_format(rate, 2);
     let bright_props = paragon_core::audio::reverb::ReverbProps {
         room: 0,
         room_hf: 0,
@@ -1709,17 +1720,18 @@ fn dry_only_occlusion_lowpass_muffles_dry_while_leaving_wet_reverb_send_unmuffle
         hf_reference: 20_000.0,
         ..paragon_core::audio::reverb::ReverbProps::OFF
     };
-    inst.set_design(paragon_core::audio::reverb::ReverbDesign::of(&bright_props));
-    let mut bus = crate::audio::reverb::BusOut::new(inst.clone());
-    let mut wet_out = Vec::with_capacity(4096);
-    for _ in 0..4096 {
-        wet_out.push(bus.next_sample());
-    }
-    let wet_left: Vec<f32> = wet_out.iter().skip(2200).step_by(2).take(600).copied().collect();
+    output.set_reverb_design(0, paragon_core::audio::reverb::ReverbDesign::of(&bright_props));
+    let wet_only = Arc::new(Controls::default());
+    wet_only.set(0.0, 0.0);
+    wet_only.set_wet(1.0, 0);
+    wet_only.set_dry_lowpass(voice::occlusion_lowpass_hz(1.0));
+    output.add_voice(VoiceStream::new(3, pcm, wet_only, 0, 0, false));
+    let wet_out = output.render_frames(n_frames);
+    let wet_left: Vec<f32> = wet_out.iter().skip(1024).step_by(2).copied().collect();
     let wet_rms = (wet_left.iter().map(|s| s * s).sum::<f32>() / wet_left.len() as f32).sqrt();
     assert!(
         wet_rms > dry_rms * 3.0,
-        "wet reverb send must remain un-muffled: wet_rms={wet_rms}, dry_rms={dry_rms}"
+        "rendered reverb tail must remain un-muffled: wet_rms={wet_rms}, dry_rms={dry_rms}"
     );
 }
 
@@ -1776,9 +1788,10 @@ fn first_frame_occlusion_on_loading_spatial_voice_applies_immediately_without_po
     let m = app.world().resource::<Mixer>();
     let live = live(m, id);
     let [l, r, ..] = live.controls.get();
-    // Dry gain must already reflect 80% occlusion (0.2 open), never 1.0.
+    // Under `FMOD_INIT_SOFTWARE_OCCLUSION` (`fmodex.dll` `0x100071e4..0x10007328`), direct occlusion drives
+    // `FMOD_DSP_LOWPASS_SIMPLE` (`dry_lowpass`) without multiplying dry speaker gains by `(1 - occ)`.
     assert_eq!(l, r);
-    assert!((l.hypot(r) - 0.2).abs() < 1e-4, "got [{l}, {r}]");
+    assert!((l.hypot(r) - 1.0).abs() < 1e-4, "got [{l}, {r}]");
     let expected_lp = voice::dry_lowpass_hz(0.8, 5.0);
     assert!(
         (live.controls.dry_lowpass() - expected_lp).abs() < 1e-2,
@@ -1821,58 +1834,62 @@ fn spatial_voice_step_live_sets_dry_lowpass_from_distance_air_absorption() {
     assert!((live(m, far_id).controls.dry_lowpass() - expected_far).abs() < 1e-2);
 }
 
+/// Single-pass linear resampling (`FMOD_DSP_RESAMPLER_LINEAR`) interpolates midpoints cleanly without overshoot on
+/// sharp transients and handles short looping/non-looping clips safely.
 #[test]
-fn hermite_cubic_resampling_reconstructs_smooth_waves_and_handles_boundaries() {
-    // Low-frequency sine wave sampled at 100 Hz, played at half speed (0.5x -> fractional midpoints t = 0.5).
-    // 4-point Catmull-Rom Hermite cubic must track the true sine much more accurately than linear interpolation.
+fn linear_resampling_interpolates_without_overshoot_and_handles_boundaries() {
     let rate = 100u32;
-    let freq = 10.0f32;
-    let amp = 0.5f32;
-    let frames = 64usize;
-    let samples: Vec<i16> = (0..frames)
-        .map(|i| ((std::f32::consts::TAU * freq * i as f32 / rate as f32).sin() * amp * f32::from(i16::MAX)) as i16)
-        .collect();
-    let c = clip(samples, 1, 0, 0, false);
-    c.controls.set(1.0, 1.0);
-    c.controls.set_modulation(super::timeline::Modulation {
+    // Step transient from -0.5 to +0.5 at half speed (0.5x -> fractional midpoints t = 0.5).
+    // Linear resampling must stay strictly bounded within [-0.5, +0.5] (zero overshoot) and hit exact 0.0 midpoint.
+    let half = i16::MAX / 2;
+    let samples = vec![-half, -half, half, half, -half, -half];
+    let (mut stream, controls) = voice_stream(samples, 1, 0, 0, false);
+    controls.set(1.0, 1.0);
+    controls.set_modulation(super::timeline::Modulation {
         speed: 0.5,
         ..Default::default()
     });
-    let out: Vec<f32> = c.decoder().collect();
-    // Compare interior midpoint samples (odd output frames, t = 0.5) against exact analytic sine.
-    let mut max_err = 0.0f32;
-    for k in 6..50 {
-        let out_idx = k * 2 + 1; // fractional source position (k + 0.5)
-        let actual = out[out_idx * 2];
-        let expected = (std::f32::consts::TAU * freq * (k as f32 + 0.5) / rate as f32).sin() * amp;
-        max_err = max_err.max((actual - expected).abs());
+    let (out, _) = render_stream(&mut stream, 12, 2, rate);
+    let max_amp = f32::from(half) / f32::from(i16::MAX);
+    for &s in &out {
+        assert!(
+            s.abs() <= max_amp + 1e-5,
+            "linear resampler must not overshoot sharp transients: got {s} > {max_amp}"
+        );
     }
-    // Linear interpolation error at peak for 10 Hz / 100 Hz sine (pi/5 per step) is 0.5 * (1 - cos(pi/10)) ≈ 0.0245.
-    // Hermite cubic error is ~6x smaller (< 0.005).
-    assert!(max_err < 0.006, "Hermite midpoint error too large: {max_err}");
+    // Frame 3 samples source position 1.5 (midpoint between -half and +half): exact 0.0.
+    assert!(
+        out[3 * 2].abs() < 1e-5,
+        "expected exact midpoint 0.0, got {}",
+        out[3 * 2]
+    );
 
     // Edge cases: 1-frame and 2-frame clips, looping and non-looping, at non-unit speed must never panic or NaN.
     for len in [1usize, 2, 3] {
         for looping in [false, true] {
-            let c = clip(vec![10_000; len * 2], 2, 0, 0, looping);
-            c.controls.set(0.5, 0.5);
-            c.controls.set_modulation(super::timeline::Modulation {
+            let (mut stream, controls) = voice_stream(vec![10_000; len * 2], 2, 0, 0, looping);
+            controls.set(0.5, 0.5);
+            controls.set_modulation(super::timeline::Modulation {
                 speed: 1.37,
                 ..Default::default()
             });
-            let out: Vec<f32> = c.decoder().take(32).collect();
+            let (out, _) = render_stream(&mut stream, 16, 2, rate);
             assert!(!out.is_empty());
             assert!(out.iter().all(|s| s.is_finite()));
         }
     }
 }
 
+/// Improvement over the exe: master output applies a single C1-continuous soft limiter above 0.85 instead of hard
+/// digital clipping, while keeping normal levels below 0.85 linear.
 #[test]
-fn clip_decoder_soft_limits_hot_dry_peaks_and_stays_linear_below_knee() {
-    let c = clip(vec![i16::MAX; 8], 1, 0, 0, false);
-    // Hot gain 2.0 on left (must soft-limit < 1.0), quiet gain 0.5 on right (exact 0.5).
-    c.controls.set(2.0, 0.5);
-    let out: Vec<f32> = c.decoder().collect();
+fn master_mixer_soft_limits_hot_dry_peaks_and_stays_linear_below_knee() {
+    let output = AudioOutput::headless_with_format(100, 2);
+    let (stream, controls) = voice_stream(vec![i16::MAX; 8], 1, 0, 0, false);
+    // Hot gain 2.0 on left (must soft-limit < 1.0 at master output), quiet gain 0.5 on right (exact 0.5).
+    controls.set(2.0, 0.5);
+    output.add_voice(stream);
+    let out = output.render_frames(8);
     for pair in out.as_chunks::<2>().0 {
         assert!(pair[0] > 0.95 && pair[0] < 1.0, "hot left must soft-limit: {}", pair[0]);
         assert!(
@@ -1896,11 +1913,12 @@ fn short_sound_does_not_expire_on_loading_to_live_spawn_frame() {
             channels: 1,
             markers: Vec::new(),
         });
-        m.voices.get_mut(&id).unwrap().state =
-            State::Loading(AsyncComputeTaskPool::get().spawn(async move { Ok(pcm) }));
+        m.voices.get_mut(&id).unwrap().state = State::Loading(
+            AsyncComputeTaskPool::get().spawn(async move { Ok(crate::audio::mpeg_stream::WaveAudio::Pcm(pcm)) }),
+        );
         id
     };
-    assert_eq!(app.world().resource::<Mixer>().live_entity(id), None);
+    assert!(!app.world().resource::<Mixer>().is_sounding(id));
     for _ in 0..5000 {
         app.world_mut()
             .resource_mut::<Time<crate::frame::Frame>>()
@@ -1915,8 +1933,6 @@ fn short_sound_does_not_expire_on_loading_to_live_spawn_frame() {
     assert!(m.is_sounding(id), "short sound must not expire on its spawn frame");
     assert_eq!(live(m, id).age, 0.0);
     assert_eq!(live(m, id).controls.get()[..2], [1.0, 1.0]);
-    let entity = m.live_entity(id).expect("live entity available once sounding");
-    assert!(app.world().get_entity(entity).is_ok());
 
     // On the next 100 ms frame, age advances to 0.1 s >= 0.05 s and the sound finishes cleanly.
     app.world_mut()
@@ -1924,7 +1940,6 @@ fn short_sound_does_not_expire_on_loading_to_live_spawn_frame() {
         .advance_by(Duration::from_millis(100));
     app.update();
     assert!(!app.world().resource::<Mixer>().alive(id));
-    assert_eq!(app.world().resource::<Mixer>().live_entity(id), None);
 }
 
 #[test]
@@ -2419,9 +2434,7 @@ fn category_app(root: fev::Category, orders: &[&str]) -> App {
     mixer.bank.cache_test_project("audio_categories", event.fev.clone());
     mixer.play_fev(&event, &[], EventOwner::Manager, false, |_, _| unreachable!());
     let mut app = ducking_app(mixer);
-    app.init_resource::<Listener>()
-        .init_resource::<Assets<Clip>>()
-        .add_systems(PostUpdate, drive);
+    app.init_resource::<Listener>().add_systems(PostUpdate, drive);
     app
 }
 
@@ -2498,11 +2511,11 @@ fn fev_reverb_wet_scales_reverb_send_while_preserving_dry_gain() {
         let live = live(m, id);
         let [l, r, ..] = live.controls.get();
         assert!((l - 1.0).abs() < 1e-5 && (r - 1.0).abs() < 1e-5, "dry gain at {db} dB");
-        let ([wl, wr], send) = live.controls.wet();
+        let (wet, send) = live.controls.wet();
         assert_ne!(send, NO_SEND);
         assert!(
-            (wl - expected_wet).abs() < 1e-5 && (wr - expected_wet).abs() < 1e-5,
-            "wet send at {db} dB: got [{wl}, {wr}], expected {expected_wet}"
+            (wet - expected_wet).abs() < 1e-5,
+            "wet send at {db} dB: got {wet}, expected {expected_wet}"
         );
     }
 }
@@ -3055,46 +3068,52 @@ fn raw_fmod_pitch_scales_four_octaves_per_unit_without_double_scaling_randomizat
     );
 }
 
-/// A live non-looping sound with an attached `AudioSink` must not be despawned early when main-thread `live.age`
-/// exceeds `live.seconds` (e.g. during a frame hitch); it stays alive until `sink.empty()` becomes true, while an
-/// explicit `fade_out` still stops it immediately.
+/// A live non-looping sound driven by a hardware audio stream must not end early when main-thread `live.age` exceeds
+/// `live.seconds` (e.g. during a frame hitch); it stays alive until the audio thread marks `controls.is_finished()`.
 #[test]
-fn non_looping_voice_with_live_audio_sink_waits_for_sink_empty() {
+fn non_looping_voice_with_hardware_clock_waits_for_audio_thread_completion() {
     let mut mixer = test_mixer();
     let id = mixer.play(test_spec());
-    let mut app = driven(mixer);
-    let (player, mut queue) = rodio::Player::new();
-    // Append a 1-second 48 kHz mono silence source so `sink.empty()` stays false until samples are drained.
-    player.append(rodio::source::Zero::new(
-        std::num::NonZero::new(1).unwrap(),
-        std::num::NonZero::new(48_000).unwrap(),
-    ));
-    let entity = app.world_mut().spawn(bevy::audio::AudioSink::new(player)).id();
-    app.world_mut()
-        .resource_mut::<Mixer>()
+    let live_state = sounding(Entity::PLACEHOLDER, 0.01);
+    let controls = live_state.controls.clone();
+    mixer.voices.get_mut(&id).unwrap().state = State::Live(live_state);
+    let listener = Listener::default();
+    let volumes = Volumes::default();
+    let ducks = Default::default();
+    let pitches = Default::default();
+    let category_volumes = Default::default();
+    let paused = Default::default();
+    let tree = Default::default();
+    let frame = super::voice::CategoryFrame {
+        ducks: &ducks,
+        pitches: &pitches,
+        volumes: &category_volumes,
+        paused: &paused,
+        tree: &tree,
+    };
+
+    // Advance well past `live.seconds` (0.01 s): while `controls.is_finished()` is false the voice remains live.
+    let step = mixer
         .voices
         .get_mut(&id)
         .unwrap()
-        .state = State::Live(sounding(entity, 0.01));
-
-    // Advance well past `live.seconds` (0.01 s): while `sink.empty()` is false the voice must remain live.
-    app.update();
-    app.update();
+        .step_live(id, 0.5, 0.0, &listener, &volumes, &frame, true);
     assert!(
-        app.world().resource::<Mixer>().voices.contains_key(&id),
-        "voice must not be cut off early while its AudioSink is still playing"
+        matches!(step, super::voice::Step::Playing(_)),
+        "voice must not be cut off early while hardware stream is still playing"
     );
-    assert!(app.world().get_entity(entity).is_ok());
 
-    // Stop the underlying sink so `sink.empty()` turns true; the next drive ends and despawns it cleanly.
-    app.world().get::<bevy::audio::AudioSink>(entity).unwrap().stop();
-    let _ = queue.next();
-    app.update();
+    // Once the audio thread marks the wave finished, `step_live` ends the voice cleanly.
+    controls.mark_finished();
+    let step = mixer
+        .voices
+        .get_mut(&id)
+        .unwrap()
+        .step_live(id, 0.016, 0.0, &listener, &volumes, &frame, true);
     assert!(
-        !app.world().resource::<Mixer>().voices.contains_key(&id),
-        "voice must end once AudioSink reports empty"
+        matches!(step, super::voice::Step::Ended),
+        "voice must end once audio thread reports finished"
     );
-    assert!(app.world().get_entity(entity).is_err());
 }
 
 /// Regression test for #660 (`mnp100cs_loghain_event_1` / `mnp100cs_loghain_event_3`):

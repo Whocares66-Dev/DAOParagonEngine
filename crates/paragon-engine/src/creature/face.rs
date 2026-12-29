@@ -37,11 +37,10 @@
 //! peeled off before the next frame's look-at, then put on again after it, so a bone nothing animates (the jaw, the
 //! lips) does not gather it up.
 
-use crate::audio::{CancelFadeOut, Hush, RestartVoice, Speaking, StartVoice, VoiceAnswered, VoiceSlot};
+use crate::audio::{CancelFadeOut, Hush, RestartVoice, Speaking, StartVoice, ToneVoice, VoiceAnswered, VoiceSlot};
 use crate::creature::figure::{FigureOf, HasFigure};
 use crate::vector::ToGlam;
 use bevy::app::AnimationSystems;
-use bevy::audio::{AudioSink, AudioSinkPlayback};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
@@ -545,8 +544,7 @@ fn handed(bone: &paragon_assets::FaceBone) -> HandedBone {
 #[allow(clippy::too_many_arguments)]
 fn clock(
     time: Res<Time<Real>>,
-    voices: Query<(Entity, &Speaking, Option<&crate::audio::MixerVoice>)>,
-    sinks: Query<&AudioSink>,
+    voices: Query<(&Speaking, Option<&crate::audio::MixerVoice>, Option<&ToneVoice>)>,
     mixer: Option<Res<crate::audio::mixer::Mixer>>,
     figures: Query<&HasFigure>,
     shown: Query<&Visibility>,
@@ -578,18 +576,16 @@ fn clock(
             PlayerUpdate::Face => {
                 let Some(play) = play.as_mut() else { continue };
                 let heard = play.slot.and_then(|slot| {
-                    let (entity, _, mv) = voices.iter().find(|(_, s, _)| s.0 == slot)?;
+                    let (_, mv, tv) = voices.iter().find(|(s, _, _)| s.0 == slot)?;
                     if let Some(mv) = mv {
                         let mixer = mixer.as_deref()?;
                         mv.voices.iter().find_map(|&id| {
                             mixer
-                                .live_entity(id)
-                                .and_then(|e| sinks.get(e).ok())
-                                .map(|s| s.position().as_secs_f32())
+                                .hardware_position_secs(id)
                                 .or_else(|| mixer.position_ms(id).map(|ms| ms as f32 * 0.001))
                         })
                     } else {
-                        sinks.get(entity).ok().map(|s| s.position().as_secs_f32())
+                        tv.map(|t| t.position_us.load(std::sync::atomic::Ordering::Relaxed) as f32 * 1e-6)
                     }
                 });
                 // The voice's position is the clock unless the manager's ignore flag (0x0084D370) is set, which only
@@ -1146,9 +1142,14 @@ mod tests {
             .add_systems(Update, clock);
         let creature = app.world_mut().spawn(Visibility::Inherited).id();
         let slot = VoiceSlot::Conversation;
-        // The line before, still sounding in the slot: a sink gives it a position (0 s, which is not none).
-        let (player, _queue) = rodio::Player::new();
-        app.world_mut().spawn((Speaking(slot), AudioSink::new(player)));
+        // The line before, still sounding in the slot: a live tone gives it a position (0 s, which is not none).
+        app.world_mut().spawn((
+            Speaking(slot),
+            ToneVoice {
+                id: 1,
+                position_us: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            },
+        ));
         attach_line_face(app.world_mut(), creature, &install);
         app.update();
         assert!(

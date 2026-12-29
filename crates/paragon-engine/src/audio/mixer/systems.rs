@@ -4,8 +4,7 @@ use super::bus::reverb_buses;
 use super::limits::LimitScratch;
 use super::spatial::place_listener;
 use super::voice::{State, Step};
-use super::{Clip, Listener, Mixer, VoiceId, Volumes};
-use crate::audio::audio_device::AddDeviceAudio;
+use super::{Listener, Mixer, VoiceId, Volumes};
 use crate::audio::reverb::ReverbPresets;
 use bevy::prelude::*;
 use bevy::tasks::{block_on, futures_lite::future};
@@ -51,8 +50,7 @@ pub(crate) fn register(app: &mut App) {
         mixer.force_stereo = options.number("AudioOptions.UseStereoSound") != 0.0;
         mixer.occlusion_enabled = options.number("DebugOptions.DisableSoundOcclusion") == 0.0;
     }
-    app.add_device_audio::<Clip>()
-        .init_resource::<Listener>()
+    app.init_resource::<Listener>()
         .init_resource::<SoundFrameDt>()
         .insert_resource(Volumes::from_options(&options))
         .init_resource::<ReverbPresets>()
@@ -175,10 +173,7 @@ pub(super) fn drive(
     volumes: Res<Volumes>,
     reverb: Option<Res<crate::audio::ambience::ListenerReverbState>>,
     output: Option<Res<crate::audio::audio_device::AudioOutput>>,
-    sinks: Query<&bevy::audio::AudioSink>,
     mut mixer: ResMut<Mixer>,
-    mut commands: Commands,
-    mut clips: ResMut<Assets<Clip>>,
     mut scratch: Local<DriveScratch>,
 ) {
     let _phase = paragon_assets::profile::phase("sys mixer::drive");
@@ -190,9 +185,11 @@ pub(super) fn drive(
     }
     let dt = SoundFrameDt::delta_secs(sound_dt.as_deref(), &time);
     let groups = reverb.as_deref().map(|r| &r.groups);
+    let output_ref = output.as_deref();
+    let hardware_clock = output_ref.is_some_and(crate::audio::audio_device::AudioOutput::available);
     // The layout a voice started now plays out in (`CContentRenderer_FMOD::Init` 0x005C54B0's speaker mode).
     let speakers = voice::speaker_mode(
-        output.map_or(2, |o| o.channels()),
+        output_ref.map_or(2, crate::audio::audio_device::AudioOutput::channels),
         mixer.force_stereo,
         mixer.settings.limit_surround_51,
     );
@@ -205,6 +202,9 @@ pub(super) fn drive(
     mixer.restore_scales();
     mixer.step_events(dt, &listener, ended);
     for id in ended.drain(..) {
+        if let Some(out) = output_ref {
+            out.remove_voice(id);
+        }
         mixer.end_voice(id);
     }
     let Mixer {
@@ -215,7 +215,6 @@ pub(super) fn drive(
         category_volumes,
         paused_categories,
         categories,
-        buses,
         settings,
         ..
     } = &mut *mixer;
@@ -243,7 +242,7 @@ pub(super) fn drive(
             let Some(done) = block_on(future::poll_once(task)) else {
                 continue;
             };
-            if !entry.finish_loading(done, buses, speakers, &mut commands, &mut clips) {
+            if !entry.finish_loading(id, done, output_ref, speakers) {
                 ended.push(id);
                 continue;
             }
@@ -251,10 +250,6 @@ pub(super) fn drive(
             // sounds before the backend plays them.
             step_dt = 0.0;
         }
-        let sink_empty = match &entry.state {
-            State::Live(live) => sinks.get(live.entity).ok().map(bevy::audio::AudioSink::empty),
-            State::Dormant | State::Loading(_) => None,
-        };
         match entry.step_live(
             id,
             step_dt,
@@ -262,11 +257,13 @@ pub(super) fn drive(
             &listener,
             &volumes,
             &frame,
-            sink_empty,
+            hardware_clock,
         ) {
             Step::Dormant => {}
-            Step::Ended(entity) => {
-                commands.entity(entity).try_despawn();
+            Step::Ended => {
+                if let Some(out) = output_ref {
+                    out.remove_voice(id);
+                }
                 ended.push(id);
             }
             Step::Playing(channel) => channels.push(channel),
@@ -300,8 +297,10 @@ pub(super) fn drive(
     }
     // End stolen waves through the ordinary completion path so multi-part events retain their other layers.
     for channel in stolen {
-        if let State::Live(live) = &voices[&channel.id].state {
-            commands.entity(live.entity).try_despawn();
+        if matches!(voices[&channel.id].state, State::Live(_)) {
+            if let Some(out) = output_ref {
+                out.remove_voice(channel.id);
+            }
             ended.push(channel.id);
         }
     }

@@ -232,7 +232,6 @@ impl Stage {
             .init_resource::<crate::render::pillarbox::Pillarbox>()
             .init_resource::<crate::render::shadow::Reach>()
             .init_resource::<paragon_core::rendering::frame_effects::FrameEffects>()
-            .init_resource::<Assets<audio::Pcm>>()
             .add_message::<KeyMessage>()
             .init_resource::<Press>()
             .add_systems(

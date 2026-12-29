@@ -1,5 +1,3 @@
-use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
-use bevy::prelude::*;
 use paragon_assets::{Decoded, Planes, Video};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -11,29 +9,29 @@ use std::time::Duration;
 const SOUND_AHEAD: f32 = 1.5;
 
 /// The streamed sound of the movie playing: the decoder thread fills it, the device drains it.
-pub(super) struct Stream {
-    pub(super) samples: Mutex<VecDeque<f32>>,
+pub(crate) struct Stream {
+    pub(crate) samples: Mutex<VecDeque<f32>>,
     /// Frames of silence the device was given where the sound due was not decoded yet. The device takes the sound at
     /// the pace of the movie's clock, so the sound that comes after is that far behind the picture: as many frames of
     /// it are dropped as it is taken ([`Self::take`]), and the sound is at the picture's time again (as Bink keeps the
     /// two together, `BinkWait` and `BinkShouldSkip` in `MoviePlayerInternal::Update` 0x004685A0). Changed with
     /// [`Self::samples`] locked, but for the device's own count of a frame of silence.
-    pub(super) late: AtomicUsize,
+    pub(crate) late: AtomicUsize,
     /// The movie's time, in seconds, that a jump to a key frame went to (`MoviePlayerInternal::Update` 0x004685A0, its
     /// `BinkGoto` at 0x0046874A): sound from before it is not queued. 0 with no jump made.
-    pub(super) skip_to: Mutex<f64>,
-    pub(super) done: AtomicBool,
-    pub(super) cancelled: AtomicBool,
+    pub(crate) skip_to: Mutex<f64>,
+    pub(crate) done: AtomicBool,
+    pub(crate) cancelled: AtomicBool,
     /// Whether an audio output device is currently available to drain [`Self::samples`].
     /// When `false`, decoded audio is dropped without backpressure so video never freezes.
-    pub(super) audio_available: AtomicBool,
-    pub(super) rate: u32,
-    pub(super) channels: u16,
+    pub(crate) audio_available: AtomicBool,
+    pub(crate) rate: u32,
+    pub(crate) channels: u16,
 }
 
 impl Stream {
     /// A movie's sound of `rate` frames a second, `channels` samples each (neither 0), with nothing decoded yet.
-    pub(super) fn new(rate: u32, channels: u16, audio_available: bool) -> Self {
+    pub(crate) fn new(rate: u32, channels: u16, audio_available: bool) -> Self {
         Self {
             samples: Mutex::new(VecDeque::new()),
             late: AtomicUsize::new(0),
@@ -48,9 +46,21 @@ impl Stream {
 
     /// The next whole frames queued into `chunk`, once the frames owed for silence ([`Self::late`]) are dropped from
     /// the queue's head; whether the sound is over (the decoder done and nothing left queued).
-    fn take(&self, chunk: &mut Vec<f32>) -> bool {
-        let channels = usize::from(self.channels);
+    #[cfg(test)]
+    pub(crate) fn take(&self, chunk: &mut Vec<f32>) -> bool {
         let mut samples = self.samples.lock().unwrap();
+        self.drain_locked(&mut samples, chunk)
+    }
+
+    /// Non-blocking variant of [`Self::take`] for the real-time audio callback: returns `None` if the decoder thread
+    /// currently holds the queue lock, avoiding priority inversion on the audio thread.
+    pub(crate) fn try_take(&self, chunk: &mut Vec<f32>) -> Option<bool> {
+        let mut samples = self.samples.try_lock().ok()?;
+        Some(self.drain_locked(&mut samples, chunk))
+    }
+
+    fn drain_locked(&self, samples: &mut VecDeque<f32>, chunk: &mut Vec<f32>) -> bool {
+        let channels = usize::from(self.channels);
         let paid = self.late.load(Ordering::Relaxed).min(samples.len() / channels);
         samples.drain(..paid * channels);
         self.late.fetch_sub(paid, Ordering::Relaxed);
@@ -83,13 +93,9 @@ impl Stream {
     }
 }
 
-/// The sound as an asset, for the audio player.
-#[derive(Asset, TypePath, Clone)]
-pub struct MovieSound(pub(super) Arc<Stream>);
-
-/// [`MovieSound`] played: what is decoded, silence where the decoder is behind (counted in the stream's `late`, for the
-/// late sound to make up), the end once it is done and drained.
-pub struct MovieDecoder {
+/// Sample-by-sample consumer over [`Stream`] used in stream-sync unit tests.
+#[cfg(test)]
+pub(super) struct MovieDecoder {
     stream: Arc<Stream>,
     chunk: Vec<f32>,
     at: usize,
@@ -97,6 +103,19 @@ pub struct MovieDecoder {
     silence: u16,
 }
 
+#[cfg(test)]
+impl MovieDecoder {
+    pub(super) fn new(stream: Arc<Stream>) -> Self {
+        Self {
+            stream,
+            chunk: Vec::new(),
+            at: 0,
+            silence: 0,
+        }
+    }
+}
+
+#[cfg(test)]
 impl Iterator for MovieDecoder {
     type Item = f32;
 
@@ -123,37 +142,6 @@ impl Iterator for MovieDecoder {
         let s = self.chunk[self.at];
         self.at += 1;
         Some(s)
-    }
-}
-
-impl Source for MovieDecoder {
-    fn current_span_len(&self) -> Option<usize> {
-        None
-    }
-
-    fn channels(&self) -> ChannelCount {
-        ChannelCount::new(self.stream.channels).unwrap_or(ChannelCount::MIN)
-    }
-
-    fn sample_rate(&self) -> SampleRate {
-        SampleRate::new(self.stream.rate.max(1)).unwrap_or(SampleRate::MIN)
-    }
-
-    fn total_duration(&self) -> Option<Duration> {
-        None
-    }
-}
-
-impl Decodable for MovieSound {
-    type Decoder = MovieDecoder;
-
-    fn decoder(&self) -> MovieDecoder {
-        MovieDecoder {
-            stream: self.0.clone(),
-            chunk: Vec::new(),
-            at: 0,
-            silence: 0,
-        }
     }
 }
 

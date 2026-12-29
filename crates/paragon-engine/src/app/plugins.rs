@@ -30,10 +30,7 @@ pub(super) fn add_engine_plugins(app: &mut App) {
             bevy::diagnostic::LogDiagnosticsPlugin::default(),
         ));
     }
-    let default_plugins = DefaultPlugins
-        .build()
-        // audio_device.rs plays in its place and survives the output going (#221).
-        .disable::<bevy::audio::AudioPlugin>();
+    let default_plugins = DefaultPlugins.build();
     #[cfg(target_os = "macos")]
     let default_plugins = default_plugins
         // `gilrs-core` on macOS hard-requires `kIOHIDLocationIDKey` and drops Apple's synthetic USB Xbox

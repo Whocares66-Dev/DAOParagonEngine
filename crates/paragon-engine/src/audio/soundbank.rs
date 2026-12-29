@@ -20,10 +20,9 @@
 //! spawn without a gap (the main music's seamless loop). Observed, not read: a one-shot spawning
 //! between 1 and 1 ms plays once (jowan_mage, mage_end, beraht). Simple events (stingers) play once.
 
-use bevy::audio::{AudioSource, Decodable, Source};
 use paragon_assets::Index;
 use paragon_core::audio::event::Repeat;
-use paragon_core::audio::event::{envelope_at, instance_plays, pick_entry};
+use paragon_core::audio::event::{envelope_curve_at, instance_plays, pick_entry};
 use paragon_core::audio::playback_limits::USE_MAX_PLAYBACKS_FIX;
 use paragon_core::audio::sound_manager::{ALL_LINES_LIST, TemplateLine, resolve_voice_template};
 use paragon_data::sound_files::{Bank, Project};
@@ -259,9 +258,9 @@ pub(super) fn distance_parameter(name: &str) -> bool {
     name.eq_ignore_ascii_case("(distance)") || name.eq_ignore_ascii_case("distance")
 }
 
-/// An envelope's curve at `x` ([`envelope_at`] over its points).
+/// An envelope's curve at `x` ([`envelope_curve_at`] using each point's authored FMOD curve type).
 pub fn envelope_value(envelope: &fev::Envelope, x: f32) -> f32 {
-    envelope_at(envelope.points.iter().map(|p| (p.x, p.y)), x)
+    envelope_curve_at(envelope.points.iter().map(|p| (p.x, p.y, p.curve)), x)
 }
 
 /// The parts an event plays with its parameters at the values given (a parameter not given is at
@@ -587,6 +586,53 @@ impl SoundBank {
         }
         Ok(pcm)
     }
+
+    /// Opens a wave for live playback: short IMA ADPCM / PCM16 waves decode once into the small LRU cache, while MPEG
+    /// tracks (music, VO, long streams) stream incrementally from the `.fsb` file into a bounded ring buffer.
+    pub fn open_wave(
+        &self,
+        wave: &Wave,
+        start_secs: f32,
+        looping: bool,
+    ) -> Result<super::mpeg_stream::WaveAudio, String> {
+        let _phase = paragon_assets::profile::phase("soundbank open_wave");
+        let cache = self.index().ok_or("no audio index")?.kept(BankCache::default);
+        if let Some(p) = cache
+            .small
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(wave)
+            .cloned()
+        {
+            return Ok(super::mpeg_stream::WaveAudio::Pcm(p));
+        }
+        let bank = self.bank(&wave.bank).ok_or_else(|| format!("no bank {}", wave.bank))?;
+        let index = wave.index as usize;
+        let sample = bank
+            .bank
+            .samples
+            .get(index)
+            .ok_or_else(|| format!("{}: no sample {index}", wave.bank))?;
+        if sample.codec == fsb::Codec::Mpeg {
+            let markers: Vec<f32> = sample
+                .sync_points
+                .iter()
+                .map(|&f| f as f32 / sample.rate.max(1) as f32)
+                .collect();
+            return super::mpeg_stream::open_mpeg_stream(super::mpeg_stream::MpegSource {
+                path: bank.path(),
+                offset: sample.offset,
+                size: u64::from(sample.size),
+                frames: sample.frames as usize,
+                rate: sample.rate.max(0) as u32,
+                channels: sample.channels.max(1),
+                markers,
+                start_secs,
+                looping,
+            });
+        }
+        self.load(wave).map(super::mpeg_stream::WaveAudio::Pcm)
+    }
 }
 
 impl super::VoiceSource for SoundBank {
@@ -627,15 +673,10 @@ impl SoundBank {
     }
 }
 
-/// MPEG layer III frames decoded (rodio's decoder, symphonia under it) to 16-bit samples.
+/// MPEG layer III frames decoded directly with `symphonia` to interleaved 16-bit PCM samples.
 pub fn decode_mpeg(bytes: Vec<u8>) -> (Vec<i16>, u32, u16) {
     let _phase = paragon_assets::profile::phase("decode_mpeg");
-    let decoder = AudioSource { bytes: bytes.into() }.decoder();
-    let (rate, channels) = (decoder.sample_rate().get(), decoder.channels().get());
-    let samples = decoder
-        .map(|s| (s.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16)
-        .collect();
-    (samples, rate, channels)
+    super::mpeg_stream::decode_mpeg_all(bytes)
 }
 
 #[cfg(test)]
@@ -760,6 +801,36 @@ mod tests {
         let wave = &parts(&fire, &[])[0].entries[0].0;
         let pcm = bank.load(wave).expect("fire");
         assert!(pcm.seconds() > 5.0 && pcm.samples.iter().any(|&s| s.abs() > 100));
+    }
+
+    #[test]
+    fn a_music_wave_streams_incrementally_matching_full_decode() {
+        let Some(game) = game() else { return };
+        let bank = SoundBank::new(&game);
+        let main = bank.event("music/Mage Origin/main").expect("main");
+        let wave = &parts(&main, &[("music_state", 3.0)])[0].entries[0].0;
+        let full = bank.load(wave).expect("full decode");
+        let opened = bank.open_wave(wave, 0.0, false).expect("streamed open");
+        let super::super::mpeg_stream::WaveAudio::Stream(handle) = opened else {
+            panic!("expected long music track to open as bounded MpegStream, not full-RAM Pcm");
+        };
+        assert_eq!((handle.rate(), handle.channels()), (full.rate, full.channels));
+        // Drain the first 16,384 stereo frames (~340 ms) from the bounded stream and compare bit-exact with full decode.
+        let want_samples = 16_384 * usize::from(handle.channels());
+        let mut streamed = Vec::with_capacity(want_samples);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while streamed.len() < want_samples {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "MPEG stream timed out at {} / {want_samples} samples",
+                streamed.len()
+            );
+            let rem = want_samples - streamed.len();
+            if handle.try_drain(&mut streamed, rem).is_none() || streamed.len() < want_samples {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        assert_eq!(&streamed[..want_samples], &full.samples[..want_samples]);
     }
 
     #[test]

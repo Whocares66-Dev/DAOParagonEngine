@@ -21,8 +21,10 @@ trace = ["bevy/trace"]
 bevy.workspace = true
 # Use the same surface API and backend features as Bevy.
 wgpu = { version = "30.0.1", default-features = false }
-# The audio output kept alive across device changes (audio_device.rs, #221): the version and features Bevy's audio has.
-rodio = { version = "0.22", default-features = false, features = ["playback"] }
+# Direct cpal output stream for our synchronous block-based software mixer (audio_device.rs, #221, #684).
+cpal = "0.17"
+# MPEG layer III decoding for FSB samples (soundbank.rs::decode_mpeg).
+symphonia = { version = "0.5", default-features = false, features = ["mp3"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 indexmap = "2"

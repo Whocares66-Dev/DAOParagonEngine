@@ -2,7 +2,6 @@
 
 use super::voice::{Entry, State};
 use super::{Spatial, VoiceId, VoiceSpec, Volumes};
-use crate::audio::reverb::ReverbBuses;
 use crate::audio::soundbank::{AudioRng, SoundBank};
 use bevy::prelude::*;
 #[cfg(test)]
@@ -45,8 +44,6 @@ pub struct Mixer {
     pub ambient_vo: usize,
     /// The sound settings table's rows the mixer applies.
     pub settings: SoundSettings,
-    /// The three reverb instances' buses, which every voice's wet send goes to (reverb.rs).
-    pub buses: Arc<ReverbBuses>,
     /// The categories the backend holds paused (`EventCategory::setPaused`, asked by 0x005C1A70), lower case: a voice
     /// of one does not move on, whether it began before the pause or after.
     pub(super) paused_categories: HashSet<String>,
@@ -129,7 +126,6 @@ impl Mixer {
             occlusion_enabled: true,
             ambient_vo: 0,
             settings: SoundSettings::default(),
-            buses: Arc::default(),
             paused_categories: Default::default(),
             instances: BTreeMap::new(),
             limit_groups: BTreeMap::new(),
@@ -177,8 +173,8 @@ impl Mixer {
         match &mut e.state {
             State::Dormant | State::Loading(_) => (e.spec.start, e.spec.lead) = (secs, 0.0),
             State::Live(l) => {
-                let at = secs % l.pcm.seconds().max(0.001);
-                l.controls.seek_to((at * l.pcm.rate.max(1) as f32) as usize);
+                let at = secs % l.audio.seconds().max(0.001);
+                l.controls.seek_to((at * l.audio.rate().max(1) as f32) as usize);
                 (l.start, l.lead, l.age) = (at, 0.0, 0.0);
             }
         }
@@ -189,8 +185,8 @@ impl Mixer {
         let Some(State::Live(l)) = self.voices.get(&id).map(|e| &e.state) else {
             return Vec::new();
         };
-        l.pcm
-            .markers
+        l.audio
+            .markers()
             .iter()
             .map(|m| Duration::from_secs_f32(m.max(0.0)).as_millis() as u32)
             .collect()
@@ -207,12 +203,13 @@ impl Mixer {
         Some(voice_position_ms(l.age, l.start, l.lead, l.seconds))
     }
 
-    /// The Bevy entity holding the live [`AudioSink`] of a sounding voice, or `None` while loading.
-    pub fn live_entity(&self, id: VoiceId) -> Option<Entity> {
+    /// Hardware playback position reported by the audio thread for a sounding voice, in seconds, or `None` while
+    /// loading or before the audio thread has rendered its first block.
+    pub fn hardware_position_secs(&self, id: VoiceId) -> Option<f32> {
         let State::Live(l) = &self.voices.get(&id)?.state else {
             return None;
         };
-        Some(l.entity)
+        l.controls.hardware_position_secs()
     }
 
     /// Whether a category is held: paused itself or under a paused parent.
@@ -343,7 +340,7 @@ impl Mixer {
             return id;
         }
         let state = if start {
-            State::load(bank, &spec.wave)
+            State::load(bank, &spec)
         } else {
             State::Dormant
         };
