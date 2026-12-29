@@ -758,7 +758,7 @@ mod tests {
         // still has an outdoor directional moon light, but `daytime_sun` disables sun shafts.
         let night_look = AreaLook {
             sky_has_sun: false,
-            ..day_look.clone()
+            ..day_look
         };
         assert!(night_look.outdoor_sun().is_some());
         assert!(night_look.daytime_sun().is_none());

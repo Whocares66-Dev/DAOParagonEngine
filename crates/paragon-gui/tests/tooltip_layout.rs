@@ -741,6 +741,20 @@ fn header_total_parens_stay_one_unit_across_locales_and_font_scales() {
     }
 }
 
+fn find_named_edit_text<'gc>(obj: DisplayObject<'gc>, target: &str) -> Option<DisplayObject<'gc>> {
+    if let Some(c) = obj.as_container() {
+        for child in c.iter_render_list() {
+            if child.name().is_some_and(|n| n.to_utf8_lossy() == target) {
+                return find_any_edit_text(child);
+            }
+            if let Some(found) = find_named_edit_text(child, target) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
 /// Verifies end-to-end on real `itemexamine.gfx` (14pt, 320.55px) and `tooltips.gfx` (11pt, 200px) that:
 /// 1. `Set Bonus` is NOT placed inside `ItemDescriptionText_mc` (flavor description stays clean).
 /// 2. `append_item_set_bonus_hook` appends `Set Bonus` at the end of `ItemExamineText_mc` AFTER Type / Material /
@@ -749,12 +763,6 @@ fn header_total_parens_stay_one_unit_across_locales_and_font_scales() {
 ///    (zero collision), exact ones-digit alignment (`< 0.6px`), and zero wrapping in both `ItemExamine` and `Dark`.
 #[test]
 fn real_itemexamine_and_tooltip_place_and_align_item_set_bonus() {
-    let game = paragon_assets::game_install();
-    if !game.exists() {
-        return;
-    }
-    let index = Arc::new(paragon_assets::Index::build(&game, None, None).expect("open game install"));
-
     // Build real Stormchaser-style set bonus (`Electrical resistance +25%`, `Armor +1`) dynamically from table data.
     struct SetData;
     impl paragon_core::world::game::Data for SetData {
@@ -799,6 +807,57 @@ fn real_itemexamine_and_tooltip_place_and_align_item_set_bonus() {
             }
         }
     }
+
+    struct ExamineHost {
+        examine_bonus: String,
+        tooltip_bonus: String,
+    }
+    impl Host for ExamineHost {
+        fn fscommand(&mut self, name: &str, args: &str) -> Option<Reply> {
+            match name {
+                "GetNumMembers" => Some(ExternalValue::Number(0.0).into()),
+                "Get2DAValue" => Some(ExternalValue::String("1".into()).into()),
+                "GetTlkString" => Some(ExternalValue::String("Heavy Helmet".into()).into()),
+                "GetNum2DARows" => Some(ExternalValue::Number(0.0).into()),
+                "GetItemRequirements" => Some(ExternalValue::List(Vec::new()).into()),
+                "ReplaceDesignerTags" => Some(ExternalValue::String(args.to_owned()).into()),
+                _ => None,
+            }
+        }
+        fn external(&mut self, name: &str, args: &[ExternalValue]) -> ExternalValue {
+            let key = match args.first() {
+                Some(ExternalValue::String(s)) => s.as_str(),
+                _ => return ExternalValue::Null,
+            };
+            match name {
+                "GetValue" | "GetString" | "GetNumber" => match key {
+                    "GUIItemExamine.ItemToken" => ExternalValue::String("TestItem".into()),
+                    "GUIItemExamine.RightSide" | "GUIItemExamine.CheckRequirements" => {
+                        ExternalValue::String("0".into())
+                    }
+                    "DebugOptions.EnableDebugHelpers" => ExternalValue::String("0".into()),
+                    "TestItem.ID" => ExternalValue::String("42".into()),
+                    "TestItem.Name" => ExternalValue::String("Stormchaser Helm".into()),
+                    "TestItem.BaseItemID" => ExternalValue::String("17".into()),
+                    "TestItem.Icon" => ExternalValue::String(String::new()),
+                    "TestItem.Cost" => ExternalValue::String("79250".into()),
+                    "TestItem.StackSize" => ExternalValue::String("1".into()),
+                    "TestItem.MaterialType" => ExternalValue::String("6".into()),
+                    "TestItem.Description" => ExternalValue::String("This helmet was made for a templar.".into()),
+                    "TestItem.ExamineSetBonus" => ExternalValue::String(self.examine_bonus.clone()),
+                    "TestItem.SetBonus" => ExternalValue::String(self.tooltip_bonus.clone()),
+                    _ => ExternalValue::Null,
+                },
+                _ => ExternalValue::Undefined,
+            }
+        }
+    }
+
+    let game = paragon_assets::game_install();
+    if !game.exists() {
+        return;
+    }
+    let index = Arc::new(paragon_assets::Index::build(&game, None, None).expect("open game install"));
 
     let mut w = paragon_core::world::World::default();
     w.set_detailed_stats(true);
@@ -859,51 +918,6 @@ fn real_itemexamine_and_tooltip_place_and_align_item_set_bonus() {
     let ie_swf = paragon_gui::patch::append_item_set_bonus_hook(&ie_swf).expect("append item set bonus hook");
     let ie_swf = paragon_gui::bridge::inject(&ie_swf, &[]).expect("inject bridge");
 
-    struct ExamineHost {
-        examine_bonus: String,
-        tooltip_bonus: String,
-    }
-    impl Host for ExamineHost {
-        fn fscommand(&mut self, name: &str, args: &str) -> Option<Reply> {
-            match name {
-                "GetNumMembers" => Some(ExternalValue::Number(0.0).into()),
-                "Get2DAValue" => Some(ExternalValue::String("1".into()).into()),
-                "GetTlkString" => Some(ExternalValue::String("Heavy Helmet".into()).into()),
-                "GetNum2DARows" => Some(ExternalValue::Number(0.0).into()),
-                "GetItemRequirements" => Some(ExternalValue::List(Vec::new()).into()),
-                "ReplaceDesignerTags" => Some(ExternalValue::String(args.to_owned()).into()),
-                _ => None,
-            }
-        }
-        fn external(&mut self, name: &str, args: &[ExternalValue]) -> ExternalValue {
-            let key = match args.first() {
-                Some(ExternalValue::String(s)) => s.as_str(),
-                _ => return ExternalValue::Null,
-            };
-            match name {
-                "GetValue" | "GetString" | "GetNumber" => match key {
-                    "GUIItemExamine.ItemToken" => ExternalValue::String("TestItem".into()),
-                    "GUIItemExamine.RightSide" | "GUIItemExamine.CheckRequirements" => {
-                        ExternalValue::String("0".into())
-                    }
-                    "DebugOptions.EnableDebugHelpers" => ExternalValue::String("0".into()),
-                    "TestItem.ID" => ExternalValue::String("42".into()),
-                    "TestItem.Name" => ExternalValue::String("Stormchaser Helm".into()),
-                    "TestItem.BaseItemID" => ExternalValue::String("17".into()),
-                    "TestItem.Icon" => ExternalValue::String(String::new()),
-                    "TestItem.Cost" => ExternalValue::String("79250".into()),
-                    "TestItem.StackSize" => ExternalValue::String("1".into()),
-                    "TestItem.MaterialType" => ExternalValue::String("6".into()),
-                    "TestItem.Description" => ExternalValue::String("This helmet was made for a templar.".into()),
-                    "TestItem.ExamineSetBonus" => ExternalValue::String(self.examine_bonus.clone()),
-                    "TestItem.SetBonus" => ExternalValue::String(self.tooltip_bonus.clone()),
-                    _ => ExternalValue::Null,
-                },
-                _ => ExternalValue::Undefined,
-            }
-        }
-    }
-
     let files_index = index.clone();
     let files = Box::new(move |url: &str| {
         let file = url.rsplit('/').next().unwrap_or("");
@@ -922,7 +936,7 @@ fn real_itemexamine_and_tooltip_place_and_align_item_set_bonus() {
         (1024, 768),
         files,
         Some(Box::new(ExamineHost {
-            examine_bonus: examine_bonus.clone(),
+            examine_bonus,
             tooltip_bonus: tooltip_bonus.clone(),
         })),
         &[],
@@ -939,20 +953,6 @@ fn real_itemexamine_and_tooltip_place_and_align_item_set_bonus() {
     ie_gui.invoke("_root", "StartSceneFromGame", &[]);
     for _ in 0..20 {
         ie_gui.tick(34.0);
-    }
-
-    fn find_named_edit_text<'gc>(obj: DisplayObject<'gc>, target: &str) -> Option<DisplayObject<'gc>> {
-        if let Some(c) = obj.as_container() {
-            for child in c.iter_render_list() {
-                if child.name().is_some_and(|n| n.to_utf8_lossy() == target) {
-                    return find_any_edit_text(child);
-                }
-                if let Some(found) = find_named_edit_text(child, target) {
-                    return Some(found);
-                }
-            }
-        }
-        None
     }
 
     let check_set_bonus_alignment = |obj: DisplayObject<'_>, min_gap_px: f64, label: &str| {
@@ -972,23 +972,19 @@ fn real_itemexamine_and_tooltip_place_and_align_item_set_bonus() {
                 // Right edge of last label character.
                 let lbl_end = et
                     .char_bounds(offset + lbl_chars - 1)
-                    .map(|b| b.x_max.to_pixels())
-                    .unwrap_or(0.0);
+                    .map_or(0.0, |b| b.x_max.to_pixels());
                 // Left edge of first value character.
                 let val_start = et
                     .char_bounds(offset + after_tab_chars)
-                    .map(|b| b.x_min.to_pixels())
-                    .unwrap_or(0.0);
+                    .map_or(0.0, |b| b.x_min.to_pixels());
                 // Right edge of ones digit (digit before trailing '%', or last char).
                 let ones_rel = val_str.trim_end_matches('%').chars().count().saturating_sub(1);
                 let ones_right = et
                     .char_bounds(offset + after_tab_chars + ones_rel)
-                    .map(|b| b.x_max.to_pixels())
-                    .unwrap_or(0.0);
+                    .map_or(0.0, |b| b.x_max.to_pixels());
                 let val_right = et
                     .char_bounds(offset + after_tab_chars + val_char_len - 1)
-                    .map(|b| b.x_max.to_pixels())
-                    .unwrap_or(0.0);
+                    .map_or(0.0, |b| b.x_max.to_pixels());
                 rows.push((val_str.to_owned(), lbl_end, val_start, ones_right, val_right));
             }
         }
@@ -1023,7 +1019,7 @@ fn real_itemexamine_and_tooltip_place_and_align_item_set_bonus() {
                 .and_then(DisplayObject::as_movie_clip)
                 .unwrap();
             let desc_et = find_named_edit_text(root.into(), "ItemDescriptionText_mc")
-                .and_then(|o| o.as_edit_text())
+                .and_then(DisplayObject::as_edit_text)
                 .expect("ItemDescriptionText_mc EditText");
             let desc_text = desc_et.text().to_utf8_lossy().into_owned();
             assert!(

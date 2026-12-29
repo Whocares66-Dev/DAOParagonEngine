@@ -314,14 +314,28 @@ mod tests {
 
     #[test]
     fn a_command_measures_the_drawn_stop_even_if_the_world_appearance_changed() {
+        use crate::creature::anim::{Layers, MovementGraph, MovementTreeGroups, MovementTreeNodes};
+
         let Some(install) = crate::test_support::install() else {
             return;
         };
         let mut world = RulesWorld::default();
         let object = world.hero();
         world.model_state_mut(object).unwrap().appearance = -1;
-        let node = AnimationNodeIndex::new(1);
-        let performer = Performer::new(AnimationNodeIndex::new(0), [(74, (node, 2.267))].into_iter().collect());
+        let stop_file = install.anim_clip_in_tree("movement.anb", 74).unwrap();
+        let mut graph = AnimationGraph::new();
+        let layers = Layers::new_for_creature(&mut graph);
+        let groups = MovementTreeGroups::new(&mut graph, layers.base);
+        let node = graph.add_clip(Handle::default(), 1.0, groups.transition);
+        let mut exploring = MovementTreeNodes::new(groups);
+        exploring.transitions.insert(74, (node, stop_file));
+        let mut performer = Performer::new(AnimationNodeIndex::new(0), default());
+        performer.movement = Some(MovementGraph {
+            exploring,
+            combat: None,
+            strafe_speed: None,
+            strafe_clip_speed: 1.0,
+        });
         let mut lines = Vec::new();
         let mut host = body(&mut world, &install, performer, &mut lines);
         host.walker.speed = 3.0;
