@@ -298,6 +298,13 @@ pub fn spawn_level(
             true,
         );
         look.sky_has_sun = loader.look.sky_has_sun;
+        if let (Some(dst), Some(src)) = (look.sky.as_mut(), loader.look.sky.as_ref()) {
+            dst.disc_toward.w = src.disc_toward.w;
+        }
+        if let (Some(dst), Some(src)) = (look.clouds.as_mut(), loader.look.clouds.as_ref()) {
+            dst.opacity.x = src.opacity.x;
+            dst.opacity.y = src.opacity.y;
+        }
     }
     // Every room's lamps and ambient light first: an object near a room's edge is lit by the next
     // room's lamps as well. A room whose layout has no ambient light takes the level's commonest.

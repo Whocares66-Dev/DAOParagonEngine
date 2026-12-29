@@ -7,8 +7,9 @@
 //! 2. Full-resolution 3×3 depth-aware bilateral upsample with Mie / Henyey-Greenstein forward
 //!    scattering, blended additively directly onto the linear HDR `ViewTarget` (preserving alpha).
 //!
-//! Automatically disables cleanly when `SunShaftsMode::Off`, in indoor/room areas (`AreaLook::sun`
-//! is `None`), in dark areas with black sunlight, or when the sun is behind/far off-screen.
+//! Automatically disables cleanly when `SunShaftsMode::Off`, in indoor/room areas, on Fade skies,
+//! under opaque overcast/storm/Blight cloud cover (`AreaLook::celestial_shaft_light` is `None`),
+//! on pitch-dark moonless nights, or when the sun/moon is behind/far off-screen.
 
 use crate::render::enhancements::{GraphicsEnhancements, SunShaftsMode};
 use crate::render::frame::GameFrameEffects;
@@ -138,19 +139,33 @@ pub(crate) fn sky_depth_threshold(clip_from_view: Mat4) -> f32 {
     (proj_c32 / (SKY_SCALE * 0.95) - proj_c22).max(1e-5)
 }
 
-/// Conditions `AreaLook::sun`'s authored RGB (decoded once into working linear HDR) into an
-/// atmospheric, non-neon shaft tint.
+/// Linear light luminance below which crepuscular shafts stay off (keeps pitch-dark moonless
+/// nights such as `stb000d` / `lel100n` / `ltm200d` free of false shafts while preserving moonlit
+/// camps like `brc999d` at `0.103` and hazy daytime forests like `brc100d` / `ost100d`).
+const SHAFT_LUMA_MIN: f32 = 0.045;
+/// Linear light luminance at which crepuscular shafts reach full luminance response.
+const SHAFT_LUMA_FULL: f32 = 0.095;
+
+/// Conditions `AreaLook::celestial_shaft_light`'s authored RGB (decoded once into working linear
+/// HDR) into an atmospheric shaft tint: warms golden daylight while preserving cool silver-blue
+/// moonlight hues, and gates out pitch-dark moonless nights.
 fn condition_sun_color(sun_color_authored: Vec3) -> Option<Vec3> {
     let raw = srgb_to_linear_rgb(sun_color_authored).max(Vec3::ZERO);
     let luma = luminance(raw);
-    if !luma.is_finite() || luma <= 1e-4 {
+    if !luma.is_finite() || luma <= SHAFT_LUMA_MIN {
         return None;
     }
-    // Softly compress very bright HDR sun colors while preserving dim overcast proportions.
+    let luma_gate = smoothstep(SHAFT_LUMA_MIN, SHAFT_LUMA_FULL, luma);
+    // Softly compress very bright HDR sun colors while preserving hazy daytime / moonlit proportions.
     let compressed = raw / (1.0 + raw.max_element() * 0.35);
     let compressed_luma = luminance(compressed);
-    let atmospheric = compressed.lerp(Vec3::splat(compressed_luma), 0.20) * Vec3::new(1.04, 1.00, 0.92);
-    Some(atmospheric)
+    let tint = if raw.x >= raw.z {
+        Vec3::new(1.04, 1.00, 0.92)
+    } else {
+        Vec3::ONE
+    };
+    let atmospheric = compressed.lerp(Vec3::splat(compressed_luma), 0.20) * tint;
+    Some(atmospheric * luma_gate)
 }
 
 /// Builds `dao_sun_shafts.wesl`'s uniform block, or returns `None` when shafts should be skipped
@@ -381,7 +396,7 @@ fn prepare_sun_shafts_resources(
 ) {
     scratch.active = false;
     let mode = enhancements.as_ref().map_or(SunShaftsMode::Off, |e| e.sun_shafts);
-    let sun = area_look.as_deref().and_then(AreaLook::outdoor_sun);
+    let sun = area_look.as_deref().and_then(AreaLook::celestial_shaft_light);
     let Some((target, view, resolution_override)) = (mode != SunShaftsMode::Off && sun.is_some())
         .then(|| views.iter().next())
         .flatten()
@@ -725,6 +740,177 @@ mod tests {
             )
             .is_none()
         );
+
+        // Dim moonlight / heavy night ambient (`luma <= DAYLIGHT_SUN_LUMA_MIN`) even on a day sky.
+        assert!(
+            sun_shafts_uniform(
+                cam,
+                clip_from_view,
+                None,
+                Some((center_dir_game, Vec3::new(0.18, 0.20, 0.28))),
+                SunShaftsMode::Dramatic,
+                size_720p(),
+                VIEWPORT_720P,
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn overcast_night_and_storms_disable_shafts_while_moonlit_camp_and_sunny_day_stay_active() {
+        use crate::render::material::sky::{DaoCloudsParams, DaoSkyParams};
+
+        let (_, clip_from_view) = test_proj(0.1);
+        let cam = GlobalTransform::IDENTITY;
+        // Elevated sun/moon (`up = 0.5 > 0.3` in DAO Z-up, matching real outdoor levels) while
+        // still forward of the camera (`to_sun_bevy = (0, 0.5, -0.866)`).
+        let elevated_dir_game = crate::coords::to_game(Vec3::new(0.0, -0.5, 0.866_025_4).normalize());
+        let clouds_with = |density: f32, sharpness: f32| DaoCloudsParams {
+            cloud: [
+                Vec4::new(density, sharpness, -360.0, 2.0),
+                Vec4::new(0.1, 0.1, 0.1, 3.0),
+                Vec4::Z,
+            ],
+            opacity: Vec4::new(1.0, 0.0, 0.0, 0.0),
+            ..default()
+        };
+        let day_look = AreaLook {
+            sky: Some(DaoSkyParams::default()),
+            sky_has_sun: true,
+            sun: Some((elevated_dir_game, Vec3::new(0.85, 0.72, 0.50))),
+            ..default()
+        };
+
+        // 1. Vigil's Keep cloudy rainy night (`vgk100d`: `sb_night`, density=0.375, sharpness=0.001):
+        //    opaque overcast hides the light source -> shafts and lens flare both off.
+        let vigils_keep_night = AreaLook {
+            sky_has_sun: false,
+            sun: Some((elevated_dir_game, Vec3::new(0.50, 0.42, 0.30))),
+            clouds: Some(clouds_with(0.375, 0.001)),
+            ..day_look.clone()
+        };
+        assert_eq!(vigils_keep_night.cloud_sun_transmission(), 0.0);
+        assert!(vigils_keep_night.celestial_shaft_light().is_none());
+        assert!(vigils_keep_night.daytime_sun().is_none());
+
+        // 2. Opaque Blight smoke / blizzard (`den200n`/`den502d`, `kcc000d`, `lak403d`) even on `sb_day`: off.
+        for (density, sharpness) in [(0.5526, 0.0842), (0.208, 0.063), (0.338, 0.118)] {
+            let overcast = AreaLook {
+                clouds: Some(clouds_with(density, sharpness)),
+                ..day_look.clone()
+            };
+            assert_eq!(overcast.cloud_sun_transmission(), 0.0);
+            assert!(overcast.celestial_shaft_light().is_none());
+            assert!(overcast.daytime_sun().is_none());
+        }
+
+        // 3. Fade sky (`disc_toward.w > 0.5`): off.
+        let mut fade_sky = DaoSkyParams::default();
+        fade_sky.disc_toward.w = 1.0;
+        let fade_look = AreaLook {
+            sky: Some(fade_sky),
+            sky_has_sun: false,
+            ..day_look.clone()
+        };
+        assert!(fade_look.celestial_shaft_light().is_none());
+
+        // 4. Party Camp moonlit night (`brc999d`: `sb_night`, density=0.500, sharpness=0.147, cool moonlight):
+        //    moonlight rays stay active (cool hue preserved), while daytime sun glare stays off.
+        let camp_night = AreaLook {
+            sky_has_sun: false,
+            sun: Some((elevated_dir_game, Vec3::new(0.25, 0.37, 0.48))),
+            clouds: Some(clouds_with(0.500, 0.147)),
+            ..day_look.clone()
+        };
+        assert!(camp_night.daytime_sun().is_none());
+        let camp_shafts = sun_shafts_uniform(
+            cam,
+            clip_from_view,
+            None,
+            camp_night.celestial_shaft_light(),
+            SunShaftsMode::Subtle,
+            size_720p(),
+            VIEWPORT_720P,
+        )
+        .expect("moonlit camp keeps soft moonlight rays");
+        assert!(
+            camp_shafts.color_reach.z > camp_shafts.color_reach.x,
+            "moonlight shafts must stay cool silver-blue: {:?}",
+            camp_shafts.color_reach
+        );
+
+        // 5. Clear moonlit night (`lak100n`: density=0.456, sharpness=0.528): full transmission.
+        let redcliffe_night = AreaLook {
+            sky_has_sun: false,
+            sun: Some((elevated_dir_game, Vec3::new(0.27, 0.41, 0.79))),
+            clouds: Some(clouds_with(0.456, 0.528)),
+            ..day_look.clone()
+        };
+        assert!((redcliffe_night.cloud_sun_transmission() - 1.0).abs() < 1e-5);
+        assert!(
+            sun_shafts_uniform(
+                cam,
+                clip_from_view,
+                None,
+                redcliffe_night.celestial_shaft_light(),
+                SunShaftsMode::Subtle,
+                size_720p(),
+                VIEWPORT_720P,
+            )
+            .is_some()
+        );
+
+        // 6. Sunny / partly-cloudy daytime skies (`lak100d`, `brc100d`, `oth000d`): full transmission.
+        for (density, sharpness) in [(0.6701, 0.6798), (0.5166, 0.5792), (0.3988, 0.4469)] {
+            let sunny = AreaLook {
+                clouds: Some(clouds_with(density, sharpness)),
+                ..day_look.clone()
+            };
+            assert!((sunny.cloud_sun_transmission() - 1.0).abs() < 1e-5);
+            assert!(
+                sun_shafts_uniform(
+                    cam,
+                    clip_from_view,
+                    None,
+                    sunny.celestial_shaft_light(),
+                    SunShaftsMode::Subtle,
+                    size_720p(),
+                    VIEWPORT_720P,
+                )
+                .is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn real_install_arls_disable_vigils_keep_and_blight_smoke_while_keeping_camp_and_day() {
+        let game = paragon_assets::game_install();
+        if !game.exists() {
+            return;
+        }
+        let index = paragon_assets::Index::build(&game, None, None).expect("open game install");
+        let check = |bytes: &[u8]| {
+            let layout = paragon_assets::LevelLayout::parse(bytes).expect("parse arl");
+            let look = crate::world::level::lights::area_look_live(&layout, &[]);
+            (look.cloud_sun_transmission(), look.celestial_shaft_light().is_some())
+        };
+
+        let vgk_path = game.join("Addins/dao_prc_ep_1/core/env/vgk100d.arl");
+        if vgk_path.exists() {
+            let (trans, active) = check(&std::fs::read(&vgk_path).unwrap());
+            assert_eq!(trans, 0.0, "Vigil's Keep rainy night must have zero cloud transmission");
+            assert!(!active, "Vigil's Keep rainy night must disable shafts");
+        }
+        for overcast in ["den200n", "den502d", "lak403d"] {
+            let (trans, active) = check(&index.read(&format!("{overcast}.arl")).unwrap());
+            assert_eq!(trans, 0.0, "{overcast} overcast/smoke must disable shafts");
+            assert!(!active);
+        }
+        for clear in ["brc999d", "ost000a", "lak100n", "brc100d", "lak100d", "oth000d"] {
+            let (trans, active) = check(&index.read(&format!("{clear}.arl")).unwrap());
+            assert!(trans > 0.5, "{clear} must keep shafts (trans={trans})");
+            assert!(active);
+        }
     }
 
     #[test]
