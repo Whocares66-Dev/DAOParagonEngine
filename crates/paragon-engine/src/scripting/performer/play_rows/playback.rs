@@ -4,7 +4,7 @@
 use crate::creature::clipset::ClipSet;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
-use crate::scripting::performer::clips::RowAssets;
+use crate::scripting::performer::clips::{RowAssets, RowLookup};
 use crate::scripting::rules;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -61,7 +61,15 @@ pub(crate) fn show_played(
         }
         let Some(node) = b
             .assets
-            .load_row_into(install, &mut graph, rest, &mut performer, played.row, Some(&mut set))
+            .load_row_into(
+                install,
+                &mut graph,
+                rest,
+                &mut performer,
+                played.row,
+                Some(&mut set),
+                RowLookup::WithReplacement,
+            )
             .map(|(node, _)| node)
             .or_else(|| (played.row == paragon_core::game::performing::PAUSE_ROW).then_some(performer.pause))
         else {

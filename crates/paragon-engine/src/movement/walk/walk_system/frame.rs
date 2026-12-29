@@ -11,7 +11,7 @@ use crate::movement::walk::start_stop::MoveClips;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::objects::{Naming, named_in};
 use crate::vector::{ToCore, ToGlam, yaw_rotation};
-use crate::world::level::{ClipTree, Install, Walker};
+use crate::world::level::{Install, Walker};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::ai::movement::controller::{OBSTACLE_REACH, capsule_included};
@@ -70,7 +70,6 @@ pub(in crate::movement::walk) struct WalkReaders<'w, 's> {
         's,
         (
             Option<&'static crate::scripting::performer::Performer>,
-            Option<&'static ClipTree>,
             Option<&'static crate::creature::update_gate::UpdateGate>,
             Has<crate::movement::follow::Controlled>,
         ),
@@ -239,7 +238,7 @@ pub(in crate::movement::walk) fn walk(
     entries.sort_unstable_by_key(|e| (e.object.unwrap_or(u32::MAX), e.entity));
 
     for entry in entries.drain(..) {
-        let Ok((performer, tree, gate, controlled_here)) = readers.meta.get(entry.entity) else {
+        let Ok((performer, gate, controlled_here)) = readers.meta.get(entry.entity) else {
             continue;
         };
         let part = entry.creature.and_then(|e| readers.parts.get(e).ok());
@@ -407,7 +406,6 @@ pub(in crate::movement::walk) fn walk(
                     install,
                     entity: entry.entity,
                     performer,
-                    tree,
                     snapshot: &snapshot,
                     aim: &aim,
                     record,
@@ -730,7 +728,6 @@ struct ControllerContext<'a> {
     install: Option<&'a Install>,
     entity: Entity,
     performer: Option<&'a crate::scripting::performer::Performer>,
-    tree: Option<&'a ClipTree>,
     snapshot: &'a WalkSnapshot,
     aim: &'a dyn Fn(CoreVec3) -> Option<CoreVec3>,
     record: Option<&'a paragon_core::ai::movement::root_motion::Record>,
@@ -755,7 +752,6 @@ fn run_controller_update(
         install,
         entity,
         performer,
-        tree,
         snapshot,
         aim,
         record,
@@ -786,7 +782,6 @@ fn run_controller_update(
         entity,
         at: snapshot.at,
         install,
-        tree,
         performer,
         motions,
         player,

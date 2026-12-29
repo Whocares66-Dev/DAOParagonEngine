@@ -316,7 +316,15 @@ fn resume_clip(
         return;
     };
     let found = assets
-        .load_row_into(&install.0, &mut graph, rest, &mut performer, row, Some(&mut set))
+        .load_row_into(
+            &install.0,
+            &mut graph,
+            rest,
+            &mut performer,
+            row,
+            Some(&mut set),
+            crate::scripting::performer::clips::RowLookup::WithReplacement,
+        )
         .map(|(node, _)| node);
     let Some(node) = resumed_node(found, row, performer.pause) else {
         return; // The movement tree has no row clip. The walker supplies its cycles.

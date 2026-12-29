@@ -95,8 +95,15 @@ impl FetchFigures<'_, '_> {
                 if row <= 0 || performer.clips.contains_key(&row) {
                     break;
                 }
-                self.assets
-                    .load_row_into(install, &mut graph, rest, &mut performer, row, clip_set.as_deref_mut());
+                self.assets.load_row_into(
+                    install,
+                    &mut graph,
+                    rest,
+                    &mut performer,
+                    row,
+                    clip_set.as_deref_mut(),
+                    RowLookup::WithReplacement,
+                );
                 let Some(data) = transitions else { break };
                 row = row_transition(data, row);
             }
@@ -279,6 +286,14 @@ fn tree_clip_with_tree(
     })
 }
 
+/// Whether a row load follows `anim_base.gda` `Replacement` (`CCObject::Play` 0x0069B3D0) or requires an exact node
+/// in the active trees (`HasAnimation` 0x00694E70, `PlayOverlayAnimation` 0x00696B50, `PlayAnimationById` 0x00A5E670).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowLookup {
+    Exact,
+    WithReplacement,
+}
+
 fn load_row_inner(
     graphs: Option<&mut ResMut<'_, Assets<AnimationGraph>>>,
     named: Option<&mut crate::audio::creature_sound::NamedClips<'_>>,
@@ -287,35 +302,41 @@ fn load_row_inner(
     rest: &crate::world::level::ClipRest,
     performer: &mut Performer,
     row: i32,
-    use_replacement: bool,
-) -> Option<(AnimationNodeIndex, f32, Option<String>)> {
+    clip_set: Option<&mut crate::creature::clipset::ClipSet>,
+    lookup: RowLookup,
+) -> Option<(AnimationNodeIndex, f32)> {
+    let use_replacement = lookup == RowLookup::WithReplacement;
     let resolved = if use_replacement {
         played_file_with_tree(install, performer.clips.trees(), performer.borrowed.as_deref(), row)
     } else {
         exact_file_with_tree(install, performer.clips.trees(), performer.borrowed.as_deref(), row)
     };
     let Some((file, from, tree_name)) = resolved else {
-        return use_replacement
-            .then(|| performer.clips.get(&row).map(|&(node, len)| (node, len, None)))
-            .flatten();
+        return use_replacement.then(|| performer.clips.get(&row).copied()).flatten();
+    };
+    let finish = |clip_set: Option<&mut crate::creature::clipset::ClipSet>, node, len| {
+        if let Some(set) = clip_set {
+            set.set_node_tree(node, tree_name);
+        }
+        Some((node, len))
     };
     // Resolve strictly by `.ani` filename for `Tree::Own` so a row can never return a stale clip from another tree
     // order. `borrowed_clips` is cleared whenever `performer.borrowed` changes.
     match from {
         Tree::Lent => {
             if let Some(&(node, len)) = performer.borrowed_clips.get(&row) {
-                return Some((node, len, Some(tree_name)));
+                return finish(clip_set, node, len);
             }
         }
         Tree::Own => {
             if let Some(&made) = performer.clips.file_clip(&file) {
                 performer.clips.insert(row, made);
-                return Some((made.0, made.1, Some(tree_name)));
+                return finish(clip_set, made.0, made.1);
             }
             // Synthetic unit tests may seed `performer.clips.insert(row, ..)` without calling `insert_file`;
             // real figures derive `current` strictly from `(trees, files)` via `follow`/`refresh`.
             if let Some(&(node, len)) = performer.clips.get(&row) {
-                return Some((node, len, Some(tree_name)));
+                return finish(clip_set, node, len);
             }
         }
     }
@@ -356,7 +377,7 @@ fn load_row_inner(
             performer.clips.insert(row, (node, clip.length));
         }
     }
-    Some((node, clip.length, Some(tree_name)))
+    finish(clip_set, node, clip.length)
 }
 
 #[derive(SystemParam)]
@@ -375,8 +396,7 @@ impl RowAssets<'_> {
         performer: &mut Performer,
         row: i32,
     ) -> Option<(AnimationNodeIndex, f32)> {
-        self.load_row_with_tree(install, graph, rest, performer, row)
-            .map(|(node, len, _)| (node, len))
+        self.load_row_into(install, graph, rest, performer, row, None, RowLookup::WithReplacement)
     }
 
     /// Loads `row` directly from the creature's trees without `anim_base.gda` `Replacement` fallback
@@ -390,38 +410,7 @@ impl RowAssets<'_> {
         performer: &mut Performer,
         row: i32,
     ) -> Option<(AnimationNodeIndex, f32)> {
-        load_row_inner(
-            Some(&mut self.graphs),
-            Some(&mut self.clip_assets),
-            install,
-            graph,
-            rest,
-            performer,
-            row,
-            false,
-        )
-        .map(|(node, len, _)| (node, len))
-    }
-
-    /// Loads `row` into the creature's graph and returns `(node, length, root_tree_name)`.
-    pub(crate) fn load_row_with_tree(
-        &mut self,
-        install: &paragon_assets::Index,
-        graph: &mut Mut<'_, AnimationGraphHandle>,
-        rest: &crate::world::level::ClipRest,
-        performer: &mut Performer,
-        row: i32,
-    ) -> Option<(AnimationNodeIndex, f32, Option<String>)> {
-        load_row_inner(
-            Some(&mut self.graphs),
-            Some(&mut self.clip_assets),
-            install,
-            graph,
-            rest,
-            performer,
-            row,
-            true,
-        )
+        self.load_row_into(install, graph, rest, performer, row, None, RowLookup::Exact)
     }
 
     /// Loads `row` into the creature's graph and registers its root tree name on `clip_set` when present.
@@ -433,12 +422,19 @@ impl RowAssets<'_> {
         performer: &mut Performer,
         row: i32,
         clip_set: Option<&mut crate::creature::clipset::ClipSet>,
+        lookup: RowLookup,
     ) -> Option<(AnimationNodeIndex, f32)> {
-        let (node, len, tree_name) = self.load_row_with_tree(install, graph, rest, performer, row)?;
-        if let (Some(set), Some(tree_name)) = (clip_set, tree_name) {
-            set.set_node_tree(node, tree_name);
-        }
-        Some((node, len))
+        load_row_inner(
+            Some(&mut self.graphs),
+            Some(&mut self.clip_assets),
+            install,
+            graph,
+            rest,
+            performer,
+            row,
+            clip_set,
+            lookup,
+        )
     }
 }
 
@@ -450,26 +446,6 @@ pub(crate) struct OptionalRowAssets<'w> {
 }
 
 impl OptionalRowAssets<'_> {
-    pub(in crate::scripting) fn load_row_with_tree(
-        &mut self,
-        install: &paragon_assets::Index,
-        graph: &mut Mut<'_, AnimationGraphHandle>,
-        rest: &crate::world::level::ClipRest,
-        performer: &mut Performer,
-        row: i32,
-    ) -> Option<(AnimationNodeIndex, f32, Option<String>)> {
-        load_row_inner(
-            self.graphs.as_mut(),
-            self.clip_assets.as_mut(),
-            install,
-            graph,
-            rest,
-            performer,
-            row,
-            true,
-        )
-    }
-
     /// Loads `row` into the creature's graph and registers its root tree name on `clip_set` when present.
     pub(in crate::scripting) fn load_row_into(
         &mut self,
@@ -479,18 +455,25 @@ impl OptionalRowAssets<'_> {
         performer: &mut Performer,
         row: i32,
         clip_set: Option<&mut crate::creature::clipset::ClipSet>,
+        lookup: RowLookup,
     ) -> Option<(AnimationNodeIndex, f32)> {
-        let (node, len, tree_name) = self.load_row_with_tree(install, graph, rest, performer, row)?;
-        if let (Some(set), Some(tree_name)) = (clip_set, tree_name) {
-            set.set_node_tree(node, tree_name);
-        }
-        Some((node, len))
+        load_row_inner(
+            self.graphs.as_mut(),
+            self.clip_assets.as_mut(),
+            install,
+            graph,
+            rest,
+            performer,
+            row,
+            clip_set,
+            lookup,
+        )
     }
 }
 
-/// Loads `row` on demand for `entity` as a cached system (used by `drive_weapon_state`, `resolve_pause_node_in_world`).
+/// Loads `row` on demand for `entity` as a cached system.
 pub(crate) fn load_row_system(
-    In((entity, row)): In<(Entity, i32)>,
+    In((entity, row, lookup)): In<(Entity, i32, RowLookup)>,
     install: Option<Res<crate::world::level::Install>>,
     mut assets: OptionalRowAssets,
     mut creatures: Query<
@@ -514,6 +497,7 @@ pub(crate) fn load_row_system(
         &mut performer,
         row,
         clip_set.as_deref_mut(),
+        lookup,
     )
 }
 
@@ -522,7 +506,10 @@ pub(crate) fn load_row_system(
 /// defines row 1 or no install is present.
 pub(crate) fn resolve_pause_node_in_world(world: &mut World, entity: Entity) -> Option<AnimationNodeIndex> {
     let loaded = world
-        .run_system_cached_with(load_row_system, (entity, crate::creature::clipset::PAUSE_ROW))
+        .run_system_cached_with(
+            load_row_system,
+            (entity, crate::creature::clipset::PAUSE_ROW, RowLookup::WithReplacement),
+        )
         .ok()
         .flatten()
         .map(|(node, _)| node);
@@ -623,7 +610,7 @@ fn adding_a_clip_node_marks_the_graph_handle_changed_while_cached_lookups_do_not
     // First load of row 152 ("rise.ani") adds a node to the existing graph and marks the handle changed.
     let first = app
         .world_mut()
-        .run_system_cached_with(load_row_system, (drawing, 152))
+        .run_system_cached_with(load_row_system, (drawing, 152, RowLookup::WithReplacement))
         .unwrap()
         .expect("row 152 loads");
     let after_first = app
@@ -639,7 +626,7 @@ fn adding_a_clip_node_marks_the_graph_handle_changed_while_cached_lookups_do_not
     // Cached lookup of row 152 (`have`) leaves the handle unchanged.
     let cached = app
         .world_mut()
-        .run_system_cached_with(load_row_system, (drawing, 152))
+        .run_system_cached_with(load_row_system, (drawing, 152, RowLookup::WithReplacement))
         .unwrap()
         .expect("row 152 cached");
     assert_eq!(cached.0, first.0);
@@ -656,7 +643,7 @@ fn adding_a_clip_node_marks_the_graph_handle_changed_while_cached_lookups_do_not
     // Replacement row 149 maps to the already-loaded "rise.ani" (`file_clip`) and leaves the handle unchanged.
     let reused = app
         .world_mut()
-        .run_system_cached_with(load_row_system, (drawing, 149))
+        .run_system_cached_with(load_row_system, (drawing, 149, RowLookup::WithReplacement))
         .unwrap()
         .expect("row 149 reuses rise.ani");
     assert_eq!(reused.0, first.0);
@@ -673,7 +660,7 @@ fn adding_a_clip_node_marks_the_graph_handle_changed_while_cached_lookups_do_not
     // Loading a second distinct clip (row 364, "die.ani") adds another node and marks the handle changed again.
     let second = app
         .world_mut()
-        .run_system_cached_with(load_row_system, (drawing, 364))
+        .run_system_cached_with(load_row_system, (drawing, 364, RowLookup::WithReplacement))
         .unwrap()
         .expect("row 364 loads");
     assert_ne!(second.0, first.0);

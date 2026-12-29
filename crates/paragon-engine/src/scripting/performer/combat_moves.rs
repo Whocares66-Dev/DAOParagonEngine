@@ -4,7 +4,7 @@ use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
-use crate::scripting::performer::clips::{OptionalRowAssets, load_row_system};
+use crate::scripting::performer::clips::{OptionalRowAssets, RowLookup, load_row_system};
 use crate::scripting::performer::stops::hard_stop;
 use crate::scripting::performer::weapons::set_weapon_state;
 use bevy::prelude::*;
@@ -64,7 +64,7 @@ fn play_overlay(
 pub(crate) fn drive_weapon_state(world: &mut World, stance: Entity, object: u32, mode: i32) {
     if let Some(wanted) = paragon_core::game::performing::weapon_state_wanted(mode) {
         let row = paragon_core::game::performing::overlay_row(wanted);
-        let _ = world.run_system_cached_with(load_row_system, (stance, row));
+        let _ = world.run_system_cached_with(load_row_system, (stance, row, RowLookup::Exact));
     }
     let Some(holder) = world.get_resource::<Objects>().and_then(|table| table.entity(object)) else {
         return;
@@ -131,7 +131,15 @@ pub(in crate::scripting) fn additive_animations(
         if !performer.clips.contains_key(&row)
             && let (Some(graph), Some(rest), true) = (graph.as_mut(), rest, has_tree)
         {
-            assets.load_row_into(install, graph, rest, &mut performer, row, Some(&mut set));
+            assets.load_row_into(
+                install,
+                graph,
+                rest,
+                &mut performer,
+                row,
+                Some(&mut set),
+                RowLookup::Exact,
+            );
         }
         if play_overlay(
             &performer,

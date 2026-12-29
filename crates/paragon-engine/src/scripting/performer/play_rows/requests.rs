@@ -4,7 +4,7 @@ use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
-use crate::scripting::performer::clips::RowAssets;
+use crate::scripting::performer::clips::{RowAssets, RowLookup};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::body_animation_loops;
@@ -58,10 +58,19 @@ pub(in crate::scripting) fn animation_requests(
                     let Some(set) = set.as_deref_mut() else {
                         continue;
                     };
-                    let Some((node, _)) =
-                        b.assets
-                            .load_row_into(install, &mut graph, rest, &mut performer, row, Some(set))
-                    else {
+                    let node = if let Some(&(node, _)) = performer.clips.get(&row) {
+                        node
+                    } else if let Some((node, _)) = b.assets.load_row_into(
+                        install,
+                        &mut graph,
+                        rest,
+                        &mut performer,
+                        row,
+                        Some(set),
+                        RowLookup::Exact,
+                    ) {
+                        node
+                    } else {
                         continue;
                     };
                     // The blend rate 1: one weight a second (`AnimBase::PlayAnimationByName` 0x00A5F860).

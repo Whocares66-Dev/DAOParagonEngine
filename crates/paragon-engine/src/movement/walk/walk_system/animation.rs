@@ -9,7 +9,7 @@ use crate::movement::walk::start_stop::{
 };
 use crate::scripting::performer::MOVE_BLEND;
 use crate::world::level::hero::StrafeClips;
-use crate::world::level::{ClipTree, Install, Walker};
+use crate::world::level::{Install, Walker};
 use bevy::prelude::*;
 use paragon_core::ai::movement::anim_controller::MovementAnimController;
 use paragon_core::ai::movement::frame_step::StopClip;
@@ -33,7 +33,6 @@ pub(super) struct WalkerAnimation<'a, 'r, 'w, 's> {
     /// The creature as the update began.
     pub(super) at: Transform,
     pub(super) install: Option<&'a Install>,
-    pub(super) tree: Option<&'a ClipTree>,
     pub(super) performer: Option<&'a crate::scripting::performer::Performer>,
     pub(super) motions: &'a mut ClipMotions,
     pub(super) player: Option<&'r mut AnimationPlayer>,
@@ -214,7 +213,6 @@ impl WalkerAnimation<'_, '_, '_, '_> {
     fn stop_clips(&self) -> StopClips<'_> {
         StopClips {
             install: self.install.map(|i| &*i.0),
-            tree: self.tree.copied(),
             performer: self.performer,
             record: self.record,
         }
@@ -266,7 +264,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         let running = paragon_core::ai::movement::is_run_speed(target_speed, controller.run_speed);
         let mut cached = controller
             .start_clip(running)
-            .and_then(|(row, _)| transition_clip(self.motions, self.install, self.performer, self.tree, row));
+            .and_then(|(row, _)| transition_clip(self.motions, self.install, self.performer, row));
         if cached.is_some()
             && let (Some(p), Some(transitions)) = (self.performer, self.transitions.as_deref_mut())
             && p.movement.is_some()
@@ -290,13 +288,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
 
     fn enter_stop(&mut self, controller: &Controller, remaining: f32) -> Option<Held<AnimationNodeIndex>> {
         let combat_tree = self.combat_tree();
-        let stop = transition_clip(
-            self.motions,
-            self.install,
-            self.performer,
-            self.tree,
-            stop_row_of(controller),
-        );
+        let stop = transition_clip(self.motions, self.install, self.performer, stop_row_of(controller));
         if stop.is_some()
             && let (Some(p), Some(transitions)) = (self.performer, self.transitions.as_deref_mut())
             && p.movement.is_some()
@@ -320,7 +312,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         let degrees = turn.degrees;
         let row = turn_row(degrees, turn.left)?;
         let combat_tree = self.combat_tree();
-        let clip = transition_clip(self.motions, self.install, self.performer, self.tree, row);
+        let clip = transition_clip(self.motions, self.install, self.performer, row);
         let (Some((node, Some((gad, _)))), Some(player), Some(transitions), Some(rows)) = (
             clip,
             self.player.as_deref_mut(),
@@ -1315,7 +1307,6 @@ mod strafe_and_stance_handoff_tests {
                 entity,
                 at: Transform::IDENTITY,
                 install: None,
-                tree: None,
                 performer: Some(&self.performer),
                 motions: &mut self.motions,
                 player: Some(&mut self.player),
@@ -1553,11 +1544,6 @@ mod strafe_and_stance_handoff_tests {
             return;
         };
         let install = crate::world::level::Install(index);
-        // Appearance 1, the human male: the tables give row 74 (`runpausefl`) a clip of 0.0958 m.
-        let tree = ClipTree {
-            appearance: 1,
-            gender: 1,
-        };
         let mut rig = Rig::new(false);
         rig.controller.speed = 3.0;
         rig.controller.set_state(Motion::Moving);
@@ -1576,7 +1562,6 @@ mod strafe_and_stance_handoff_tests {
             entity,
             at: Transform::IDENTITY,
             install: Some(&install),
-            tree: Some(&tree),
             performer: Some(&rig.performer),
             motions: &mut rig.motions,
             player: Some(&mut rig.player),
@@ -1771,7 +1756,6 @@ mod strafe_and_stance_handoff_tests {
                     entity,
                     at: Transform::IDENTITY,
                     install: None,
-                    tree: None,
                     performer: Some(&performer),
                     motions: &mut self.motions,
                     player: Some(&mut player),

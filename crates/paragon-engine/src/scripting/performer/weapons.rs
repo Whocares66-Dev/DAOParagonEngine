@@ -792,4 +792,106 @@ mod figure_tests {
                 .is_none()
         );
     }
+
+    /// Regression: Shale (`apr_shale.gda` 10100, `C_SHALE_exp.anb` / `C_SHALE_cbt.anb`) has no upper-body `108`/`109`
+    /// overlay clips (`anim_combat.gda` gives `109` `Replacement = 1`). Moving out of combat (`SetWeaponState` mode 2)
+    /// must not cache `Replacement = 1` (`c_shalea.rdy.ani`) under row `109` — doing so made `set_weapon_state` skip
+    /// `SetCombatTrees(false)` AND made `play_stance` mistake the playing `rdy` clip for an active `109` overlay,
+    /// permanently trapping Shale in her crouched combat-ready pose even on `/` or idle recheck.
+    #[test]
+    fn shale_without_unequip_overlay_leaves_combat_trees_and_can_sheathe() {
+        use paragon_core::animation::playing::PlayingRows;
+        use paragon_core::animation::trees::{AppearanceTrees, TreeSet};
+        use paragon_core::game::performing::PAUSE_ROW;
+
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        if install.anim_clip_in_tree("c_shale_cbt.anb", 101).is_none() {
+            return;
+        }
+        let (mut app, entity, id) = creature_app(stance, true);
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin, ClipSetPlugin))
+            .insert_resource(crate::world::level::Install(install.clone()))
+            .init_resource::<crate::audio::creature_sound::ClipNames>()
+            .add_message::<paragon_core::animation::play::Played>()
+            .add_message::<paragon_core::animation::body_trees::BodyTreeEvent>();
+
+        let data = crate::scripting::install_data::InstallData::new(&install, None);
+        let appearance = AppearanceTrees::of(&data, 10_100);
+        let mut trees = TreeSet::for_appearance(&appearance, false, &crate::creature::trees::has_resource(&install));
+        trees.set_combat_trees(true, &appearance, &[]);
+
+        let mut graph = AnimationGraph::new();
+        let mut clip = AnimationClip::default();
+        clip.set_duration(1.833);
+        let clip_handle = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
+        let rdy_node = graph.add_clip(clip_handle, 1.0, graph.root);
+        let graph_handle = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
+
+        {
+            let w = crate::scripting::rules::rules_mut(app.world_mut());
+            w.model_state_mut(id).unwrap().appearance = 10_100;
+            let mut rows = PlayingRows::default();
+            rows.set_appearance(10_100);
+            *rows.trees_mut() = trees.clone();
+            rows.set_combat_trees_flag(true);
+            rows.play(PAUSE_ROW, Some(&data));
+            w.insert_part(id, rows);
+        }
+        hands(&mut app, id, true);
+        {
+            let mut drawing = app.world_mut().entity_mut(entity);
+            drawing.insert((
+                AnimationGraphHandle(graph_handle),
+                crate::world::level::ClipTree {
+                    appearance: 10_100,
+                    gender: 0,
+                },
+                crate::world::level::ClipRest(Default::default(), Default::default(), Default::default()),
+            ));
+            let mut performer = drawing.get_mut::<Performer>().unwrap();
+            performer.stance_known = true;
+            performer.stance_wanted = true;
+            performer.clips.set_combat_flag(true);
+            performer.clips.insert_file("c_shalea.rdy.ani", (rdy_node, 1.833));
+            performer.clips.follow(&trees, |set, row| {
+                crate::scripting::performer::clips::own_tree_file(&install, set, row)
+            });
+            performer.clips.insert(PAUSE_ROW, (rdy_node, 1.833));
+        }
+        // `c_shalea.rdy.ani` is actively playing at weight 1.0 (crouched combat ready).
+        app.world_mut()
+            .get_mut::<AnimationPlayer>(entity)
+            .unwrap()
+            .play(rdy_node)
+            .repeat();
+
+        // 1. Moving out of combat (`SetWeaponState` mode 2) must NOT pollute row 109 and must switch off combat trees.
+        drive_weapon_state(app.world_mut(), entity, id, 2);
+        {
+            let performer = app.world().get::<Performer>(entity).unwrap();
+            assert!(
+                !performer.clips.contains_key(&109),
+                "missing unequip overlay 109 must not fall back to Replacement=1 (rdy.ani)"
+            );
+            assert!(
+                !performer.stance_wanted,
+                "Shale has no 109 overlay, so SetWeaponState(2) must turn off combat trees"
+            );
+        }
+
+        // 2. Standing sheathe (`/` or idle recheck) must NOT mistake playing rdy.ani for an active 109 overlay,
+        //    and must play 101 (`c_shalea.exit.ani`) to stand back up.
+        let step = crate::scripting::rules::with_tables(app.world_mut(), |game| {
+            play_stance(game.world, game.tables, id, false, entity)
+        });
+        assert!(
+            step.is_some(),
+            "play_stance(false) must run 101 exit instead of skipping via polluted row 109"
+        );
+        let rows = crate::scripting::rules::rules(app.world()).playing_rows(id).unwrap();
+        assert_eq!(rows.current(), 101);
+        assert!(!rows.combat_trees());
+    }
 }

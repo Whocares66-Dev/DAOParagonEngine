@@ -16,7 +16,6 @@
 //!   `runpausefr` at 0.80), a start clip names `shuffle` and then `runpausefr`, a stop clip `pause` (none).
 
 use crate::creature::root_motion::GadTotals;
-use crate::world::level::creature_spawn::ClipTree;
 use bevy::prelude::*;
 use paragon_assets::{Gad, Index};
 use paragon_data::tables::Tables;
@@ -27,12 +26,11 @@ use paragon_core::math::Vec3 as CoreVec3;
 
 /// The clips a creature's animation holds as core's stop band measures them (`StopClipTravelLeft` 0x00A636B0 and
 /// `StopTriggerGuard` 0x00A6ACF0, core's `MovementController::stop_clip_travel_left` and `stop_trigger_guard`): a row's
-/// clip where the creature's active tree has a node for it (its performer has a clip of the row, out of combat: the
-/// combat trees' `Transition` node is empty), its `.gad` from the install, and the root motion record's clip at its own
-/// time. A creature with no performer has no anim controller, and no clip.
+/// clip where the creature's active movement tree has a node for it ([`Performer::active_transition`]), its `.gad` from
+/// the install, and the root motion record's clip at its own time. A creature with no performer has no anim controller,
+/// and no clip.
 pub struct StopClips<'a> {
     pub install: Option<&'a Index>,
-    pub tree: Option<ClipTree>,
     pub performer: Option<&'a crate::scripting::performer::Performer>,
     pub record: Option<&'a paragon_core::ai::movement::root_motion::Record>,
 }
@@ -40,19 +38,7 @@ pub struct StopClips<'a> {
 impl paragon_core::ai::movement::frame_step::StopClip for StopClips<'_> {
     fn row_clip(&self, row: i32) -> Option<(CoreVec3, Option<CoreVec3>)> {
         let install = self.install?;
-        let performer = self.performer?;
-        let owned_file;
-        let file = if performer.movement.is_some() {
-            performer.active_transition(row)?.1
-        } else {
-            let tree = self.tree?;
-            if performer.in_combat() {
-                return None;
-            }
-            performer.clips.get(&row)?;
-            owned_file = install.anim_clip(tree.appearance, tree.gender, row)?;
-            owned_file.as_str()
-        };
+        let file = self.performer?.active_transition(row)?.1;
         let gad = crate::creature::root_motion::gad(install, file)?;
         Some((
             CoreVec3::from_array(gad.travel()),
@@ -215,21 +201,29 @@ mod tests {
     /// 3, 0x00A636FD-0x00A6370C), else 0 (0x00A63704); a named id with no node is 0 (0x00A63714).
     #[test]
     fn stop_clip_travel_left_reads_the_named_clip_from_its_start_or_the_root_clip_while_stopping() {
+        use crate::creature::anim::{Layers, MovementGraph, MovementTreeGroups, MovementTreeNodes};
         use paragon_core::ai::movement::root_motion::Record;
         let Some(install) = crate::test_support::install() else {
             return;
         };
-        // Appearance 1, the human male, with a node for the run stop (74) and the run's start (84).
-        let tree = ClipTree {
-            appearance: 1,
-            gender: 1,
-        };
-        let node = AnimationNodeIndex::new(1);
-        let performer = crate::scripting::performer::Performer::new(
-            AnimationNodeIndex::new(0),
-            [(74, (node, 2.267)), (84, (node, 1.0))].into_iter().collect(),
-        );
-        let start = crate::creature::root_motion::gad(&install, &install.anim_clip(1, 1, 84).unwrap()).unwrap();
+        // Human male's movement tree (`movement.anb`) with nodes for the run stop (74) and the run's start (84).
+        let stop_file = install.anim_clip_in_tree("movement.anb", 74).unwrap();
+        let start_file = install.anim_clip_in_tree("movement.anb", 84).unwrap();
+        let mut graph = AnimationGraph::new();
+        let layers = Layers::new_for_creature(&mut graph);
+        let groups = MovementTreeGroups::new(&mut graph, layers.base);
+        let node = graph.add_clip(Handle::default(), 1.0, groups.transition);
+        let mut exploring = MovementTreeNodes::new(groups);
+        exploring.transitions.insert(74, (node, stop_file));
+        exploring.transitions.insert(84, (node, start_file.clone()));
+        let mut performer = crate::scripting::performer::Performer::new(AnimationNodeIndex::new(0), Default::default());
+        performer.movement = Some(MovementGraph {
+            exploring,
+            combat: None,
+            strafe_speed: None,
+            strafe_clip_speed: 1.0,
+        });
+        let start = crate::creature::root_motion::gad(&install, &start_file).unwrap();
         let mut record = Record::start(
             crate::creature::root_motion::record_clip(start),
             CoreVec3::ZERO,
@@ -241,7 +235,6 @@ mod tests {
         let travel = |walker: &Walker, record: &Record| {
             walker.stop_clip_travel_left(&StopClips {
                 install: Some(&install),
-                tree: Some(tree),
                 performer: Some(&performer),
                 record: Some(record),
             })

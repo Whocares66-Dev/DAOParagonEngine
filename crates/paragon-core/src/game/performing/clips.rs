@@ -1,6 +1,7 @@
 //! Clip lookup, animation rows, and transition timing.
 
 use super::reactions::{EVADE_V1, EVADE_V2};
+use super::stance::UPPER;
 use crate::animation::trees::TreeSet;
 use crate::game::swing::{AIM, AIM_LOOP, FIRE, WITHDRAW};
 use crate::math::TOLERANCE;
@@ -232,10 +233,14 @@ pub const CASTS: [i32; 12] = [244, 264, 246, 245, 265, 247, 290, 291, AIM, AIM_L
 /// cast row (`CASTS`) that is the pause itself is therefore none; any other row's is kept. So is an evade's (rows 181
 /// and 176): the wolf's and the ogre's trees have none, a target without the row never evades (HasAnimation(181),
 /// 0x006AAE20 gate 2, DAOLib dev/ANIMATION.md "Evade / miss"), and its pause played as the evade cut its own swings
-/// short.
+/// short. Likewise upper-body equip/unequip overlays (`UPPER`: 108, 109) fall back to `Replacement = 1` (pause) in
+/// `anim_combat.gda`; creatures without them (Shale, beasts, unarmed/unshielded shapes) must never map 108/109 to
+/// pause, or `SetWeaponState` and `DrawOrSheathe` mistake the idle clip for an active overlay.
 pub fn own_clip(row: i32, file: Option<String>, pause: Option<&str>) -> Option<String> {
     let file = file?;
-    if Some(file.as_str()) == pause && (row == EVADE_V1 || row == EVADE_V2 || CASTS.contains(&row)) {
+    if Some(file.as_str()) == pause
+        && (row == EVADE_V1 || row == EVADE_V2 || CASTS.contains(&row) || UPPER.contains(&row))
+    {
         None
     } else {
         Some(file)

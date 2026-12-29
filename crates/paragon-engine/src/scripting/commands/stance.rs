@@ -9,7 +9,11 @@
 use crate::creature::anim::sampling::marks_raised;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::objects::Draws;
-use crate::scripting::performer::{Performer, clips::load_row_system, combat_moves::play_overlay_for_weapons};
+use crate::scripting::performer::{
+    Performer,
+    clips::{RowLookup, load_row_system},
+    combat_moves::play_overlay_for_weapons,
+};
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::combat::CreatureData;
@@ -116,7 +120,7 @@ fn apply_stance_for(world: &mut World, entity: Entity, show_replay: bool) {
                 .get::<Performer>(entity)
                 .is_some_and(|p| !p.clips.contains_key(&row));
             if needs_load {
-                let _ = world.run_system_cached_with(load_row_system, (entity, row));
+                let _ = world.run_system_cached_with(load_row_system, (entity, row, RowLookup::Exact));
             }
             let draw = row == combat_state::OVERLAY_DRAW;
             if let Ok(mut e) = world.get_entity_mut(entity)

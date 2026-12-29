@@ -21,23 +21,10 @@ pub(super) fn transition_clip(
     motions: &mut ClipMotions,
     install: Option<&Install>,
     performer: Option<&Performer>,
-    tree: Option<&ClipTree>,
     row: i32,
 ) -> Option<TransitionClip> {
-    let performer = performer?;
-    if performer.movement.is_some() {
-        let (node, file) = performer.active_transition(row)?;
-        let motion = install.and_then(|i| motions.of_file(&i.0, file));
-        return Some((node, motion));
-    }
-    if performer.in_combat() {
-        return None;
-    }
-    let &(node, _) = performer.clips.get(&row)?;
-    let tree = tree?;
-    let install = &install?.0;
-    let file = install.anim_clip(tree.appearance, tree.gender, row)?;
-    let motion = motions.of_file(install, &file);
+    let (node, file) = performer?.active_transition(row)?;
+    let motion = install.and_then(|i| motions.of_file(&i.0, file));
     Some((node, motion))
 }
 

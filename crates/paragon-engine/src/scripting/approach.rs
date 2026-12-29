@@ -31,7 +31,6 @@ pub(super) fn stop_left(
         drawn,
         &crate::movement::transition::StopClips {
             install: Some(install),
-            tree,
             performer,
             record: world.creature(object).map(|c| &c.root_motion),
         },

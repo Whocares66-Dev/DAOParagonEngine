@@ -28,15 +28,13 @@ pub enum BodyTreeEvent {
     RestartLookAt { object: u32 },
 }
 
-/// Resolves the `.ani` filename for `row` in `trees` (following a single `Replacement` as
-/// `AnimBase::PlayAnimationById` 0x00A5E670 does).
+/// Resolves the exact `.ani` filename for `row` in `trees` without `Replacement` fallback, matching
+/// `AnimBase::FindTreeNameForClip` (0x00A5E730) / `AnimBase::GetClipRootTreeName` (0x00A5F440).
 pub fn tree_file(data: &dyn Data, trees: &TreeSet, row: i32) -> Option<String> {
-    crate::animation::rows::play_lookup(data, row, true, |id| {
-        if id == 0 {
-            return None;
-        }
-        trees.ask("", |tree| data.tree_clip(tree, id))
-    })
+    if row == 0 {
+        return None;
+    }
+    trees.ask("", |tree| data.tree_clip(tree, row))
 }
 
 /// Executes a queued [`World::apply_animation_tree`] order synchronously on `object`'s [`PlayingRows`].

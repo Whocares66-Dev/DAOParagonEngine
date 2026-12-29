@@ -2118,6 +2118,14 @@ fn a_cast_clip_that_is_the_pause_is_none() {
     assert_eq!(own_clip(cast, None, Some("p.ani")), None);
     // An evade that is the pause (the wolf's) is none.
     assert_eq!(clip(181, "c_wolf.pause.ani", "c_wolf.pause.ani"), None);
+    // Upper-body equip/unequip overlays (108, 109) whose Replacement=1 resolves to pause (Shale, beasts) are none,
+    // while genuine overlay clips (e.g. a staff's) are kept.
+    assert_eq!(clip(108, "c_shalea.rdy.ani", "c_shalea.rdy.ani"), None);
+    assert_eq!(clip(109, "c_shalea.rdy.ani", "c_shalea.rdy.ani"), None);
+    assert_eq!(
+        clip(109, "mh_c.stf_o_ext.ani", "mh_c.stf_rdy.ani").as_deref(),
+        Some("mh_c.stf_o_ext.ani")
+    );
 }
 
 /// `CCCreature::Play` (0x006AA7E0): a creature without the row's animation returns after the let-go (`JZ
