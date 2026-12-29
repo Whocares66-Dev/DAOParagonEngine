@@ -18,13 +18,12 @@
 
 use crate::render::enhancements::GraphicsEnhancements;
 use crate::render::frame::GameFrameEffects;
-use crate::render::frame_space::{luminance, srgb_to_linear_rgb};
 use crate::render::pre_render::{
     AttachmentLoad, CachedBindGroup, CachedDepthView, ScratchTarget, additive_rgb_target, draw_fullscreen,
     effective_viewport, fullscreen_pipeline, viewport_uv,
 };
 use crate::render::render_path::AreaLook;
-use crate::render::sun_shafts::{project_sun, sky_depth_threshold, smoothstep};
+use crate::render::sun_shafts::{condition_daytime_sun_color, project_sun, sky_depth_threshold, smoothstep};
 use bevy::asset::embedded_asset;
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
@@ -51,10 +50,6 @@ const SUN_FACING_FULL: f32 = 0.42;
 const OFFSCREEN_FADE_START: f32 = 0.02;
 /// Off-screen distance in normalized UV units where lens flare is fully faded out.
 const OFFSCREEN_FADE_END: f32 = 0.30;
-/// Linear sun luminance below which glare stays off (keeps night/moonlit skies atmospheric).
-const SUN_LUMA_MIN: f32 = 0.05;
-/// Linear sun luminance at which daylight glare reaches full response.
-const SUN_LUMA_FULL: f32 = 0.24;
 /// Apparent solar disc radius in screen-height UV units for the 64-tap depth occlusion test.
 const OCCLUSION_DISC_RADIUS: f32 = 0.028;
 /// Exponential smoothing time constant (seconds) for the `1×1` sun visibility scalar, damping
@@ -99,22 +94,6 @@ pub(crate) fn temporal_visibility_blend(prev_pose: Option<(Vec2, Vec3)>, sun_uv:
     1.0 - (-dt / VISIBILITY_SMOOTH_TAU).exp()
 }
 
-/// Conditions `AreaLook::sun`'s authored RGB into a warm linear HDR flare tint while gating out
-/// dim night/moonlight skies.
-fn condition_glare_color(sun_color_authored: Vec3) -> Option<Vec3> {
-    let raw = srgb_to_linear_rgb(sun_color_authored).max(Vec3::ZERO);
-    let luma = luminance(raw);
-    if !luma.is_finite() || luma <= SUN_LUMA_MIN {
-        return None;
-    }
-    let daylight_gate = smoothstep(SUN_LUMA_MIN, SUN_LUMA_FULL, luma);
-    // Softly compress very bright HDR sun colors while keeping a rich golden Ferelden warmth.
-    let compressed = raw / (1.0 + raw.max_element() * 0.40);
-    let compressed_luma = luminance(compressed);
-    let warm = compressed.lerp(Vec3::splat(compressed_luma), 0.16) * Vec3::new(1.06, 0.99, 0.88);
-    Some(warm * daylight_gate)
-}
-
 /// Builds `dao_sun_glare.wesl`'s uniform block, or returns `None` when sun glare should be skipped
 /// (disabled, indoor/no sun, dim/night sun, behind camera, or far off-screen).
 pub(crate) fn sun_glare_uniform(
@@ -130,7 +109,7 @@ pub(crate) fn sun_glare_uniform(
         return None;
     }
     let (sun_dir_game, sun_color_authored) = sun?;
-    let tint = condition_glare_color(sun_color_authored)?;
+    let tint = condition_daytime_sun_color(sun_color_authored, 0.40, 0.16, Vec3::new(1.06, 0.99, 0.88))?;
     let projected = project_sun(
         world_from_view,
         clip_from_view,

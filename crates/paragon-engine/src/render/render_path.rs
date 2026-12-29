@@ -130,24 +130,6 @@ pub struct FogOverride(pub Option<FogRecord>);
 /// leaves in `fogTacticalMultiplier`.
 const DEFAULT_FOG_TACTICAL_MULTIPLIER: f32 = 0.2;
 
-/// Measured red-channel mean sum of DAO's shared `SB03` cloud dome noise maps
-/// (`SB03_BCloud` 0.384 + `SB03_Cloud` 0.322 + `SB03_perlin` 0.501), matching `a + b + n` in
-/// `dao_clouds.wesl`.
-const CLOUD_NOISE_SUM_MEAN: f32 = 1.207;
-/// `dao_clouds.wesl` elevation threshold below which clouds fade toward the horizon (`h` ramp).
-const CLOUD_HORIZON_ELEVATION_CUTOFF: f32 = 0.3;
-/// `dao_clouds.wesl` horizon fade slope (`-1.0 / 0.3`).
-const CLOUD_HORIZON_FADE_SLOPE: f32 = -3.333_333_3;
-/// `dao_clouds.wesl` horizon thickness reduction (`-0.5 * h`).
-const CLOUD_HORIZON_THICKNESS_FALLOFF: f32 = 0.5;
-/// `dao_clouds.wesl` horizon sharpness asymptote (`sharpness + h * (1.2 - sharpness)`).
-const CLOUD_HORIZON_BASE_TARGET: f32 = 1.2;
-/// Expected sky transmittance below which crepuscular shafts & lens flare stay off (opaque
-/// overcast, rainy nights like Vigil's Keep `vgk100d` at `0.003`, blizzards, and Blight smoke at `0.198`).
-const CLOUD_CLEAR_MIN: f32 = 0.20;
-/// Expected sky transmittance at which shafts & lens flare reach full strength (clear/partly-cloudy skies).
-const CLOUD_CLEAR_FULL: f32 = 0.30;
-
 impl AreaLook {
     /// A sky and a usable environmental sun. Enclosed terrain can light figures independently.
     pub(crate) fn outdoor_sun(&self) -> Option<(Vec3, Vec3)> {
@@ -155,66 +137,10 @@ impl AreaLook {
         self.sun.filter(Self::usable_sun)
     }
 
-    /// Estimates `[0, 1]` transmittance of direct celestial light through DAO's cloud layer
-    /// (`dao_clouds.wesl`: `alpha = (1 - base^thickness) * opacity` at the sun/moon's elevation
-    /// `up`, using the measured `1.207` mean of DAO's shared `SB03` cloud/Perlin noise maps).
-    /// Returns `0.0` under opaque overcast, rainy storms, blizzards, or Blight smoke (`clear <= 0.20`,
-    /// e.g. Vigil's Keep night `vgk100d` at `0.003`, blizzards at `0.06..0.16`, Blight smoke at `0.198`),
-    /// passes partly-cloudy moonlit nights (Party Camp `brc999d` / Ostagar Night `ost000a` at `0.258`),
-    /// and reaches `1.0` for clear and partly-cloudy skies (`clear >= 0.30`).
-    pub(crate) fn cloud_sun_transmission(&self) -> f32 {
-        let Some(clouds) = self.clouds.as_ref() else {
-            return 1.0;
-        };
-        if clouds.opacity.y > 0.5 {
-            return 0.0;
-        }
-        let density = clouds.cloud[0].x;
-        let sharpness = clouds.cloud[0].y.max(0.0);
-        let opacity = clouds.opacity.x.clamp(0.0, 1.0);
-        // `dao_clouds.wesl`: h = saturate((up - 0.3) * -3.33333325), evaluated at the sun/moon's
-        // elevation `up = (-sun_dir_game).z` (sun_dir_game is the light-travel vector in Z-up space).
-        let up = self
-            .sun
-            .map(|(dir, _)| (-dir.normalize_or(Vec3::NEG_Z)).z.clamp(0.0, 1.0))
-            .unwrap_or(1.0);
-        let h = ((up - CLOUD_HORIZON_ELEVATION_CUTOFF) * CLOUD_HORIZON_FADE_SLOPE).clamp(0.0, 1.0);
-        let thickness = (CLOUD_NOISE_SUM_MEAN - density - CLOUD_HORIZON_THICKNESS_FALLOFF * h).max(0.0);
-        let base = (sharpness + h * (CLOUD_HORIZON_BASE_TARGET - sharpness)).max(0.0);
-        let cloud_alpha = if thickness <= 0.0 || base >= 1.0 {
-            0.0
-        } else if base <= 0.0 {
-            opacity
-        } else {
-            (1.0 - base.powf(thickness)) * opacity
-        };
-        let clear = (1.0 - cloud_alpha).clamp(0.0, 1.0);
-        crate::render::sun_shafts::smoothstep(CLOUD_CLEAR_MIN, CLOUD_CLEAR_FULL, clear)
-    }
-
-    /// An unoccluded outdoor sun or moon suitable for crepuscular light shafts (sunlight by day,
-    /// moonlight on clear/partly-cloudy nights like Party Camp). Excludes room levels, Fade skies
-    /// (`fadesky.psh`), and opaque overcast/storm/Blight cloud cover where the light source cannot
-    /// pierce the clouds (e.g. Vigil's Keep rainy night `vgk100d`).
-    pub(crate) fn celestial_shaft_light(&self) -> Option<(Vec3, Vec3)> {
-        let sky = self.sky.as_ref()?;
-        if sky.disc_toward.w > 0.5 {
-            return None;
-        }
-        let (dir, rgb) = self.outdoor_sun()?;
-        let clear = self.cloud_sun_transmission();
-        if clear <= 1e-4 {
-            return None;
-        }
-        let scale = if clear >= 0.9999 { 1.0 } else { clear.powf(1.0 / 2.2) };
-        Some((dir, rgb * scale))
-    }
-
-    /// A daytime sun sky dome (`sky_has_sun`) with a usable, unoccluded environmental sun.
-    /// Excludes room levels, night/moon skies (`sb_night`), Fade skies/tears (`fadesky.psh` /
-    /// `fx_sb_tear`), and opaque overcast/Blight smoke cloud cover.
+    /// A daytime sun sky dome (`sky_has_sun`) with a usable environmental sun. Excludes room
+    /// levels, night/moon skies (`sb_night`), and Fade skies/tears (`fadesky.psh` / `fx_sb_tear`).
     pub(crate) fn daytime_sun(&self) -> Option<(Vec3, Vec3)> {
-        self.sky_has_sun.then(|| self.celestial_shaft_light()).flatten()
+        self.sky_has_sun.then(|| self.outdoor_sun()).flatten()
     }
 
     /// Enclosed terrain can light figures independently of the level. Outdoors a moonless sky
@@ -293,17 +219,8 @@ fn script_atmosphere(
     *applied = sets.to_vec();
     let Some(level) = layout.0.as_ref() else { return };
     let sky_has_sun = look.sky_has_sun;
-    let fade_sky = look.sky.map_or(0.0, |s| s.disc_toward.w);
-    let clouds_opacity = look.clouds.map(|c| c.opacity);
     *look = crate::world::level::lights::area_look_live(level, sets);
     look.sky_has_sun = sky_has_sun;
-    if let Some(sky) = look.sky.as_mut() {
-        sky.disc_toward.w = fade_sky;
-    }
-    if let (Some(dst), Some(op)) = (look.clouds.as_mut(), clouds_opacity) {
-        dst.opacity.x = op.x;
-        dst.opacity.y = op.y;
-    }
     if let Some(sky) = look.sky {
         for (_, m) in skies.iter_mut() {
             let fade_sky = m.params.disc_toward.w;
