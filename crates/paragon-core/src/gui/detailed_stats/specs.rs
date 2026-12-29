@@ -363,8 +363,8 @@ impl EffectSection {
         }
     }
 
-    /// Maps this section to its [`ProbeTarget`] for probed lookups. [`Self::Area`] returns `None` because area
-    /// effects can target allies, enemies, or both (e.g. Spellbloom vs. Grease).
+    /// Maps this section to its [`super::probe::ProbeTarget`] for probed lookups. [`Self::Area`] returns `None`
+    /// because area effects can target allies, enemies, or both (e.g. Spellbloom vs. Grease).
     fn probe_target(self) -> Option<super::probe::ProbeTarget> {
         use super::probe::ProbeTarget;
         match self {
