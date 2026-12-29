@@ -1,4 +1,4 @@
-//! Wave 4 structured ability specs: Rogue **Deft Hands** (lockpicking / trap disarming & detection, 4),
+//! structured ability specs: Rogue **Deft Hands** (lockpicking / trap disarming & detection, 4),
 //! Rogue **Stealth** (4), and all 8 **Skill** trees (32 ranks: Coercion, Stealing, Trap-Making, Survival, Herbalism,
 //! Poison-Making, Combat Training, Combat Tactics).
 //!
@@ -13,7 +13,7 @@ use crate::tables::{exptable, ranges, survival};
 use crate::world::game::Data;
 
 use super::super::format::format_num;
-use super::SpecBuilder;
+use super::{EffectSection, SpecBuilder};
 
 const TABLE_CREATURE_RANKS: i32 = 175;
 const SURVIVAL_MAX_RANGE_ROW: i32 = 16;
@@ -75,7 +75,7 @@ fn stealth_perception_summary(tables: &dyn Data, stealth_rank: i32) -> (&'static
     (evades, detected)
 }
 
-/// Builds a Wave 4 Rogue utility or Skill spec. Returns `true` if `b.ctx.ability` matched a Wave 4 ability.
+/// Builds a Rogue utility or Skill spec. Returns `true` if `b.ctx.ability` matched a ability.
 #[allow(clippy::too_many_lines)]
 pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
     let ctx = b.ctx;
@@ -260,7 +260,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             let rank = ctx.ability - 100_020;
             let bonus = 5 * rank;
             let score = cun_mod + bonus as f32;
-            b.section("Effects (Self)");
+            b.section(EffectSection::Self_);
             b.good("Stealing bonus", "+5");
             b.sub_plain_formula(
                 &crate::i18n::trf("Score at Rank {0}", &[&rank.to_string()]),

@@ -1,4 +1,4 @@
-//! Script-audited structured specifications for Wave 2 abilities (all 64 base Magic School spells):
+//! Script-audited structured specifications for abilities (all 64 base Magic School spells):
 //! - Creation (16), Primal (16), Entropy (16), Spirit (16)
 //!
 //! Every formula is audited directly from Dragon Age: Origins' compiled `.ncs` spell scripts (`spell_singletarget`,
@@ -9,7 +9,7 @@
 
 use paragon_types::constants::property::{ARMOR, ARMOR_PENETRATION, ATTACK, DEFENSE, LEVEL, SPELLPOWER};
 
-use super::{SpecBuilder, combo_name, sp_elem_damage};
+use super::{EffectSection, SpecBuilder, combo_name, sp_elem_damage};
 use crate::gui::detailed_stats::format::{format_num, property_name};
 use crate::gui::detailed_stats::props::{
     PROP_ATTACK_SPEED, PROP_COMBAT_HEALTH_REGEN, PROP_COMBAT_MANA_REGEN, PROP_DAMAGE_BONUS_COLD,
@@ -48,7 +48,7 @@ fn sp_weapon_buff(sp: f32, div: f32, min_val: f32, max_val: f32) -> (f32, String
     (val, formula)
 }
 
-/// Populates `b` if `b.ctx.ability` has a Wave 2 audited spell spec; returns `true` when handled.
+/// Populates `b` if `b.ctx.ability` has a audited spell spec; returns `true` when handled.
 pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
     let sp = b.ctx.spellpower();
     match b.ctx.ability {
@@ -82,20 +82,20 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Mass Rejuvenation (spell_singletarget 10207): Party +5 Mana/Stamina Regen (in & out of combat) for 15s
         10_207 => {
-            b.section("Effects (Party)");
-            b.prop(PROP_MANA_REGEN, 5.0);
-            b.prop(PROP_COMBAT_MANA_REGEN, 5.0);
-            b.duration(15.0);
+            b.section(EffectSection::Party);
+            b.prop(PROP_MANA_REGEN, b.ctx.probed_mod(PROP_MANA_REGEN, 5.0));
+            b.prop(PROP_COMBAT_MANA_REGEN, b.ctx.probed_mod(PROP_COMBAT_MANA_REGEN, 5.0));
+            b.duration(b.ctx.probed_mod_dur(PROP_MANA_REGEN, 15.0));
         }
         // Heroic Offense (spell_singletarget 10206): +(100 + Spellpower) * 0.1 Attack for 20s
         10_206 => {
             let atk = (100.0 + sp) * 0.1;
             b.prop_formula(ATTACK, atk, "(100 + Spellpower) x 0.1");
-            b.duration(20.0);
+            b.duration(b.ctx.probed_mod_dur(ATTACK, 20.0));
         }
         // Heroic Aura (spell_singletarget 10202): +30 Missile Deflection for 20s
         10_202 => {
-            b.prop(PROP_MISSILE_DEFLECTION, b.ctx.probed_mod(PROP_MISSILE_DEFLECTION, 30.0));
+            b.probed_prop(PROP_MISSILE_DEFLECTION, 30.0);
             b.duration(b.ctx.probed_mod_dur(PROP_MISSILE_DEFLECTION, 20.0));
         }
         // Heroic Defense (spell_singletarget 10203): +(100 + Spellpower) * 0.2 Defense, +(100 + Spellpower) * 0.1 Resistances, +5% Fatigue, 20s
@@ -109,14 +109,14 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 "(100 + Spellpower) x 0.1",
             );
             b.prop_formula(PROP_PHYSICAL_RESISTANCE, res, "(100 + Spellpower) x 0.1");
-            b.prop(PROP_FATIGUE, 5.0);
-            b.duration(20.0);
+            b.probed_prop(PROP_FATIGUE, 5.0);
+            b.duration(b.ctx.probed_mod_dur(DEFENSE, 20.0));
         }
         // Haste (spell_modal 10208): Self Combat Mana Regen; Party Movement Speed, Attack Speed, Attack (and Ranged Aim Speed in vanilla)
         10_208 => {
-            b.section("Effects (Self)");
-            b.prop(PROP_COMBAT_MANA_REGEN, b.ctx.probed_mod(PROP_COMBAT_MANA_REGEN, -3.0));
-            b.section("Effects (Party)");
+            b.section(EffectSection::Self_);
+            b.probed_prop(PROP_COMBAT_MANA_REGEN, -3.0);
+            b.section(EffectSection::Party);
             b.signed("Movement speed", b.ctx.probed_movement_pct(30.0), true, true);
             b.prop(PROP_ATTACK_SPEED, b.ctx.probed_mod(PROP_ATTACK_SPEED, -0.25));
             b.prop(ATTACK, b.ctx.probed_mod(ATTACK, -5.0));
@@ -131,10 +131,10 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Glyph of Paralysis (spell_singletarget 11001, trap 301): Paralyze 10s (Physical resist), 2.5m, 60s;
         // Paralysis Explosion (w/ Glyph of Repulsion): Automatic Paralyze 20s (area, hits allies), 7.5m
         11_001 => {
-            b.section("Effects (Enemies)");
+            b.section(EffectSection::Enemies);
             b.plain("Paralyze (Physical resistance check)", "10s");
             b.aoe_or("Radius", 2.5);
-            b.duration(60.0);
+            b.duration(b.ctx.probed_aoe_dur(60.0));
             b.blank_line();
             let cname = combo_name(b, COMBO_PARALYSIS_EXPLOSION, "Paralysis Explosion");
             b.note(&crate::i18n::trf("{0} (w/ Glyph of Repulsion)", &[&cname]));
@@ -144,20 +144,20 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Glyph of Warding (spell_aoe_duration 10601, aoe 230): Allies +30 Defense, +50 Mental Res, +30 Missile Deflection, 20s
         10_601 => {
-            b.section("Effects (Allies)");
-            b.prop(DEFENSE, 30.0);
-            b.prop(PROP_MENTAL_RESISTANCE, 50.0);
-            b.prop(PROP_MISSILE_DEFLECTION, 30.0);
+            b.section(EffectSection::Allies);
+            b.probed_prop(DEFENSE, 30.0);
+            b.probed_prop(PROP_MENTAL_RESISTANCE, 50.0);
+            b.probed_prop(PROP_MISSILE_DEFLECTION, 30.0);
             b.aoe_persistent(230, 2.5);
-            b.duration(20.0);
+            b.duration(b.ctx.probed_aoe_dur(20.0));
         }
         // Glyph of Repulsion (spell_aoe_duration 17000): Knockback enemies (Physical resist), 2.5m, 20s;
         // Paralysis Explosion (w/ Glyph of Paralysis): Automatic Paralyze 20s (area, hits allies), 7.5m
         17_000 => {
-            b.section("Effects (Enemies)");
+            b.section(EffectSection::Enemies);
             b.note("Knockback (Physical resistance check)");
             b.aoe_or("Radius", 2.5);
-            b.duration(20.0);
+            b.duration(b.ctx.probed_aoe_dur(20.0));
             b.blank_line();
             let cname = combo_name(b, COMBO_PARALYSIS_EXPLOSION, "Paralysis Explosion");
             b.note(&crate::i18n::trf("{0} (w/ Glyph of Paralysis)", &[&cname]));
@@ -167,12 +167,12 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Glyph of Neutralization (spell_aoe_duration 17028): Dispels magic, drains all Mana, blocks Mana Regen & Spells, 20s
         17_028 => {
-            b.section("Effects (Area)");
+            b.section(EffectSection::Area);
             b.note("Dispels magical effects");
             b.note("Drains all Mana and blocks Mana regen");
             b.good("Spells", "Immune");
             b.aoe_or("Radius", 2.5);
-            b.duration(20.0);
+            b.duration(b.ctx.probed_aoe_dur(20.0));
         }
         // Spell Wisp (spell_modal 11006): +(100 + Spellpower) * 0.05 Spellpower
         11_006 => {
@@ -194,10 +194,10 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             } else {
                 "30\n\nOver 20s (ticks every 1.5s)".to_owned()
             };
-            b.bad("Movement speed", "-50%");
+            b.movement_speed(-50.0);
             b.note("Knockdown (Physical resistance check)");
             b.aoe_persistent(203, 7.5);
-            b.duration(20.0);
+            b.duration(b.ctx.probed_aoe_dur(20.0));
             b.blank_line();
             let cname = combo_name(b, COMBO_GREASE_FIRE, "Grease Fire");
             b.note(&crate::i18n::trf("{0} (w/ Fire spells)", &[&cname]));
@@ -206,12 +206,12 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Spellbloom (spell_aoe_duration 11005, aoe 215): +3 Mana Regen (in & out of combat) to Mana users in 10m for 20s
         11_005 => {
-            b.section("Effects (Area)");
-            b.prop(PROP_MANA_REGEN, 3.0);
-            b.prop(PROP_COMBAT_MANA_REGEN, 3.0);
+            b.section(EffectSection::Area);
+            b.probed_prop(PROP_MANA_REGEN, 3.0);
+            b.probed_prop(PROP_COMBAT_MANA_REGEN, 3.0);
             b.sub_note("(Mana users only)");
             b.aoe_persistent(215, 10.0);
-            b.duration(20.0);
+            b.duration(b.ctx.probed_aoe_dur(20.0));
         }
         // Stinging Swarm (spell_stingingswarm 12008): (100 + Spellpower) Nature Damage over 10s (ticks every 1.5s);
         // jumps on death up to Max(1, Floor(Spellpower / 10)) times within 10m
@@ -260,7 +260,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             } else {
                 "Floor(Spellpower / 7.5)\nMin: 1\nMax: 10".to_owned()
             };
-            b.section("Effects (Party)");
+            b.section(EffectSection::Party);
             b.good_formula("Melee fire damage", format!("+{}", format_num(dmg)), &formula);
         }
         // Fireball (spell_aoe_instant 10003): (100 + Spellpower) * 0.3 Fire + Burn over 5s (ticks every 1.5s) + Knockdown, 7.5m
@@ -305,17 +305,20 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Earthquake (spell_aoe_duration 11116): -40% Movement Speed, Knockdown every 4.05s while moving
         // (Automatic vs. normal; Physical resistance check vs. lieutenant+), 10m, 20s
         11_116 => {
-            b.bad("Movement speed", "-40%");
+            b.movement_speed(-40.0);
             b.plain("Knockdown", "Every 4.05s");
             b.sub_note("(While moving)");
             b.sub_note("(Automatic vs. normal)");
             b.sub_note("(Physical resistance check vs. lieutenant+)");
             b.aoe_or("Radius", 10.0);
-            b.duration(20.0);
+            b.duration(b.ctx.probed_aoe_dur(20.0));
         }
         // Petrify (spell_singletarget 11124): Petrify 20s (Physical resistance check)
         11_124 => {
-            b.plain("Petrify (Physical resistance check)", "20s");
+            b.plain(
+                "Petrify (Physical resistance check)",
+                format!("{}s", format_num(b.ctx.probed_status_dur("Petrify", 20.0))),
+            );
             b.note("Target can be shattered");
         }
         // Winter's Grasp (spell_singletarget 13001): (100 + Spellpower) * 0.36 Cold + Freeze 2.5s (level-based chance)
@@ -331,29 +334,32 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 .and_then(|s| s.duration_secs);
             if let Some(dur) = petrify_dur {
                 b.plain("Freeze (Physical resistance check)", format!("{}s", format_num(dur)));
-                b.bad("Movement speed", "-20%");
+                b.movement_speed(-20.0);
                 b.sub_note("(If resisted)");
-                b.sub_duration(5.0);
+                b.sub_duration(b.ctx.probed_movement_dur(5.0));
                 b.note("Target can be shattered");
             } else {
                 b.plain_formula("Freeze", "2.5s", "Chance: Max(5%, 100% - Target Level x 5%)");
-                b.bad("Movement speed", "-20%");
+                b.movement_speed(-20.0);
                 b.sub_note("(If resisted)");
-                b.sub_duration(5.0);
+                b.sub_duration(b.ctx.probed_movement_dur(5.0));
             }
         }
         // Frost Weapons (spell_modal 11007): Party Melee +floor(clamp(Spellpower / 7.5, 1, 10)) Cold Damage
         11_007 => {
             let (dmg, formula) = sp_weapon_buff(sp, 7.5, 1.0, 10.0);
-            b.section("Effects (Party)");
+            b.section(EffectSection::Party);
             b.good_formula("Melee cold damage", format!("+{}", format_num(dmg)), &formula);
         }
         // Cone of Cold (spell_cone 13002): (100 + Spellpower) * 0.34 Cold + Freeze 8s (else -40% Move Speed), Cone 10m / 35°
         13_002 => {
             let (dmg, formula) = sp_elem_damage(b, 0.34, Some((PROP_DAMAGE_BONUS_COLD, "Cold")));
             b.plain_formula("Cold damage", format_num(dmg), &formula);
-            b.plain("Freeze (Physical resistance check)", "8s");
-            b.bad("Movement speed", "-40%");
+            b.plain(
+                "Freeze (Physical resistance check)",
+                format!("{}s", format_num(b.ctx.probed_status_dur("Petrify", 8.0))),
+            );
+            b.movement_speed(-40.0);
             b.sub_note("(If resisted)");
             b.note("Target can be shattered");
             b.aoe_or("Cone length", 10.0);
@@ -371,15 +377,15 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 format!("{} / 2s", format_num(tick)),
                 &format!("{formula}\n\nTicks every 2.05s"),
             );
-            b.bad("Movement speed", "-20%");
-            b.prop(PROP_FIRE_RESISTANCE, 50.0);
-            b.prop(DEFENSE, 10.0);
+            b.movement_speed(-20.0);
+            b.probed_prop(PROP_FIRE_RESISTANCE, 50.0);
+            b.probed_prop(DEFENSE, 10.0);
             b.note("Knockdown (Physical resistance check)");
             b.plain("Freeze (Physical resistance check)", "4s");
             b.sub_note("(On 3rd tick)");
             b.sub_note("(-50% movement speed vs. lieutenant+)");
             b.aoe_or("Radius", 10.0);
-            b.duration(30.0);
+            b.duration(b.ctx.probed_aoe_dur(30.0));
             b.blank_line();
             let storm_name = combo_name(b, COMBO_STORM_OF_THE_CENTURY, "Storm of the Century");
             b.note(&crate::i18n::trf("{0} (w/ Tempest + Spell Might)", &[&storm_name]));
@@ -494,32 +500,38 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // =====================================================================
         // Weakness (spell_singletarget 11106): -10 Attack, -10 Defense, -20% Move Speed (phys resist), 20s
         11_106 => {
-            b.prop(ATTACK, -10.0);
-            b.prop(DEFENSE, -10.0);
-            b.bad("Movement speed (Physical resistance check)", "-20%");
-            b.duration(20.0);
+            b.probed_prop(ATTACK, -10.0);
+            b.probed_prop(DEFENSE, -10.0);
+            b.movement_speed_tag("Physical resistance check", -20.0);
+            b.duration(b.ctx.probed_mod_dur(ATTACK, 20.0));
         }
         // Paralyze (spell_singletarget 11107): Paralyze 15s (phys resist; else -20% Move Speed)
         11_107 => {
-            b.plain("Paralyze (Physical resistance check)", "15s");
-            b.bad("Movement speed", "-20%");
+            b.plain(
+                "Paralyze (Physical resistance check)",
+                format!("{}s", format_num(b.ctx.probed_status_dur("Paralyze", 15.0))),
+            );
+            b.movement_speed(-20.0);
             b.sub_note("(If resisted)");
         }
         // Miasma (spell_modal + spell_aoe_duration 11122, aoe 216): Enemies -10 Attack, -10 Defense, -40% Move Speed (phys resist), 10m
         11_122 => {
-            b.section("Effects (Enemies)");
-            b.prop(ATTACK, -10.0);
-            b.prop(DEFENSE, -10.0);
-            b.bad("Movement speed (Physical resistance check)", "-40%");
+            b.section(EffectSection::Enemies);
+            b.probed_prop(ATTACK, -10.0);
+            b.probed_prop(DEFENSE, -10.0);
+            b.movement_speed_tag("Physical resistance check", -40.0);
             b.aoe_persistent(216, 10.0);
         }
         // Mass Paralysis (spell_aoe_instant 11110): Enemies Paralyze 10s (auto vs normal, phys resist vs lieutenant+; else -20% Move Speed), 8m
         11_110 => {
-            b.section("Effects (Enemies)");
-            b.plain("Paralyze", "10s");
+            b.section(EffectSection::Enemies);
+            b.plain(
+                "Paralyze",
+                format!("{}s", format_num(b.ctx.probed_status_dur("Paralyze", 10.0))),
+            );
             b.sub_note("(Automatic vs. normal)");
             b.sub_note("(Physical resistance check vs. lieutenant+)");
-            b.bad("Movement speed", "-20%");
+            b.movement_speed(-20.0);
             b.sub_note("(If resisted)");
             b.aoe_or("Radius", 8.0);
         }
@@ -532,8 +544,8 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 format!("-{}%", format_num(res)),
                 "-(100 + Spellpower) x 0.3",
             );
-            b.prop(PROP_MENTAL_RESISTANCE, -20.0);
-            b.duration(20.0);
+            b.probed_prop(PROP_MENTAL_RESISTANCE, -20.0);
+            b.duration(b.ctx.probed_mod_dur(PROP_MENTAL_RESISTANCE, 20.0));
             b.blank_line();
             let drain = combo_name(b, COMBO_IMPROVED_DRAIN, "Improved Drain");
             b.note(&crate::i18n::trf("{0} (w/ Drain Life or Mana Drain)", &[&drain]));
@@ -542,7 +554,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Affliction Hex (spell_singletarget + spell_aoe_duration 11111, aoe 223): Enemies -(100 + Spellpower) * 0.2 Elemental Res, 10m, 20s
         11_111 => {
             let res = (100.0 + sp) * 0.2;
-            b.section("Effects (Enemies)");
+            b.section(EffectSection::Enemies);
             b.bad_formula(
                 "Elemental resistances",
                 format!("-{}%", format_num(res)),
@@ -588,7 +600,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Sleep (spell_aoe_instant 11121): Enemies Sleep 12s (Mental resistance check), 10m
         11_121 => {
             let (dmg, formula) = sp_elem_damage(b, 1.0, Some((PROP_DAMAGE_BONUS_SPIRIT, "Spirit")));
-            b.section("Effects (Enemies)");
+            b.section(EffectSection::Enemies);
             b.plain("Sleep (Mental resistance check)", "12s");
             b.aoe_or("Radius", 10.0);
             b.blank_line();
@@ -602,7 +614,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Waking Nightmare (spell_aoe_instant 11109): Enemies attack each other 20s (Mental resist; auto on Sleeping), 5m
         11_109 => {
-            b.section("Effects (Enemies)");
+            b.section(EffectSection::Enemies);
             b.plain("Confusion (Mental resistance check)", "20s");
             b.sub_note("(Automatic vs. Sleeping)");
             b.aoe_or("Radius", 5.0);
@@ -615,7 +627,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             let (combo_dmg, combo_formula) = sp_elem_damage(b, 0.3, Some((PROP_DAMAGE_BONUS_SPIRIT, "Spirit")));
             let base_heal = (100.0 + sp) * 0.2;
             let combo_heal = (100.0 + sp) * 0.3;
-            b.section("Effects (Self)");
+            b.section(EffectSection::Self_);
             b.good_formula(
                 "Health",
                 format!("+{}", format_num(base_heal)),
@@ -628,7 +640,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 format!("+{}", format_num(combo_heal)),
                 "(100 + Spellpower) x 0.3",
             );
-            b.section("Effects (Target)");
+            b.section(EffectSection::Target);
             b.plain_formula("Spirit damage", format_num(dmg), &formula);
             b.blank_line();
             b.note(&crate::i18n::trf("{0} (vs. Vulnerability Hex)", &[&cname]));
@@ -636,7 +648,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Death Magic (spell_deathmagic 17002, aoe 221): Consumes nearby corpses (5m) every 2s to heal (100 + Spellpower) * 0.1 each
         17_002 => {
-            b.section("Effects (Self)");
+            b.section(EffectSection::Self_);
             let heal = (100.0 + sp) * 0.1;
             b.good_formula(
                 "Health per corpse",
@@ -707,7 +719,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             let cname = combo_name(b, COMBO_IMPROVED_DRAIN, "Improved Drain");
             let base_mana = (100.0 + sp) * 0.2;
             let combo_mana = (100.0 + sp) * 0.3;
-            b.section("Effects (Self)");
+            b.section(EffectSection::Self_);
             b.good_formula(
                 "Mana",
                 format!("+{}", format_num(base_mana)),
@@ -720,7 +732,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 format!("+{}", format_num(combo_mana)),
                 "(100 + Spellpower) x 0.3",
             );
-            b.section("Effects (Target)");
+            b.section(EffectSection::Target);
             b.plain_formula("Mana drain", format_num(base_mana), "(100 + Spellpower) x 0.2");
             b.blank_line();
             b.note(&crate::i18n::trf("{0} (vs. Vulnerability Hex)", &[&cname]));
@@ -730,7 +742,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         11_004 => {
             let default_mana = (100.0 + sp) * 0.4;
             let mana = b.ctx.probed_mana_stamina(false).unwrap_or(default_mana);
-            b.section("Effects (Enemies)");
+            b.section(EffectSection::Enemies);
             if mana < 0.0 {
                 b.bad_formula(
                     "Mana",
@@ -746,8 +758,8 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         17_001 => {
             let bonus = (100.0 + sp) * 0.1;
             b.prop_formula(SPELLPOWER, bonus, "(100 + Spellpower) x 0.1");
-            b.prop(PROP_MANA_REGEN, -4.0);
-            b.prop(PROP_COMBAT_MANA_REGEN, -4.0);
+            b.probed_prop(PROP_MANA_REGEN, -4.0);
+            b.probed_prop(PROP_COMBAT_MANA_REGEN, -4.0);
             b.blank_line();
             let reanim = combo_name(b, COMBO_ADVANCED_REANIMATION, "Advanced Reanimation");
             let storm = combo_name(b, COMBO_STORM_OF_THE_CENTURY, "Storm of the Century");
@@ -767,7 +779,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             } else {
                 "Mana x (0.5 + Spellpower x 0.01)".to_owned()
             };
-            b.section("Effects (Enemies)");
+            b.section(EffectSection::Enemies);
             b.note("Drains all Mana");
             b.plain_formula("Spirit damage per mana", format_num(per_mana), &formula);
             b.aoe_or("Radius", 10.0);
@@ -794,7 +806,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Death Syphon (spell_deathsyphon 10500, aoe 221): Consumes nearby corpses (5m) every 2s to restore (100 + Spellpower) * 0.08 Mana each
         10_500 => {
-            b.section("Effects (Self)");
+            b.section(EffectSection::Self_);
             let mana = (100.0 + sp) * 0.08;
             b.good_formula(
                 "Mana per corpse",
@@ -853,7 +865,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 format_num(armor_per_lvl)
             );
             let cname = combo_name(b, COMBO_ADVANCED_REANIMATION, "Advanced Reanimation");
-            b.section("Effects (Self)");
+            b.section(EffectSection::Self_);
             if b.ctx.is_modal_active(ABILITY_SPELL_MIGHT) {
                 b.note(&crate::i18n::trf("{0} (w/ Spell Might)", &[&cname]));
                 b.sub_good_formula("Skeleton level", format_num(might_lvl), "Max(1, Floor(Level x 0.9))");
@@ -872,9 +884,9 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Mind Blast (spell_aoe_instant 12006): Self Threat Cleared; Enemies Stun 3s (automatic) in 5m
         12_006 => {
-            b.section("Effects (Self)");
+            b.section(EffectSection::Self_);
             b.good("Threat", "Cleared");
-            b.section("Effects (Enemies)");
+            b.section(EffectSection::Enemies);
             b.plain("Stun", "3s");
             b.sub_note("(Automatic)");
             b.aoe_or("Radius", 5.0);
@@ -896,7 +908,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Telekinetic Weapons (spell_modal 10209): Party Melee +floor(clamp(Spellpower / 7, 1, 12.5)) Armor Penetration
         10_209 => {
             let (ap, formula) = sp_weapon_buff(sp, 7.0, 1.0, 12.5);
-            b.section("Effects (Party)");
+            b.section(EffectSection::Party);
             b.good_formula(
                 &property_name(b.ctx.tables, ARMOR_PENETRATION),
                 format!("+{}", format_num(ap)),

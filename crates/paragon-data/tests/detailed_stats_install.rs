@@ -1768,12 +1768,58 @@ fn real_install_probes_modal_abilities_and_shield_expertise_synergy() {
         pulv.contains("Effects (Self)") && pulv.contains("+8") && pulv.contains("+3") && pulv.contains("-10"),
         "Pulverizing Blows must reflect Slam (+3 dmg) and Quake (+3 armor pen) synergies: {pulv}"
     );
+    // Also verify Stone Aura with Inner Reserves (300401) + Renewed Assault (300402):
+    // Self gets -50 Defense / -10 Combat Stamina Regen, Party gets +10 Defense / +4 Combat Stamina Regen (never -50/-10!),
+    // and Enemies get +5 Attack / +5 Defense (green) and -25% Movement speed (red).
+    {
+        let mut g = paragon_core::game::Game::bare(&mut world);
+        g.tables = &data;
+        for abi in [300_401, 300_402] {
+            paragon_core::game::abilities::giving::add_ability(
+                &mut g,
+                hero,
+                abi,
+                None,
+                paragon_core::game::abilities::giving::Acquisition::FromSave,
+            );
+        }
+    }
     let stone_aura = render_parchment(&mut world, &mut scripts, 300_400);
-    let sa_self = stone_aura.find("Effects (Self)");
-    let sa_party = stone_aura.find("Effects (Party)");
+    let sa_self_pos = stone_aura.find("Effects (Self)");
+    let sa_party_pos = stone_aura.find("Effects (Party)");
+    let sa_enemies_pos = stone_aura.find("Effects (Enemies)");
     assert!(
-        sa_self.is_some() && sa_party.is_some() && sa_self < sa_party,
-        "Stone Aura must order Effects (Self) before Effects (Party): {stone_aura}"
+        sa_self_pos.is_some()
+            && sa_party_pos.is_some()
+            && sa_enemies_pos.is_some()
+            && sa_self_pos < sa_party_pos
+            && sa_party_pos < sa_enemies_pos,
+        "Stone Aura must order Self -> Party -> Enemies: {stone_aura}"
+    );
+    let sa_party_slice = &stone_aura[sa_party_pos.unwrap()..sa_enemies_pos.unwrap()];
+    assert!(
+        sa_party_slice.contains("Defense\t<font color='#1E6B24'>+10</font>")
+            && sa_party_slice.contains("Combat stamina regen\t<font color='#1E6B24'>+4</font>")
+            && !sa_party_slice.contains("-50")
+            && !sa_party_slice.contains("-10"),
+        "Stone Aura Effects (Party) must show positive +10 Defense and +4 Combat stamina regen, never Shale's -50/-10 penalties: {sa_party_slice}"
+    );
+    let sa_enemies_slice = &stone_aura[sa_enemies_pos.unwrap()..];
+    assert!(
+        sa_enemies_slice.contains("Attack\t<font color='#1E6B24'>+5</font>")
+            && sa_enemies_slice.contains("Defense\t<font color='#1E6B24'>+5</font>")
+            && sa_enemies_slice.contains("Movement speed\t<font color='#990000'>-25%</font>"),
+        "Stone Aura Effects (Enemies) must show +5 Attack/Defense (green) and -25% Movement speed (red): {sa_enemies_slice}"
+    );
+    let renewed = render_parchment(&mut world, &mut scripts, 300_402);
+    let (_, ra_enemies) = renewed
+        .split_once("Effects (Enemies)")
+        .expect("Renewed Assault must include Effects (Enemies)");
+    assert!(
+        ra_enemies.contains("Attack\t<font color='#1E6B24'>+5</font>")
+            && ra_enemies.contains("Defense\t<font color='#1E6B24'>+5</font>")
+            && ra_enemies.contains("Movement speed\t<font color='#990000'>-25%</font>"),
+        "Renewed Assault must probe enemy +5 Attack/Defense (green) and -25% Movement speed (red): {ra_enemies}"
     );
     let fire_bomb = render_parchment(&mut world, &mut scripts, 200_121);
     assert!(

@@ -1,4 +1,4 @@
-//! Script-audited structured specifications for Wave 1 abilities:
+//! Script-audited structured specifications for abilities:
 //! - Two-Handed (12), Dual Weapon (12), Weapon & Shield (12), Archery (12)
 //! - Warrior (8), Rogue core (8), Mage base (4), Champion (4)
 
@@ -6,7 +6,7 @@ use paragon_types::constants::property::{
     ARMOR, ARMOR_PENETRATION, ATTACK, DEFENSE, LEVEL, MELEE_CRIT_CHANCE, RANGED_CRIT_CHANCE, STRENGTH,
 };
 
-use super::SpecBuilder;
+use super::{EffectSection, SpecBuilder};
 use crate::gui::detailed_stats::format::format_num;
 use crate::gui::detailed_stats::probe::DamageHand;
 use crate::gui::detailed_stats::props::{
@@ -14,7 +14,7 @@ use crate::gui::detailed_stats::props::{
     PROP_STAMINA_REGEN,
 };
 
-/// Populates `b` if `b.ctx.ability` has a Wave 1 audited spec; returns `true` when handled.
+/// Populates `b` if `b.ctx.ability` has a audited spec; returns `true` when handled.
 pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
     match b.ctx.ability {
         // =====================================================================
@@ -69,7 +69,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Shattering Blows (rules_core 3001): +0.5 * Strength bonus damage vs Constructs with Two-Handed weapon
         3001 => {
-            b.section("Effects (Target)");
+            b.section(EffectSection::Target);
             let str_bonus = (b.ctx.prop_total(STRENGTH) - 10.0).max(0.0) * 0.5;
             if str_bonus >= 0.5 {
                 b.good_formula(
@@ -85,7 +85,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Stunning Blows (rules_core 3000): 50% chance on Two-Handed crit to Stun for 1.5–4s
         3000 => {
-            b.section("Effects (Target)");
+            b.section(EffectSection::Target);
             b.plain("Stun chance", "50%");
             b.sub_note("(On critical hit)");
             b.sub_note("(Two-handed)");
@@ -108,7 +108,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Destroyer (rules_core 3032): -5 Armor for 3s on Two-Handed critical hit (non-stacking)
         3032 => {
-            b.section("Effects (Target)");
+            b.section(EffectSection::Target);
             b.prop(ARMOR, -5.0);
             b.sub_note("(On critical hit)");
             b.sub_note("(Two-handed)");
@@ -138,12 +138,12 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Dual-Weapon Expert (passive_abilities 5201 + rules_core 0x1e766 / itemprps 10002 Vicious bleed)
         5 => {
-            b.section("Effects (Self)");
+            b.section(EffectSection::Self_);
             b.passive_gda();
             let tier = (b.ctx.prop_total(LEVEL).max(1.0) / 5.0).floor();
             let bleed_dmg = 7.0 + 5.0 * tier;
             let bleed_dur = 9.0 + 2.0 * tier;
-            b.section("Effects (Target)");
+            b.section(EffectSection::Target);
             b.plain_formula(
                 "Bleed damage",
                 format_num(bleed_dmg),
@@ -450,7 +450,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.plain("Immobilize", format!("{}s", format_num(dur)));
             b.sub_note("(Automatic vs. normal)");
             b.sub_note("(Physical resistance check vs. lieutenant+)");
-            b.bad("Movement speed", "-50%");
+            b.movement_speed(-50.0);
             b.sub_note("(If resisted)");
             b.sub_duration(dur);
         }
@@ -475,7 +475,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // - Target: +5/+20 Attack, 2x maximized critical hit, plus level-difference bonus (vanilla XOR 2 vs. modded
         //   squared scaling / lower-level non-boss instant kill, detected live by probing `talent_arrow_slaying.ncs`).
         802 => {
-            b.section("Effects (Self)");
+            b.section(EffectSection::Self_);
             let stam_regen = b.ctx.probed_mod(PROP_STAMINA_REGEN, -1.0);
             if stam_regen.abs() >= 0.005 {
                 b.prop(PROP_STAMINA_REGEN, stam_regen);
@@ -486,7 +486,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 b.prop(PROP_COMBAT_STAMINA_REGEN, combat_regen);
                 b.sub_duration(b.ctx.probed_mod_dur(PROP_COMBAT_STAMINA_REGEN, 10.0));
             }
-            b.section("Effects (Target)");
+            b.section(EffectSection::Target);
             b.prop(ATTACK, if b.ctx.has_ability(35) { 20.0 } else { 5.0 });
             if let Some(dmg) = b.ctx.probed_damage(0) {
                 b.plain_formula("Physical damage", format_num(dmg), "2x maximized critical hit");
@@ -538,7 +538,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Scattershot (talent_scattershot 800): guaranteed hit + automatic Stun 2s, primary + up to 10 nearby in 15m
         800 => {
-            b.section("Effects (Enemies)");
+            b.section(EffectSection::Enemies);
             b.weapon_hit(None, b.ctx.probed_damage(0));
             b.sub_note("(Automatic)");
             b.plain("Stun", format!("{}s", format_num(b.ctx.probed_status_dur("Stun", 2.0))));
@@ -595,7 +595,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Disengage (talent_aoe_instant 3016): Threat -100 in 10m radius
         3016 => {
-            b.section("Effects (Self)");
+            b.section(EffectSection::Self_);
             let threat = b.ctx.probed.and_then(|p| p.threat_flat).unwrap_or(-100.0);
             b.signed("Threat", threat, false, false);
             b.aoe();
@@ -712,12 +712,12 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Rally (talent_modal 3038): Self -2 Combat Stamina Regen; Party +10 Defense (+10 Attack w/ Motivate)
         3038 => {
-            b.section("Effects (Self)");
+            b.section(EffectSection::Self_);
             b.prop(
                 PROP_COMBAT_STAMINA_REGEN,
                 b.ctx.probed_mod(PROP_COMBAT_STAMINA_REGEN, -2.0),
             );
-            b.section("Effects (Party)");
+            b.section(EffectSection::Party);
             b.prop(DEFENSE, b.ctx.probed_mod(DEFENSE, 10.0));
             if b.ctx.has_ability(42) {
                 b.prop(ATTACK, b.ctx.probed_mod(ATTACK, 10.0));

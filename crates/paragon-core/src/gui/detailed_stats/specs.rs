@@ -10,13 +10,13 @@
 //! dynamically from the current `World`, `Data`, and sandbox probe. Abilities without a spec automatically fall back to
 //! the generic sandbox prober.
 
-mod wave1;
-mod wave2_spells;
-mod wave3_specializations;
-mod wave4_skills;
-mod wave5_awakening;
-mod wave6_shale;
-mod wave7_dlc_and_items;
+mod awakening;
+mod dlc;
+mod items;
+mod skills;
+mod specializations;
+mod spells;
+mod talents;
 
 use paragon_types::constants::property::SPELLPOWER;
 
@@ -225,20 +225,31 @@ impl<'a> EvalContext<'a> {
         self.probed.and_then(|p| p.damages.get(idx)).map(|d| d.amount)
     }
 
+    fn find_probed_mod(
+        &self,
+        target: Option<super::probe::ProbeTarget>,
+        prop: i32,
+    ) -> Option<&super::probe::ProbedModifier> {
+        let p = self.probed?;
+        match target {
+            Some(t) => p.modifiers.iter().find(|m| m.target == t && m.property == prop),
+            None => p.modifiers.iter().find(|m| m.property == prop),
+        }
+    }
+
     /// Returns the live probed property modifier amount for `prop`, or `None` when not present (or unprobed).
     pub(crate) fn probed_mod_opt(&self, prop: i32) -> Option<f32> {
-        self.probed
-            .and_then(|p| p.modifiers.iter().find(|m| m.property == prop))
-            .map(|m| m.amount)
+        self.find_probed_mod(None, prop).map(|m| m.amount)
     }
 
     /// Returns the live probed modifier for `prop` when probed (returning `None` if the active script did NOT apply
     /// `prop`, e.g. when a mod removes Haste's Ranged Aim Speed penalty), falling back to `Some(unprobed_default)`
     /// only when no script probe ran.
     pub(crate) fn probed_mod_or_unprobed(&self, prop: i32, unprobed_default: f32) -> Option<f32> {
-        match self.probed {
-            Some(p) => p.modifiers.iter().find(|m| m.property == prop).map(|m| m.amount),
-            None => Some(unprobed_default),
+        if self.probed.is_some() {
+            self.probed_mod_opt(prop)
+        } else {
+            Some(unprobed_default)
         }
     }
 
@@ -249,8 +260,7 @@ impl<'a> EvalContext<'a> {
 
     /// Returns the live probed modifier duration for `prop` (falling back to `default`).
     pub(crate) fn probed_mod_dur(&self, prop: i32, default: f32) -> f32 {
-        self.probed
-            .and_then(|p| p.modifiers.iter().find(|m| m.property == prop))
+        self.find_probed_mod(None, prop)
             .and_then(|m| m.duration_secs)
             .unwrap_or(default)
     }
@@ -263,14 +273,52 @@ impl<'a> EvalContext<'a> {
             .unwrap_or(default)
     }
 
+    /// Returns the live probed AoE duration in seconds (falling back to `default`).
+    pub(crate) fn probed_aoe_dur(&self, default: f32) -> f32 {
+        self.probed.and_then(|p| p.aoe_duration_secs).unwrap_or(default)
+    }
+
     /// Returns the live probed movement speed `(pct, duration_secs)` when present.
     pub(crate) fn probed_movement(&self) -> Option<(f32, Option<f32>)> {
         self.probed.and_then(|p| p.movement_pct)
     }
 
+    fn probed_movement_pct_opt(&self, target: Option<super::probe::ProbeTarget>) -> Option<f32> {
+        let p = self.probed?;
+        match target {
+            Some(t) => p
+                .movement_pcts
+                .iter()
+                .find(|m| m.target == t)
+                .map(|m| m.pct)
+                .or_else(|| {
+                    p.movement_pcts
+                        .is_empty()
+                        .then(|| p.movement_pct.map(|(pct, _)| pct))
+                        .flatten()
+                }),
+            None => p.movement_pct.map(|(pct, _)| pct),
+        }
+    }
+
     /// Returns the live probed movement speed percentage delta (falling back to `default`).
     pub(crate) fn probed_movement_pct(&self, default: f32) -> f32 {
-        self.probed_movement().map_or(default, |(pct, _)| pct)
+        self.probed_movement_pct_opt(None).unwrap_or(default)
+    }
+
+    /// Returns the live probed movement speed duration in seconds (falling back to `default`).
+    pub(crate) fn probed_movement_dur(&self, default: f32) -> f32 {
+        self.probed_movement().and_then(|(_, dur)| dur).unwrap_or(default)
+    }
+
+    /// Returns the live probed flat threat change (falling back to `default`).
+    pub(crate) fn probed_threat(&self, default: f32) -> f32 {
+        self.probed.and_then(|p| p.threat_flat).unwrap_or(default)
+    }
+
+    /// Returns the live probed direct heal amount (falling back to `default`).
+    pub(crate) fn probed_heal(&self, default: f32) -> f32 {
+        self.probed.and_then(|p| p.heals.first().copied()).unwrap_or(default)
     }
 
     /// Returns the live probed mana/stamina delta matching `on_self`, if any.
@@ -286,12 +334,84 @@ impl<'a> EvalContext<'a> {
     }
 }
 
+/// Canonical `Effects (...)` section scope for a structured ability spec.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EffectSection {
+    Self_,
+    Ally,
+    Allies,
+    FallenAllies,
+    Party,
+    Target,
+    Enemies,
+    OtherEnemies,
+    Area,
+}
+
+impl EffectSection {
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Self_ => "Effects (Self)",
+            Self::Ally => "Effects (Ally)",
+            Self::Allies => "Effects (Allies)",
+            Self::FallenAllies => "Effects (Fallen Allies)",
+            Self::Party => "Effects (Party)",
+            Self::Target => "Effects (Target)",
+            Self::Enemies => "Effects (Enemies)",
+            Self::OtherEnemies => "Effects (Other Enemies)",
+            Self::Area => "Effects (Area)",
+        }
+    }
+
+    /// Maps this section to its [`ProbeTarget`] for probed lookups. [`Self::Area`] returns `None` because area
+    /// effects can target allies, enemies, or both (e.g. Spellbloom vs. Grease).
+    fn probe_target(self) -> Option<super::probe::ProbeTarget> {
+        use super::probe::ProbeTarget;
+        match self {
+            Self::Self_ => Some(ProbeTarget::Self_),
+            Self::Ally | Self::Allies | Self::FallenAllies | Self::Party => Some(ProbeTarget::Ally),
+            Self::Target | Self::Enemies | Self::OtherEnemies => Some(ProbeTarget::Enemy),
+            Self::Area => None,
+        }
+    }
+
+    fn is_hostile(self) -> bool {
+        matches!(self, Self::Target | Self::Enemies | Self::OtherEnemies | Self::Area)
+    }
+
+    fn matches_scope(self, filter: EffectScopeFilter) -> bool {
+        match filter {
+            EffectScopeFilter::All => true,
+            EffectScopeFilter::StatusCaster => matches!(self, Self::Self_ | Self::Party | Self::Allies),
+            EffectScopeFilter::StatusAlly => matches!(
+                self,
+                Self::Ally | Self::Allies | Self::FallenAllies | Self::Party | Self::Target | Self::Area
+            ),
+            EffectScopeFilter::StatusHostile => self.is_hostile(),
+        }
+    }
+
+    /// Canonical display order: closest to self first, furthest from self last.
+    fn rank(self) -> u8 {
+        match self {
+            Self::Self_ => 1,
+            Self::Ally => 2,
+            Self::Allies => 3,
+            Self::FallenAllies => 4,
+            Self::Party => 5,
+            Self::Target => 6,
+            Self::Enemies | Self::OtherEnemies => 7,
+            Self::Area => 8,
+        }
+    }
+}
+
 /// Ergonomic row builder for structured `Effects` sections, reusing `format_section_html` for exact decimal alignment,
 /// color coding, and theme consistency.
 pub(crate) struct SpecBuilder<'a> {
     pub(crate) ctx: &'a EvalContext<'a>,
-    sections: Vec<(String, Vec<(String, String, String)>)>,
-    current_title: String,
+    sections: Vec<(EffectSection, Vec<(String, String, String)>)>,
+    current_section: EffectSection,
     rows: Vec<(String, String, String)>,
 }
 
@@ -313,21 +433,20 @@ impl<'a> SpecBuilder<'a> {
         Self {
             ctx,
             sections: Vec::new(),
-            current_title: default_section_title(ctx.tables, ctx.ability).to_owned(),
+            current_section: default_section(ctx.tables, ctx.ability),
             rows: Vec::new(),
         }
     }
 
-    /// Starts a titled effects section (e.g. `"Effects (Self)"`, `"Effects (Party)"`, `"Effects (Allies)"`,
-    /// `"Effects (Target)"`, `"Effects (Enemies)"`). If the current section is empty, renames it in place; otherwise
-    /// flushes it and starts a new titled section underneath.
-    pub(crate) fn section(&mut self, title: impl Into<String>) {
+    /// Starts a scoped effects section. If the current section is empty, switches it in place; otherwise flushes it
+    /// and starts a new section underneath.
+    pub(crate) fn section(&mut self, section: EffectSection) {
         if self.rows.is_empty() {
-            self.current_title = title.into();
+            self.current_section = section;
         } else {
             let flushed = std::mem::take(&mut self.rows);
-            let old_title = std::mem::replace(&mut self.current_title, title.into());
-            self.sections.push((old_title, flushed));
+            let old = std::mem::replace(&mut self.current_section, section);
+            self.sections.push((old, flushed));
         }
     }
 
@@ -449,6 +568,24 @@ impl<'a> SpecBuilder<'a> {
         self.push_prop(true, prop_id, delta, None, None);
     }
 
+    fn push_probed_prop(&mut self, indent: bool, prop_id: i32, default: f32) {
+        let amount = self
+            .ctx
+            .find_probed_mod(self.current_section.probe_target(), prop_id)
+            .map_or(default, |m| m.amount);
+        self.push_prop(indent, prop_id, amount, None, None);
+    }
+
+    /// Emits `prop_id` using the live probed modifier amount for the current section (falling back to `default`).
+    pub(crate) fn probed_prop(&mut self, prop_id: i32, default: f32) {
+        self.push_probed_prop(false, prop_id, default);
+    }
+
+    /// Indented `probed_prop` for passive upgrade / synergy rows.
+    pub(crate) fn sub_probed_prop(&mut self, prop_id: i32, default: f32) {
+        self.push_probed_prop(true, prop_id, default);
+    }
+
     pub(crate) fn prop_formula(&mut self, prop_id: i32, delta: f32, formula: &str) {
         self.push_prop(false, prop_id, delta, None, Some(formula));
     }
@@ -466,7 +603,7 @@ impl<'a> SpecBuilder<'a> {
         };
         for m in &probed.modifiers {
             if let Some(want_self) = on_self
-                && m.on_self != want_self
+                && m.on_self() != want_self
             {
                 continue;
             }
@@ -653,17 +790,44 @@ impl<'a> SpecBuilder<'a> {
         }
     }
 
-    /// Appends a signed integer/float delta formatted cleanly with `+`/`-` and green/red color.
-    pub(crate) fn signed(&mut self, label: &str, delta: f32, percent: bool, positive_is_good: bool) {
+    fn push_signed(&mut self, indent: bool, label: &str, delta: f32, percent: bool, positive_is_good: bool) {
         let sign = if delta >= 0.0 { "+" } else { "-" };
         let pct = if percent { "%" } else { "" };
         let val = format!("{sign}{}{pct}", format_num(delta.abs()));
         let good = if positive_is_good { delta >= 0.0 } else { delta <= 0.0 };
-        if good {
-            self.good(label, val);
-        } else {
-            self.bad(label, val);
-        }
+        self.push_row(indent, Some(good), label, val, None);
+    }
+
+    /// Appends a signed integer/float delta formatted cleanly with `+`/`-` and green/red color.
+    pub(crate) fn signed(&mut self, label: &str, delta: f32, percent: bool, positive_is_good: bool) {
+        self.push_signed(false, label, delta, percent, positive_is_good);
+    }
+
+    fn push_movement_speed(&mut self, indent: bool, tag: Option<&str>, default: f32) {
+        let pct = self
+            .ctx
+            .probed_movement_pct_opt(self.current_section.probe_target())
+            .unwrap_or(default);
+        let label = match tag {
+            Some(t) => std::borrow::Cow::Owned(format!("Movement speed ({t})")),
+            None => std::borrow::Cow::Borrowed("Movement speed"),
+        };
+        self.push_signed(indent, &label, pct, true, true);
+    }
+
+    /// Emits `Movement speed` using the live probed movement-rate percentage for the current section.
+    pub(crate) fn movement_speed(&mut self, default: f32) {
+        self.push_movement_speed(false, None, default);
+    }
+
+    /// Emits `Movement speed (<tag>)` (e.g. `"Physical resistance check"`) using the live probe.
+    pub(crate) fn movement_speed_tag(&mut self, tag: &str, default: f32) {
+        self.push_movement_speed(false, Some(tag), default);
+    }
+
+    /// Indented `Movement speed` using the live probe for the current section (falling back to `default`).
+    pub(crate) fn sub_movement_speed(&mut self, default: f32) {
+        self.push_movement_speed(true, None, default);
     }
 
     /// Appends a skill-group header (`AbilityName`) for passive synergies on active/modal skills.
@@ -675,8 +839,7 @@ impl<'a> SpecBuilder<'a> {
     fn finish(mut self, filter: EffectScopeFilter) -> String {
         if !self.rows.is_empty() {
             let rows = std::mem::take(&mut self.rows);
-            let title = std::mem::take(&mut self.current_title);
-            self.sections.push((title, rows));
+            self.sections.push((self.current_section, rows));
         }
         // Automatically surface `abi_base.gda` `threat_impact` (`rules_core.ncs`: `threat_impact * 10` generated on
         // the caster upon hostile impact) under `Effects (Self)` on full talent/quickbar tooltips (not status icons).
@@ -691,10 +854,7 @@ impl<'a> SpecBuilder<'a> {
                     let trimmed = lbl.trim_start();
                     trimmed.starts_with("Threat") || trimmed.starts_with(threat_lbl_text.as_ref())
                 });
-            let has_hostile = self
-                .sections
-                .iter()
-                .any(|(t, _)| matches!(t.as_str(), "Effects (Target)" | "Effects (Enemies)" | "Effects (Area)"));
+            let has_hostile = self.sections.iter().any(|(sec, _)| sec.is_hostile());
             if !has_threat && has_hostile {
                 let threat = threat_impact * 10.0;
                 let sign = if threat >= 0.0 { "+" } else { "-" };
@@ -702,7 +862,7 @@ impl<'a> SpecBuilder<'a> {
                 let good = threat <= 0.0;
                 let lbl = format_row_label(&threat_lbl_text, None, self.ctx.theme);
                 let html = colored_delta(&escape_html(&val), good, self.ctx.theme);
-                if let Some((_, self_rows)) = self.sections.iter_mut().find(|(t, _)| t == "Effects (Self)") {
+                if let Some((_, self_rows)) = self.sections.iter_mut().find(|(sec, _)| *sec == EffectSection::Self_) {
                     let mut insert_at = self_rows
                         .windows(2)
                         .position(|w| !w[0].0.starts_with("  ") && w[0].2.is_empty() && w[1].0.starts_with("  "))
@@ -712,8 +872,7 @@ impl<'a> SpecBuilder<'a> {
                     }
                     self_rows.insert(insert_at, (lbl, html, val));
                 } else {
-                    self.sections
-                        .push(("Effects (Self)".to_owned(), vec![(lbl, html, val)]));
+                    self.sections.push((EffectSection::Self_, vec![(lbl, html, val)]));
                 }
             }
         }
@@ -721,7 +880,7 @@ impl<'a> SpecBuilder<'a> {
             let filtered: Vec<_> = self
                 .sections
                 .iter()
-                .filter(|(title, _)| section_matches_scope(title, filter))
+                .filter(|(sec, _)| sec.matches_scope(filter))
                 .cloned()
                 .collect();
             if !filtered.is_empty() {
@@ -730,43 +889,23 @@ impl<'a> SpecBuilder<'a> {
         }
         // Order multiple Effects sections consistently from closest to self to furthest from self,
         // and share one column alignment across all sections so values line up vertically.
-        self.sections.sort_by_key(|(title, _)| section_scope_rank(title));
-        format_sections_html(&self.sections, self.ctx.theme)
+        self.sections.sort_by_key(|(sec, _)| sec.rank());
+        let titled: Vec<(String, Vec<(String, String, String)>)> = self
+            .sections
+            .into_iter()
+            .map(|(sec, rows)| (sec.title().to_owned(), rows))
+            .collect();
+        format_sections_html(&titled, self.ctx.theme)
     }
 }
 
-fn section_matches_scope(title: &str, filter: EffectScopeFilter) -> bool {
-    match filter {
-        EffectScopeFilter::All => true,
-        EffectScopeFilter::StatusCaster => matches!(
-            title,
-            "Effects" | "Effects (Self)" | "Effects (Party)" | "Effects (Allies)"
-        ),
-        EffectScopeFilter::StatusAlly => matches!(
-            title,
-            "Effects"
-                | "Effects (Ally)"
-                | "Effects (Allies)"
-                | "Effects (Fallen Allies)"
-                | "Effects (Party)"
-                | "Effects (Target)"
-                | "Effects (Area)"
-        ),
-        EffectScopeFilter::StatusHostile => matches!(
-            title,
-            "Effects" | "Effects (Target)" | "Effects (Enemies)" | "Effects (Other Enemies)" | "Effects (Area)"
-        ),
-    }
-}
-
-/// Infers the default scoped `Effects (...)` header from `abi_base.gda` (`UseType`, `TargetType`, `AOE_Type`,
-/// `AOE_Idx`) so single-section abilities consistently display `Effects (Self)`, `Effects (Ally)`, `Effects (Target)`,
-/// `Effects (Enemies)`, or `Effects (Area)` without requiring per-ability boilerplate.
-pub(crate) fn default_section_title(tables: &dyn Data, ability: i32) -> &'static str {
+/// Infers the default [`EffectSection`] from `abi_base.gda` (`UseType`, `TargetType`, `AOE_Type`, `AOE_Idx`) so
+/// single-section abilities consistently display their target scope without per-ability boilerplate.
+fn default_section(tables: &dyn Data, ability: i32) -> EffectSection {
     let use_type = abi_base::use_type(tables, ability).unwrap_or(0);
     let target_type = abi_base::target_type(tables, ability).unwrap_or(0);
     if use_type == USE_TYPE_PASSIVE || target_type == 0 {
-        return "Effects (Self)";
+        return EffectSection::Self_;
     }
     let is_aoe = abi_base::aoe_type(tables, ability).is_some_and(|t| t > 0) || abi_base::aoe_idx(tables, ability) > 0;
     let self_bit = target_type & TARGET_SELF != 0;
@@ -775,36 +914,33 @@ pub(crate) fn default_section_title(tables: &dyn Data, ability: i32) -> &'static
     let ground = target_type & TARGET_GROUND != 0;
 
     if self_bit && !friendly && !hostile && !ground {
-        if is_aoe { "Effects (Enemies)" } else { "Effects (Self)" }
+        if is_aoe {
+            EffectSection::Enemies
+        } else {
+            EffectSection::Self_
+        }
     } else if friendly && !hostile && !ground {
-        if is_aoe { "Effects (Allies)" } else { "Effects (Ally)" }
+        if is_aoe {
+            EffectSection::Allies
+        } else {
+            EffectSection::Ally
+        }
     } else if ground {
-        "Effects (Area)"
+        EffectSection::Area
     } else if hostile {
         if is_aoe {
-            "Effects (Enemies)"
+            EffectSection::Enemies
         } else {
-            "Effects (Target)"
+            EffectSection::Target
         }
     } else {
-        "Effects (Self)"
+        EffectSection::Self_
     }
 }
 
-/// Canonical display order for `Effects (...)` sections: closest to self first, furthest from self last.
-fn section_scope_rank(title: &str) -> u8 {
-    match title {
-        "Effects" => 0,
-        "Effects (Self)" => 1,
-        "Effects (Ally)" => 2,
-        "Effects (Allies)" => 3,
-        "Effects (Fallen Allies)" => 4,
-        "Effects (Party)" => 5,
-        "Effects (Target)" => 6,
-        "Effects (Enemies)" | "Effects (Other Enemies)" => 7,
-        "Effects (Area)" => 8,
-        _ => 9,
-    }
+/// Returns the default scoped `Effects (...)` header title inferred from `abi_base.gda`.
+pub(crate) fn default_section_title(tables: &dyn Data, ability: i32) -> &'static str {
+    default_section(tables, ability).title()
 }
 
 /// Returns a structured Flash-HTML `Effects` section for audited vanilla abilities, or `None` for abilities without a
@@ -858,13 +994,13 @@ pub(crate) fn format_ability_spec_html_scoped(
         theme,
     };
     let mut builder = SpecBuilder::new(&ctx);
-    if wave1::build(&mut builder)
-        || wave2_spells::build(&mut builder)
-        || wave3_specializations::build(&mut builder)
-        || wave4_skills::build(&mut builder)
-        || wave5_awakening::build(&mut builder)
-        || wave6_shale::build(&mut builder)
-        || wave7_dlc_and_items::build(&mut builder)
+    if talents::build(&mut builder)
+        || spells::build(&mut builder)
+        || specializations::build(&mut builder)
+        || skills::build(&mut builder)
+        || items::build(&mut builder)
+        || awakening::build(&mut builder)
+        || dlc::build(&mut builder)
     {
         Some(builder.finish(filter))
     } else {

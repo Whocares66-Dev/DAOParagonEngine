@@ -1520,16 +1520,13 @@ fn detailed_stats_specs_comply_with_style_guide() {
     // Automated enforcement of `dev/DETAILED_STATS.md` across all spec source files so future edits cannot silently
     // reintroduce forbidden abbreviations, `(Within Xm)` prose, section ordering errors, or non-canonical terminology.
     let spec_files: &[(&str, &str)] = &[
-        ("wave1.rs", include_str!("specs/wave1.rs")),
-        ("wave2_spells.rs", include_str!("specs/wave2_spells.rs")),
-        (
-            "wave3_specializations.rs",
-            include_str!("specs/wave3_specializations.rs"),
-        ),
-        ("wave4_skills.rs", include_str!("specs/wave4_skills.rs")),
-        ("wave5_awakening.rs", include_str!("specs/wave5_awakening.rs")),
-        ("wave6_shale.rs", include_str!("specs/wave6_shale.rs")),
-        ("wave7_dlc_and_items.rs", include_str!("specs/wave7_dlc_and_items.rs")),
+        ("talents.rs", include_str!("specs/talents.rs")),
+        ("spells.rs", include_str!("specs/spells.rs")),
+        ("specializations.rs", include_str!("specs/specializations.rs")),
+        ("skills.rs", include_str!("specs/skills.rs")),
+        ("items.rs", include_str!("specs/items.rs")),
+        ("awakening.rs", include_str!("specs/awakening.rs")),
+        ("dlc.rs", include_str!("specs/dlc.rs")),
     ];
     let forbidden_literals: &[(&str, &str)] = &[
         ("\"(Within ", "use structured `Radius  Xm` row instead of `(Within Xm)`"),
@@ -1562,17 +1559,17 @@ fn detailed_stats_specs_comply_with_style_guide() {
             "leave the spec empty so no Effects section is rendered instead of printing `No effect`",
         ),
     ];
-    let section_rank = |header: &str| -> Option<u8> {
-        match header {
-            "Effects (Self)" => Some(0),
-            "Effects (Ally)" => Some(1),
-            "Effects (Allies)" => Some(2),
-            "Effects (Fallen Allies)" => Some(3),
-            "Effects (Party)" => Some(4),
-            "Effects (Target)" => Some(5),
-            "Effects (Enemies)" => Some(6),
-            "Effects (Other Enemies)" => Some(7),
-            "Effects (Area)" => Some(8),
+    let section_rank = |variant: &str| -> Option<u8> {
+        match variant {
+            "Self_" => Some(0),
+            "Ally" => Some(1),
+            "Allies" => Some(2),
+            "FallenAllies" => Some(3),
+            "Party" => Some(4),
+            "Target" => Some(5),
+            "Enemies" => Some(6),
+            "OtherEnemies" => Some(7),
+            "Area" => Some(8),
             _ => None,
         }
     };
@@ -1595,21 +1592,21 @@ fn detailed_stats_specs_comply_with_style_guide() {
             if trimmed.contains(" => {") && !trimmed.starts_with("if ") {
                 last_rank = None;
             }
-            if let Some(rest) = trimmed.strip_prefix("b.section(\"")
-                && let Some(end) = rest.find("\")")
+            if let Some(rest) = trimmed.strip_prefix("b.section(EffectSection::")
+                && let Some(end) = rest.find(')')
             {
-                let header = &rest[..end];
-                match section_rank(header) {
-                    None => violations.push(format!("{file}:{lineno}: non-canonical section header `{header}`")),
+                let variant = &rest[..end];
+                match section_rank(variant) {
+                    None => violations.push(format!("{file}:{lineno}: non-canonical section variant `{variant}`")),
                     Some(rank) => {
                         if let Some((prev_line, prev_rank, ref prev_hdr)) = last_rank
                             && rank < prev_rank
                         {
                             violations.push(format!(
-                                "{file}:{lineno}: section `{header}` must appear before `{prev_hdr}` (L{prev_line})"
+                                "{file}:{lineno}: section `{variant}` must appear before `{prev_hdr}` (L{prev_line})"
                             ));
                         }
-                        last_rank = Some((lineno, rank, header.to_owned()));
+                        last_rank = Some((lineno, rank, variant.to_owned()));
                     }
                 }
             }
@@ -1628,7 +1625,9 @@ fn modded_probed_specs_and_dains_fixes_dfopts_adapt_dynamically() {
         OPT_CRUSHING_PRISON_BOSSES, OPT_DUAL_STRIKING_ANIM_SPEED, OPT_EVASION_NO_INTERRUPT, OPT_TRUE_DISPLAY_DAMAGE,
         TABLE_DFOPTS, true_display_damage_enabled,
     };
-    use super::probe::{CasterSnapshot, DamageHand, ProbedAbility, ProbedDamage, ProbedManaStamina, ProbedModifier};
+    use super::probe::{
+        CasterSnapshot, DamageHand, ProbeTarget, ProbedAbility, ProbedDamage, ProbedManaStamina, ProbedModifier,
+    };
     use super::props::{PROP_ATTACK_SPEED, PROP_COMBAT_MANA_REGEN, PROP_DAMAGE_BONUS, PROP_RANGED_AIM_SPEED};
     use super::specs::{EffectScopeFilter, format_ability_spec_html_scoped};
 
@@ -1652,13 +1651,13 @@ fn modded_probed_specs_and_dains_fixes_dfopts_adapt_dynamically() {
         movement_pct: Some((30.0, None)),
         modifiers: vec![
             ProbedModifier {
-                on_self: true,
+                target: ProbeTarget::Self_,
                 property: PROP_COMBAT_MANA_REGEN,
                 amount: -3.0,
                 duration_secs: None,
             },
             ProbedModifier {
-                on_self: true,
+                target: ProbeTarget::Self_,
                 property: PROP_ATTACK_SPEED,
                 amount: -0.25,
                 duration_secs: None,
@@ -1685,7 +1684,7 @@ fn modded_probed_specs_and_dains_fixes_dfopts_adapt_dynamically() {
 
     let mut haste_fast_aim = haste_no_aim;
     haste_fast_aim.modifiers.push(ProbedModifier {
-        on_self: true,
+        target: ProbeTarget::Self_,
         property: PROP_RANGED_AIM_SPEED,
         amount: -0.2,
         duration_secs: None,
@@ -1791,13 +1790,13 @@ fn modded_probed_specs_and_dains_fixes_dfopts_adapt_dynamically() {
     let sw_probed = ProbedAbility {
         modifiers: vec![
             ProbedModifier {
-                on_self: true,
+                target: ProbeTarget::Self_,
                 property: PROP_ARMOR,
                 amount: 5.0,
                 duration_secs: None,
             },
             ProbedModifier {
-                on_self: true,
+                target: ProbeTarget::Self_,
                 property: PROP_DAMAGE_BONUS,
                 amount: -4.25,
                 duration_secs: None,
@@ -2044,8 +2043,9 @@ fn generic_target_scaling_infers_arbitrary_curves_and_rank_multipliers() {
 
 #[test]
 fn renewed_assault_positive_enemy_stats_render_green() {
-    use super::probe::CasterSnapshot;
+    use super::probe::{CasterSnapshot, ProbeTarget, ProbedAbility, ProbedModifier, ProbedMovement};
     use super::specs::{EffectScopeFilter, format_ability_spec_html_scoped};
+    use paragon_types::constants::property::{ATTACK, DEFENSE};
 
     let tables = make_tables();
     let mut world = World::default();
@@ -2082,6 +2082,65 @@ fn renewed_assault_positive_enemy_stats_render_green() {
         assert!(
             enemies_section.contains("Movement speed\t<font color='#990000'>-25%</font>"),
             "ability {ability}: enemy Movement speed (-25%) must remain red: {enemies_section}"
+        );
+
+        // When a live probe observes a fixed/modded script (Self -50 Def, Ally +10 Atk, Enemy -5 Atk/-5 Def/-35% Move),
+        // target-scoped probing must separate Self/Ally/Enemy cleanly and flip enemy Attack/Defense to red -5.
+        let fixed_probe = ProbedAbility {
+            modifiers: vec![
+                ProbedModifier {
+                    target: ProbeTarget::Self_,
+                    property: DEFENSE,
+                    amount: -50.0,
+                    duration_secs: None,
+                },
+                ProbedModifier {
+                    target: ProbeTarget::Ally,
+                    property: ATTACK,
+                    amount: 10.0,
+                    duration_secs: None,
+                },
+                ProbedModifier {
+                    target: ProbeTarget::Enemy,
+                    property: ATTACK,
+                    amount: -5.0,
+                    duration_secs: None,
+                },
+                ProbedModifier {
+                    target: ProbeTarget::Enemy,
+                    property: DEFENSE,
+                    amount: -5.0,
+                    duration_secs: None,
+                },
+            ],
+            movement_pct: Some((-35.0, None)),
+            movement_pcts: vec![ProbedMovement {
+                target: ProbeTarget::Enemy,
+                pct: -35.0,
+                duration_secs: None,
+            }],
+            ..ProbedAbility::default()
+        };
+        let modded_html = format_ability_spec_html_scoped(
+            &world,
+            &tables,
+            Some(shale),
+            Some(shale),
+            &snap,
+            ability,
+            Some(&fixed_probe),
+            TooltipTheme::Parchment,
+            EffectScopeFilter::All,
+        )
+        .unwrap();
+        let (_, modded_enemies) = modded_html
+            .split_once("Effects (Enemies)")
+            .expect("must have Effects (Enemies) section");
+        assert!(
+            modded_enemies.contains("Attack\t<font color='#990000'>-5</font>")
+                && modded_enemies.contains("Defense\t<font color='#990000'>-5</font>")
+                && modded_enemies.contains("Movement speed\t<font color='#990000'>-35%</font>"),
+            "ability {ability}: probed fixed enemy stats must render red -5/-5/-35%: {modded_enemies}"
         );
     }
 }

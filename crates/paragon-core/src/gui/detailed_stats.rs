@@ -53,7 +53,7 @@ use self::gda_details::{
 };
 use self::probe::{
     CasterSnapshot, ProbedAbility, ReverseSynergy, build_reverse_synergy_index, format_probed_ability_html,
-    format_reverse_synergies_html, probe_ability, summarize_live_effects,
+    format_reverse_synergies_html, probe_ability, probe_passive_upgrade, summarize_live_effects,
 };
 pub use self::specs::{FORMULA_URL_PREFIX, format_formula_tooltip_html};
 
@@ -551,15 +551,23 @@ fn cached_probe(
     cache: &mut DetailedStatsCache,
 ) -> Option<ProbedAbility> {
     let script_name = abi_base::spell_script(tables, ability);
-    if !script_name.is_empty()
-        && let Some(scripts) = scripts.as_deref_mut()
-    {
+    if let Some(scripts) = scripts.as_deref_mut() {
         let key = (ability, snapshot.hash);
-        cache
-            .probed
-            .entry(key)
-            .or_insert_with(|| probe_ability(world, tables, scripts, snapshot, ability))
-            .clone()
+        if !script_name.is_empty() {
+            cache
+                .probed
+                .entry(key)
+                .or_insert_with(|| probe_ability(world, tables, scripts, snapshot, ability))
+                .clone()
+        } else if abi_base::prereq_ability(tables, ability) > 0 {
+            cache
+                .probed
+                .entry(key)
+                .or_insert_with(|| probe_passive_upgrade(world, tables, scripts, snapshot, ability))
+                .clone()
+        } else {
+            None
+        }
     } else {
         None
     }
