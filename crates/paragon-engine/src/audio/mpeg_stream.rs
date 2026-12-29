@@ -3,15 +3,16 @@
 //! Instead of decoding entire multi-minute music or dialogue tracks (~15–40 MB of PCM) into RAM upfront before
 //! playback starts, [`open_mpeg_stream`] opens a clamped file slice (`SubFile`) on the `.fsb` sample range, primes the
 //! first ~8192 frames (~170 ms) immediately, and streams subsequent packets on a lightweight background thread into a
-//! bounded ~0.5 s ring buffer (~96 KB at 48 kHz stereo). The real-time audio callback drains decoded samples using
-//! non-blocking `try_lock()`, matching FMOD Ex's low-memory streaming model without blocking the audio thread.
+//! bounded, wait-free SPSC ring buffer (~1.36 s / 256 KiB at 48 kHz stereo). The real-time audio callback drains
+//! decoded samples with zero locks and zero contention against the decoder thread.
 
 use crate::audio::soundbank::PcmData;
-use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicI16, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::thread::Thread;
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{Decoder, DecoderOptions};
 use symphonia::core::errors::Error as SymphoniaError;
@@ -23,8 +24,11 @@ use symphonia::core::probe::Hint;
 /// Frames decoded upfront inside the async load task before playback starts (~170 ms at 48 kHz).
 const PRIME_FRAMES: usize = 8_192;
 
-/// Target ring-buffer depth in seconds (~0.5 s ≈ 96 KB at 48 kHz stereo).
-const RING_SECS: f32 = 0.5;
+/// Power-of-two wait-free SPSC ring capacity in `i16` samples (131,072 samples = 256 KiB ≈ 1.36 s at 48 kHz stereo).
+const RING_CAP: usize = 1 << 17;
+const RING_MASK: usize = RING_CAP - 1;
+
+const _: () = assert!(RING_CAP.is_power_of_two());
 
 /// Descriptor for opening an `.fsb` MPEG sample slice for incremental streaming.
 pub struct MpegSource<'a> {
@@ -44,7 +48,7 @@ pub struct MpegSource<'a> {
 pub enum WaveAudio {
     /// Short pre-decoded PCM (IMA ADPCM, PCM16, or very short MP3s that finish inside the prime window).
     Pcm(Arc<PcmData>),
-    /// Incrementally streamed MPEG layer III with a bounded ring buffer.
+    /// Incrementally streamed MPEG layer III with a bounded wait-free ring buffer.
     Stream(Arc<MpegStreamHandle>),
 }
 
@@ -146,22 +150,50 @@ impl MediaSource for SubFile {
     }
 }
 
-struct RingState {
-    ring: VecDeque<i16>,
-    eof: bool,
-    seek_req: Option<usize>,
-    cancelled: bool,
-}
-
+/// Wait-free SPSC sample ring shared between one background MPEG decoder thread and one RT audio-thread consumer.
 struct MpegStreamInner {
     rate: u32,
     channels: u16,
     total_frames: usize,
     markers: Vec<f32>,
-    target_samples: usize,
     looping: bool,
-    state: Mutex<RingState>,
-    wake: Condvar,
+    ring: Box<[AtomicI16]>,
+    read_pos: AtomicUsize,
+    write_pos: AtomicUsize,
+    eof: AtomicBool,
+    /// Target frame to seek to, plus one (`0` = no seek pending). While non-zero, the consumer skips ring reads until
+    /// the worker resets `read_pos`/`write_pos`, decodes the first packet at the target frame, and clears `seek_req`.
+    seek_req: AtomicU64,
+    cancelled: AtomicBool,
+    worker: OnceLock<Thread>,
+}
+
+impl MpegStreamInner {
+    fn wake_worker(&self) {
+        if let Some(t) = self.worker.get() {
+            t.unpark();
+        }
+    }
+
+    fn free_space(&self) -> usize {
+        let r = self.read_pos.load(Ordering::Acquire);
+        let w = self.write_pos.load(Ordering::Relaxed);
+        RING_CAP.saturating_sub(w.wrapping_sub(r))
+    }
+
+    fn push_samples(&self, src: &[i16]) -> usize {
+        let free = self.free_space();
+        let n = src.len().min(free);
+        if n == 0 {
+            return 0;
+        }
+        let w = self.write_pos.load(Ordering::Relaxed);
+        for (i, &s) in src[..n].iter().enumerate() {
+            self.ring[w.wrapping_add(i) & RING_MASK].store(s, Ordering::Relaxed);
+        }
+        self.write_pos.store(w.wrapping_add(n), Ordering::Release);
+        n
+    }
 }
 
 /// Shared handle to an active background MPEG stream; dropping the last handle shuts down the decoder thread.
@@ -182,14 +214,8 @@ impl std::fmt::Debug for MpegStreamHandle {
 
 impl Drop for MpegStreamHandle {
     fn drop(&mut self) {
-        let mut guard = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.cancelled = true;
-        drop(guard);
-        self.inner.wake.notify_all();
+        self.inner.cancelled.store(true, Ordering::Release);
+        self.inner.wake_worker();
     }
 }
 
@@ -210,33 +236,37 @@ impl MpegStreamHandle {
         &self.inner.markers
     }
 
-    /// Non-blocking drain for the real-time audio callback: appends up to `max_samples` (whole frames) into `dst` and
-    /// returns `Some(finished)` when the ring lock is acquired, or `None` if the decoder thread currently holds it.
-    pub(crate) fn try_drain(&self, dst: &mut Vec<i16>, max_samples: usize) -> Option<bool> {
-        let mut guard = self.inner.state.try_lock().ok()?;
-        let ch = usize::from(self.inner.channels.max(1));
-        let take = (guard.ring.len().min(max_samples) / ch) * ch;
-        dst.extend(guard.ring.drain(..take));
-        let finished = guard.eof && guard.ring.is_empty() && guard.seek_req.is_none();
-        let need_more = guard.ring.len() < self.inner.target_samples / 2 && !guard.eof && !guard.cancelled;
-        drop(guard);
-        if need_more {
-            self.inner.wake.notify_one();
+    /// Wait-free drain for the real-time audio callback: appends up to `max_samples` (whole frames) into `dst` and
+    /// returns `true` when the stream has reached EOF and been completely drained.
+    pub(crate) fn drain(&self, dst: &mut Vec<i16>, max_samples: usize) -> bool {
+        if self.inner.seek_req.load(Ordering::Acquire) != 0 {
+            self.inner.wake_worker();
+            return false;
         }
-        Some(finished)
+        let ch = usize::from(self.inner.channels.max(1));
+        let w = self.inner.write_pos.load(Ordering::Acquire);
+        let r = self.inner.read_pos.load(Ordering::Relaxed);
+        let avail = w.wrapping_sub(r);
+        let take = (avail.min(max_samples) / ch) * ch;
+        if take > 0 {
+            for i in 0..take {
+                dst.push(self.inner.ring[r.wrapping_add(i) & RING_MASK].load(Ordering::Relaxed));
+            }
+            self.inner.read_pos.store(r.wrapping_add(take), Ordering::Release);
+        }
+        let remaining = avail - take;
+        let eof = self.inner.eof.load(Ordering::Acquire);
+        if remaining < RING_CAP / 2 && !eof && !self.inner.cancelled.load(Ordering::Relaxed) {
+            self.inner.wake_worker();
+        }
+        eof && remaining < ch && self.inner.seek_req.load(Ordering::Acquire) == 0
     }
 
-    /// Non-blocking seek request for the real-time audio callback; returns `false` if contended so the caller retries.
-    pub(crate) fn try_request_seek(&self, frame: usize) -> bool {
-        let Ok(mut guard) = self.inner.state.try_lock() else {
-            return false;
-        };
-        guard.ring.clear();
-        guard.seek_req = Some(frame);
-        guard.eof = false;
-        drop(guard);
-        self.inner.wake.notify_one();
-        true
+    /// Wait-free seek request for the real-time audio callback.
+    pub(crate) fn request_seek(&self, frame: usize) {
+        self.inner.eof.store(false, Ordering::Release);
+        self.inner.seek_req.store(frame as u64 + 1, Ordering::Release);
+        self.inner.wake_worker();
     }
 }
 
@@ -359,50 +389,75 @@ pub(crate) fn decode_mpeg_all(bytes: Vec<u8>) -> (Vec<i16>, u32, u16) {
 fn run_decoder_worker(mut state: MpegDecoderState, inner: Arc<MpegStreamInner>) {
     let ch = usize::from(inner.channels.max(1));
     let mut packet_pcm = Vec::with_capacity(4096 * ch);
-    loop {
-        let pending_seek = {
-            let mut guard = inner.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            loop {
-                if guard.cancelled {
-                    return;
-                }
-                if let Some(frame) = guard.seek_req.take() {
-                    break Some(frame);
-                }
-                if !guard.eof && guard.ring.len() < inner.target_samples {
-                    break None;
-                }
-                guard = inner
-                    .wake
-                    .wait(guard)
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-            }
-        };
+    let mut pending_offset = 0usize;
 
-        if let Some(frame) = pending_seek {
-            state.seek(frame);
+    loop {
+        if inner.cancelled.load(Ordering::Acquire) {
+            return;
+        }
+
+        // Handle pending seek atomically while the audio thread is paused from draining (`seek_req != 0`).
+        let seek_val = inner.seek_req.load(Ordering::Acquire);
+        if seek_val != 0 {
+            let target_frame = (seek_val - 1) as usize;
+            packet_pcm.clear();
+            pending_offset = 0;
+            inner.read_pos.store(0, Ordering::Relaxed);
+            inner.write_pos.store(0, Ordering::Relaxed);
+            state.seek(target_frame);
+            if state.decode_next(&mut packet_pcm) {
+                let pushed = inner.push_samples(&packet_pcm);
+                pending_offset = pushed;
+                inner.eof.store(false, Ordering::Release);
+            } else {
+                inner.eof.store(true, Ordering::Release);
+            }
+            // Publish reset + primed packet only if no newer seek arrived while we were decoding.
+            let _ = inner
+                .seek_req
+                .compare_exchange(seek_val, 0, Ordering::Release, Ordering::Relaxed);
+            continue;
+        }
+
+        // Flush any leftover decoded samples from the previous packet before decoding the next packet.
+        if pending_offset < packet_pcm.len() {
+            let pushed = inner.push_samples(&packet_pcm[pending_offset..]);
+            pending_offset += pushed;
+            if pending_offset < packet_pcm.len() {
+                std::thread::park_timeout(std::time::Duration::from_millis(5));
+                continue;
+            }
+            packet_pcm.clear();
+            pending_offset = 0;
+        }
+
+        if inner.eof.load(Ordering::Acquire) || inner.free_space() < 4096 * ch {
+            std::thread::park_timeout(std::time::Duration::from_millis(10));
+            continue;
         }
 
         packet_pcm.clear();
+        pending_offset = 0;
         if !state.decode_next(&mut packet_pcm) {
             if inner.looping {
                 state.seek(0);
                 continue;
             }
-            let mut guard = inner.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if guard.seek_req.is_none() {
-                guard.eof = true;
-            }
+            inner.eof.store(true, Ordering::Release);
+            continue;
+        }
+
+        // If a seek arrived while decoding this packet, discard it and handle the seek immediately.
+        if inner.seek_req.load(Ordering::Acquire) != 0 {
+            packet_pcm.clear();
             continue;
         }
 
         if !packet_pcm.is_empty() {
-            let mut guard = inner.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if guard.cancelled {
-                return;
-            }
-            if guard.seek_req.is_none() {
-                guard.ring.extend(packet_pcm.drain(..));
+            pending_offset = inner.push_samples(&packet_pcm);
+            if pending_offset >= packet_pcm.len() {
+                packet_pcm.clear();
+                pending_offset = 0;
             }
         }
     }
@@ -445,37 +500,41 @@ pub fn open_mpeg_stream(src: MpegSource<'_>) -> Result<WaveAudio, String> {
         })));
     }
 
-    let target_samples = ((state.rate.max(1) as f32 * RING_SECS) as usize).max(PRIME_FRAMES) * ch;
-    let mut ring = VecDeque::with_capacity(target_samples + 4096 * ch);
-    ring.extend(primed);
-
     if hit_eof && src.looping {
         state.seek(0);
         hit_eof = false;
     }
 
-    let total_frames = src.frames.max(ring.len() / ch);
+    let ring: Box<[AtomicI16]> = (0..RING_CAP).map(|_| AtomicI16::new(0)).collect();
+    let primed_len = primed.len().min(RING_CAP);
+    for (slot, &s) in ring[..primed_len].iter().zip(&primed[..primed_len]) {
+        slot.store(s, Ordering::Relaxed);
+    }
+
+    let total_frames = src.frames.max(primed_len / ch);
     let inner = Arc::new(MpegStreamInner {
         rate: state.rate,
         channels: state.channels,
         total_frames,
         markers: src.markers,
-        target_samples,
         looping: src.looping,
-        state: Mutex::new(RingState {
-            ring,
-            eof: hit_eof,
-            seek_req: None,
-            cancelled: false,
-        }),
-        wake: Condvar::new(),
+        ring,
+        read_pos: AtomicUsize::new(0),
+        write_pos: AtomicUsize::new(primed_len),
+        eof: AtomicBool::new(hit_eof),
+        seek_req: AtomicU64::new(0),
+        cancelled: AtomicBool::new(false),
+        worker: OnceLock::new(),
     });
 
     let worker_inner = inner.clone();
-    std::thread::Builder::new()
+    let handle = std::thread::Builder::new()
         .name("paragon-mpeg".into())
         .spawn(move || run_decoder_worker(state, worker_inner))
         .map_err(|e| format!("failed to spawn MPEG stream thread: {e}"))?;
+    let _ = inner.worker.set(handle.thread().clone());
+    // Wake the worker right away so it fills the rest of the 1.36 s ring buffer ahead of playback.
+    inner.wake_worker();
 
     Ok(WaveAudio::Stream(Arc::new(MpegStreamHandle { inner })))
 }

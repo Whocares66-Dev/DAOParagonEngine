@@ -826,7 +826,8 @@ mod tests {
                 streamed.len()
             );
             let rem = want_samples - streamed.len();
-            if handle.try_drain(&mut streamed, rem).is_none() || streamed.len() < want_samples {
+            let _ = handle.drain(&mut streamed, rem);
+            if streamed.len() < want_samples {
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
         }

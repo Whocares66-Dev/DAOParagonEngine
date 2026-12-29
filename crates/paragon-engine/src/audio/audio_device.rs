@@ -19,7 +19,7 @@ use crate::audio::mixer::VoiceStream;
 use crate::ui::video::stream::Stream as MovieStream;
 use bevy::prelude::*;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{BufferSize, FromSample, SampleFormat, SizedSample, Stream, StreamConfig, StreamError, SupportedBufferSize};
+use cpal::{BufferSize, DeviceId, FromSample, SampleFormat, SizedSample, Stream, StreamConfig, StreamError};
 use paragon_core::audio::reverb::{Fdn, INSTANCES, RATE, ReverbDesign};
 use paragon_core::audio::voice::{MAX_SPEAKERS, soft_limit};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -27,6 +27,9 @@ use std::sync::{Arc, Mutex};
 
 /// Seconds between attempts to reopen an output while there is none.
 const RETRY: f32 = 2.0;
+
+/// Seconds between main-thread checks for a system default audio output switch (e.g., connecting Bluetooth headphones).
+const DEVICE_POLL_SECS: f32 = 1.0;
 
 /// Default output sample rate when running headless (no hardware audio stream).
 const DEFAULT_RATE: u32 = RATE as u32;
@@ -451,6 +454,9 @@ impl MixerEngine {
 #[derive(Resource)]
 pub struct AudioOutput {
     stream: Mutex<Option<Stream>>,
+    /// Identifier of the device currently opened by `stream`, used to detect system default output switches
+    /// (e.g., connecting a new Bluetooth headset on macOS where `cpal` pins the `AudioUnit` and suppresses callbacks).
+    device_id: Option<DeviceId>,
     rate: u32,
     channels: u16,
     engine: Arc<Mutex<MixerEngine>>,
@@ -460,6 +466,8 @@ pub struct AudioOutput {
     lost: Arc<AtomicBool>,
     /// Real seconds until the next attempt to open an output, when there is none.
     wait: f32,
+    /// Real seconds until the next main-thread check for a default output device change.
+    device_poll_wait: f32,
     next_tone_id: AtomicU64,
 }
 
@@ -470,9 +478,10 @@ impl Default for AudioOutput {
         let pending = Arc::new(Mutex::new(Vec::with_capacity(64)));
         let trash = Arc::new(Mutex::new(Vec::with_capacity(128)));
         let engine = Arc::new(Mutex::new(MixerEngine::new(DEFAULT_RATE, 2, active.clone())));
-        let (stream, rate, channels) = open(&engine, &pending, &trash, &lost);
+        let (stream, device_id, rate, channels) = open(&engine, &pending, &trash, &lost);
         Self {
             stream: Mutex::new(stream),
+            device_id,
             rate,
             channels,
             engine,
@@ -481,6 +490,7 @@ impl Default for AudioOutput {
             active,
             lost,
             wait: RETRY,
+            device_poll_wait: DEVICE_POLL_SECS,
             next_tone_id: AtomicU64::new(1),
         }
     }
@@ -580,6 +590,7 @@ impl AudioOutput {
         )));
         Self {
             stream: Mutex::new(None),
+            device_id: None,
             rate,
             channels,
             engine,
@@ -588,6 +599,7 @@ impl AudioOutput {
             active,
             lost: Arc::new(AtomicBool::new(false)),
             wait: 100.0,
+            device_poll_wait: DEVICE_POLL_SECS,
             next_tone_id: AtomicU64::new(1),
         }
     }
@@ -662,18 +674,6 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
     )
 }
 
-/// Picks a glitch-resistant fixed buffer size (~32-46 ms, matching FMOD/rodio stability) clamped to the device's
-/// supported range so Bluetooth / high-jitter outputs aren't stuck on tight 512-frame defaults.
-fn preferred_buffer_size(rate: u32, supported: SupportedBufferSize) -> BufferSize {
-    match supported {
-        SupportedBufferSize::Range { min, max } if min <= max => {
-            let target = (rate / 30).next_power_of_two().clamp(1024, 2048);
-            BufferSize::Fixed(target.clamp(min, max))
-        }
-        _ => BufferSize::Default,
-    }
-}
-
 fn build_stream_for_format(
     sample_format: SampleFormat,
     device: &cpal::Device,
@@ -716,46 +716,40 @@ fn open(
     pending: &Arc<Mutex<Vec<AudioCmd>>>,
     trash: &Arc<Mutex<Vec<RetiredAudio>>>,
     lost: &Arc<AtomicBool>,
-) -> (Option<Stream>, u32, u16) {
+) -> (Option<Stream>, Option<DeviceId>, u32, u16) {
     let host = cpal::default_host();
     let Some(device) = host.default_output_device() else {
         warn!("no default audio output device found");
-        return (None, DEFAULT_RATE, 2);
+        return (None, None, DEFAULT_RATE, 2);
     };
+    let device_id = device.id().ok();
     let supported = match device.default_output_config() {
         Ok(cfg) => cfg,
         Err(err) => {
             warn!("no audio output config found: {err}");
-            return (None, DEFAULT_RATE, 2);
+            return (None, None, DEFAULT_RATE, 2);
         }
     };
     let sample_format = supported.sample_format();
-    let preferred_buf = preferred_buffer_size(supported.sample_rate(), *supported.buffer_size());
     let mut config: StreamConfig = supported.into();
-    config.buffer_size = preferred_buf;
+    // Always keep `BufferSize::Default`: overriding device-wide HAL buffer size via `BufferSize::Fixed` on macOS
+    // CoreAudio (`kAudioDevicePropertyBufferFrameSize`) can disrupt Bluetooth A2DP outputs.
+    config.buffer_size = BufferSize::Default;
     let rate = config.sample_rate;
     let channels = config.channels;
     {
         let mut eng = engine.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         eng.reconfigure(rate, usize::from(channels));
     }
-    let Some(mut stream_res) = build_stream_for_format(sample_format, &device, &config, engine, pending, trash, lost)
+    let Some(stream_res) = build_stream_for_format(sample_format, &device, &config, engine, pending, trash, lost)
     else {
-        return (None, DEFAULT_RATE, 2);
+        return (None, None, DEFAULT_RATE, 2);
     };
-    if stream_res.is_err() && !matches!(config.buffer_size, BufferSize::Default) {
-        config.buffer_size = BufferSize::Default;
-        let Some(fallback) = build_stream_for_format(sample_format, &device, &config, engine, pending, trash, lost)
-        else {
-            return (None, DEFAULT_RATE, 2);
-        };
-        stream_res = fallback;
-    }
     match stream_res {
         Ok(stream) => {
             if let Err(err) = stream.play() {
                 warn!("failed to start audio output stream: {err}");
-                return (None, DEFAULT_RATE, 2);
+                return (None, None, DEFAULT_RATE, 2);
             }
             let dev_name = device
                 .description()
@@ -764,12 +758,41 @@ fn open(
                 "audio output opened: {dev_name} ({rate} Hz, {channels} ch, {sample_format:?}, buffer={:?})",
                 config.buffer_size
             );
-            (Some(stream), rate, channels)
+            (Some(stream), device_id, rate, channels)
         }
         Err(err) => {
             warn!("failed to open audio output stream: {err}");
-            (None, DEFAULT_RATE, 2)
+            (None, None, DEFAULT_RATE, 2)
         }
+    }
+}
+
+/// Returns `true` when the open stream's device ID differs from the current system default output device ID.
+fn default_device_changed(current: Option<&DeviceId>, system_default: Option<&DeviceId>) -> bool {
+    match (current, system_default) {
+        (Some(cur), Some(sys)) => cur != sys,
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
+}
+
+/// Polls the system default output device periodically on the main thread so switching output devices (e.g., connecting
+/// a Bluetooth headset on macOS, where `cpal` pins `IOType::DefaultOutput` to the old `AudioDeviceID` and installs a
+/// no-op `StreamError` callback — #685, `RustAudio/cpal#373`, `RustAudio/cpal#528`) triggers an automatic hot-swap
+/// without restarting the game.
+fn detect_default_device_change(mut output: ResMut<AudioOutput>, time: Res<Time<Real>>) {
+    if !output.available() || output.device_id.is_none() {
+        return;
+    }
+    output.device_poll_wait -= time.delta_secs();
+    if output.device_poll_wait > 0.0 {
+        return;
+    }
+    output.device_poll_wait = DEVICE_POLL_SECS;
+    let system_default = cpal::default_host().default_output_device().and_then(|d| d.id().ok());
+    if default_device_changed(output.device_id.as_ref(), system_default.as_ref()) {
+        info!("default audio output device changed: switching output");
+        output.lost.store(true, Ordering::Relaxed);
     }
 }
 
@@ -777,12 +800,13 @@ fn open(
 ///
 /// Improvement over the exe (#221): vanilla DirectSound/FMOD loses output when the active audio device disappears
 /// (headset unplug, RDP disconnect, sleep/wake); Paragon drops the invalidated `cpal` stream, clears reverb tails, and
-/// reopens the default output every 2 s while preserving active voice positions. Pinned by
+/// reopens the default output while preserving active voice positions. Pinned by
 /// `a_lost_device_clears_reverb_tails_for_clean_reconnect`.
 fn drop_lost_output(mut output: ResMut<AudioOutput>) {
     if output.lost.swap(false, Ordering::Relaxed) {
         info!("audio device lost: reopening the default output");
         *output.stream.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        output.device_id = None;
         output.wait = 0.0;
         output.push_cmd(AudioCmd::ClearReverb);
     }
@@ -798,10 +822,12 @@ fn reopen_output(mut output: ResMut<AudioOutput>, time: Res<Time<Real>>) {
         return;
     }
     output.wait = RETRY;
-    let (stream, rate, channels) = open(&output.engine, &output.pending, &output.trash, &output.lost);
+    let (stream, device_id, rate, channels) = open(&output.engine, &output.pending, &output.trash, &output.lost);
     if stream.is_some() {
+        output.device_id = device_id;
         output.rate = rate;
         output.channels = channels;
+        output.device_poll_wait = DEVICE_POLL_SECS;
         *output.stream.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = stream;
         info!("audio output reopened ({rate} Hz, {channels} ch)");
     }
@@ -857,7 +883,12 @@ impl Plugin for AudioDevicePlugin {
             .init_resource::<AppActive>()
             .add_systems(PreUpdate, track_focus)
             .add_systems(PostUpdate, (apply_focus, reap_retired).after(PlaySet))
-            .add_systems(PostUpdate, (drop_lost_output, reopen_output).chain().before(PlaySet));
+            .add_systems(
+                PostUpdate,
+                (detect_default_device_change, drop_lost_output, reopen_output)
+                    .chain()
+                    .before(PlaySet),
+            );
     }
 }
 
@@ -1110,19 +1141,15 @@ mod tests {
     }
 
     #[test]
-    fn preferred_buffer_size_clamps_to_device_range() {
-        assert_eq!(
-            preferred_buffer_size(44_100, SupportedBufferSize::Range { min: 14, max: 1024 }),
-            BufferSize::Fixed(1024)
-        );
-        assert_eq!(
-            preferred_buffer_size(48_000, SupportedBufferSize::Range { min: 64, max: 4096 }),
-            BufferSize::Fixed(2048)
-        );
-        assert_eq!(
-            preferred_buffer_size(44_100, SupportedBufferSize::Unknown),
-            BufferSize::Default
-        );
+    fn default_device_switch_triggers_reopen_only_when_active_device_changes() {
+        let host = cpal::default_host().id();
+        let speakers = DeviceId(host, "BuiltInSpeakerDevice".into());
+        let buds = DeviceId(host, "PixelBudsPro".into());
+        assert!(!default_device_changed(None, Some(&speakers)));
+        assert!(!default_device_changed(None, None));
+        assert!(!default_device_changed(Some(&speakers), Some(&speakers)));
+        assert!(default_device_changed(Some(&speakers), Some(&buds)));
+        assert!(default_device_changed(Some(&speakers), None));
     }
 
     /// 5.1 surround reverb reaches rear channels, and a 5.1 voice surviving onto stereo folds center/rears instead of

@@ -193,7 +193,7 @@ enum StreamPull {
     Eof,
 }
 
-/// Real-time audio-thread consumer over a bounded background [`MpegStreamHandle`].
+/// Real-time audio-thread consumer over a bounded wait-free background [`MpegStreamHandle`].
 struct StreamReader {
     handle: Arc<MpegStreamHandle>,
     chunk: Vec<i16>,
@@ -202,7 +202,6 @@ struct StreamReader {
     next: [i16; 2],
     primed: bool,
     eof: bool,
-    pending_seek: Option<usize>,
 }
 
 impl StreamReader {
@@ -216,15 +215,6 @@ impl StreamReader {
             next: [0; 2],
             primed: false,
             eof: false,
-            pending_seek: None,
-        }
-    }
-
-    fn flush_pending_seek(&mut self) {
-        if let Some(frame) = self.pending_seek
-            && self.handle.try_request_seek(frame)
-        {
-            self.pending_seek = None;
         }
     }
 
@@ -233,7 +223,7 @@ impl StreamReader {
         self.at = 0;
         self.primed = false;
         self.eof = false;
-        self.pending_seek = (!self.handle.try_request_seek(frame)).then_some(frame);
+        self.handle.request_seek(frame);
     }
 
     fn pull_frame(&mut self) -> StreamPull {
@@ -241,9 +231,7 @@ impl StreamReader {
         if self.at + ch > self.chunk.len() {
             self.chunk.clear();
             self.at = 0;
-            let Some(finished) = self.handle.try_drain(&mut self.chunk, 4096 * ch) else {
-                return StreamPull::Underrun;
-            };
+            let finished = self.handle.drain(&mut self.chunk, 4096 * ch);
             if self.chunk.len() < ch {
                 return if finished {
                     StreamPull::Eof
@@ -304,7 +292,13 @@ impl StreamReader {
                     self.eof = true;
                     self.next = self.curr;
                 }
-                StreamPull::Underrun => self.next = [0; 2],
+                // On a rare disk-stall underrun, decay smoothly toward zero instead of slamming a hard zero click.
+                StreamPull::Underrun => {
+                    self.next = [
+                        (i32::from(self.curr[0]) * 63 / 64) as i16,
+                        (i32::from(self.curr[1]) * 63 / 64) as i16,
+                    ];
+                }
             }
         }
         true
@@ -494,10 +488,6 @@ impl VoiceStream {
             }
         }
         self.virtualized = silent;
-
-        if let VoiceSource::Stream(stream) = &mut self.source {
-            stream.flush_pending_seek();
-        }
 
         if let Some(frame) = self.controls.take_seek() {
             if self.played_out_frames > 0 {
