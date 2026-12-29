@@ -45,35 +45,38 @@ fn main() {
         println!("cargo:rerun-if-env-changed=VCPKG_ROOT");
     }
 
-    let physx = prebuilt(
-        root,
-        "physx",
-        &target,
-        &configure,
-        &toolchain,
-        &std::fs::read(native.join("physx.cmake")).unwrap(),
-    );
+    let physx_cmake = std::fs::read(native.join("physx.cmake")).unwrap();
+    let physx = prebuilt(root, "physx", &target, &configure, &toolchain, &[&physx_cmake]);
     let ffmpeg = (target.os != "windows").then(|| {
-        prebuilt(
-            root,
-            "ffmpeg",
-            &target,
-            &configure,
-            &toolchain,
-            &std::fs::read(native.join("ffmpeg.cmake")).unwrap(),
-        )
+        let ffmpeg_cmake = std::fs::read(native.join("ffmpeg.cmake")).unwrap();
+        prebuilt(root, "ffmpeg", &target, &configure, &toolchain, &[&ffmpeg_cmake])
     });
-    let fsr3 = (target.os == "windows").then(|| {
-        prebuilt(
-            root,
-            "fsr3",
-            &target,
-            &configure,
-            &toolchain,
-            &std::fs::read(native.join("fsr3.cmake")).unwrap(),
-        )
+    let fsr3 = matches!(target.os.as_str(), "windows" | "linux").then(|| {
+        let mut owned: Vec<Vec<u8>> = vec![std::fs::read(native.join("fsr3.cmake")).unwrap()];
+        if target.os == "linux" {
+            for rel in [
+                "fsr3_posix/ffx_sdk_compat.h",
+                "fsr3_posix/sc_utils.cpp",
+                "fsr3_posix/sc_shims/DXBCChecksum.h",
+                "fsr3_posix/sc_shims/Windows.h",
+                "fsr3_posix/sc_shims/hlsl_compiler.h",
+                "fsr3_posix/sc_shims/pathcch.h",
+                "fsr3_posix/sc_shims/pch.hpp",
+            ] {
+                owned.push(std::fs::read(native.join(rel)).unwrap());
+            }
+            owned.push(linux_fsr3_tool_probe().into_bytes());
+        }
+        let refs: Vec<&[u8]> = owned.iter().map(Vec::as_slice).collect();
+        prebuilt(root, "fsr3", &target, &configure, &toolchain, &refs)
     });
     let fsr3_enabled = fsr3.as_ref().is_some_and(|dir| dir.join("fsr3_enabled.txt").exists());
+    println!("cargo:rerun-if-env-changed=PARAGON_REQUIRE_FSR3");
+    if env::var("PARAGON_REQUIRE_FSR3").ok().as_deref() == Some("1") && !fsr3_enabled {
+        panic!(
+            "PARAGON_REQUIRE_FSR3=1 is set, but FSR 3.1 was not built (install Vulkan headers/SDK and glslangValidator)"
+        );
+    }
     let fsr3_active = fsr3_enabled.then(|| fsr3.as_deref().unwrap());
 
     let (build_root, build, install, lock_path) = build_plan::native_paths(root, &target);
@@ -175,27 +178,40 @@ fn main() {
     println!("cargo:rerun-if-changed={}", native.display());
 }
 
+fn linux_fsr3_tool_probe() -> String {
+    let glslang = env::var_os("PATH")
+        .and_then(|paths| {
+            env::split_paths(&paths).find_map(|dir| {
+                ["glslangValidator", "glslang"]
+                    .into_iter()
+                    .map(|name| dir.join(name))
+                    .find(|p| p.is_file())
+            })
+        })
+        .map_or_else(String::new, |p| p.display().to_string());
+    let has_vulkan_h = env::var_os("VULKAN_SDK")
+        .is_some_and(|sdk| PathBuf::from(sdk).join("include/vulkan/vulkan.h").is_file())
+        || Path::new("/usr/include/vulkan/vulkan.h").is_file()
+        || Path::new("/usr/local/include/vulkan/vulkan.h").is_file();
+    format!("glslang={glslang}\nvulkan_h={has_vulkan_h}\n")
+}
+
 fn prebuilt(
     root: &Path,
     part: &str,
     target: &build_plan::TargetInfo,
     configure: &[String],
     toolchain: &str,
-    source: &[u8],
+    sources: &[&[u8]],
 ) -> PathBuf {
     let native = root.join("native");
     let recipe = std::fs::read(native.join("prebuilt/CMakeLists.txt")).expect("native/prebuilt/CMakeLists.txt");
     let manifest = std::fs::read(native.join("vcpkg.json")).expect("native/vcpkg.json");
     let manifest_configuration =
         std::fs::read(native.join("vcpkg-configuration.json")).expect("native/vcpkg-configuration.json");
-    let dir = build_plan::prebuilt_dir(
-        root,
-        part,
-        target,
-        configure,
-        toolchain,
-        &[&manifest, &manifest_configuration, &recipe, source],
-    );
+    let mut inputs: Vec<&[u8]> = vec![&manifest, &manifest_configuration, &recipe];
+    inputs.extend_from_slice(sources);
+    let dir = build_plan::prebuilt_dir(root, part, target, configure, toolchain, &inputs);
     let done = dir.join("done");
     if done.exists() {
         return dir;

@@ -350,6 +350,24 @@ impl EnvOverrides {
 #[derive(Resource, Default)]
 struct TrackedAnisotropySamplers(HashMap<AssetId<Image>, ImageSamplerDescriptor>);
 
+fn log_graphics_enhancements(enh: &GraphicsEnhancements) {
+    info!(
+        "graphics enhancements: lod={:?}, ao={:?}, af={:?}, relief={}, bloom={:?}, distant_fog={}, lens_flare={}, shadows={}, smaa={}, cas={:?}, sun_shafts={:?}, super_resolution={:?}",
+        enh.lod_distance,
+        enh.ao,
+        enh.anisotropy,
+        enh.relief,
+        enh.bloom,
+        enh.distant_fog,
+        enh.lens_flare,
+        enh.realtime_shadows,
+        enh.smaa,
+        enh.sharpening,
+        enh.sun_shafts,
+        enh.super_resolution,
+    );
+}
+
 /// Registers Paragon's Graphics options section on the Paragon tab and synchronizes Bevy post-processing
 /// components and texture samplers.
 pub struct GraphicsEnhancementsPlugin;
@@ -359,21 +377,6 @@ impl Plugin for GraphicsEnhancementsPlugin {
         let env_overrides = crate::settings::Settings::in_world(app.world()).graphics.enhancements;
         let mut initial = GraphicsEnhancements::default();
         env_overrides.apply(&mut initial);
-        info!(
-            "graphics enhancements: lod={:?}, ao={:?}, af={:?}, relief={}, bloom={:?}, distant_fog={}, lens_flare={}, shadows={}, smaa={}, cas={:?}, sun_shafts={:?}, super_resolution={:?}",
-            initial.lod_distance,
-            initial.ao,
-            initial.anisotropy,
-            initial.relief,
-            initial.bloom,
-            initial.distant_fog,
-            initial.lens_flare,
-            initial.realtime_shadows,
-            initial.smaa,
-            initial.sharpening,
-            initial.sun_shafts,
-            initial.super_resolution,
-        );
         app.register_type::<LodDistanceMode>()
             .register_type::<AoMode>()
             .register_type::<AnisotropyMode>()
@@ -503,12 +506,21 @@ pub(super) fn sync_graphics_options(
     settings: Option<Res<crate::settings::Settings>>,
     mut enhancements: ResMut<GraphicsEnhancements>,
     mut last_version: Local<u64>,
+    mut logged_startup: Local<bool>,
 ) {
     let Some(registry) = registry else {
+        if !*logged_startup {
+            *logged_startup = true;
+            log_graphics_enhancements(&enhancements);
+        }
         return;
     };
     let version = registry.version();
     if *last_version == version {
+        if !*logged_startup {
+            *logged_startup = true;
+            log_graphics_enhancements(&enhancements);
+        }
         return;
     }
     *last_version = version;
@@ -549,6 +561,10 @@ pub(super) fn sync_graphics_options(
     }
     if next != *enhancements {
         *enhancements = next;
+    }
+    if !*logged_startup {
+        *logged_startup = true;
+        log_graphics_enhancements(&enhancements);
     }
 }
 
@@ -1193,5 +1209,55 @@ mod tests {
                     .contains::<bevy::render::occlusion_culling::OcclusionCulling>()
             );
         }
+    }
+
+    #[test]
+    fn paragon_ini_graphics_settings_load_on_first_update() {
+        let dir = std::env::temp_dir().join(format!(
+            "paragon-enhancements-ini-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let options_ini = dir.join("DragonAge.ini");
+        std::fs::write(
+            dir.join("paragon.ini"),
+            "[Graphics]\nLodDistance = 1x\nUpscaling = 2x\nEnhancedAo = Off\n",
+        )
+        .unwrap();
+
+        let settings = crate::settings::Settings {
+            options_file: Some(options_ini),
+            ..Default::default()
+        };
+
+        let mut app = App::new();
+        app.init_resource::<ModOptionsRegistry>()
+            .init_resource::<crate::mods::native_options::NativeOptionsHostState>()
+            .insert_resource(settings)
+            .insert_resource(GraphicsEnhancements::default())
+            .add_systems(Startup, register_graphics_options)
+            .add_systems(
+                Update,
+                (
+                    crate::mods::native_options::load_and_persist_mod_options,
+                    sync_graphics_options,
+                )
+                    .chain(),
+            );
+        app.update();
+
+        let enh = *app.world().resource::<GraphicsEnhancements>();
+        assert_eq!(enh.lod_distance, LodDistanceMode::X1);
+        assert_eq!(enh.ao, AoMode::Off);
+        if SuperResolutionBackend::detect_available().is_supported() {
+            assert_eq!(enh.super_resolution, SuperResolutionMode::X2);
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

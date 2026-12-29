@@ -28,11 +28,11 @@ Paragon is GPL-3.0-or-later (`LICENSE`). It links or builds on the software belo
 
 ## AMD FidelityFX SDK (FSR 3.1 upscaling)
 
-- What: AMD FidelityFX Super Resolution 3.1.4 upscaler (`ffx_fsr3upscaler`) and its Vulkan backend (`ffx_backend_vk`), compiled from source by `native/fsr3.cmake` and linked statically through `native/fsr3.cpp` when building on Windows or Linux with the Vulkan SDK installed. Only the temporal upscaler and RCAS sharpening passes are compiled (frame generation and swapchain replacement are excluded).
+- What: AMD FidelityFX Super Resolution 3.1.4 upscaler (`ffx_fsr3upscaler`) and its Vulkan backend (`ffx_backend_vk`), compiled from source by `native/fsr3.cmake` and linked statically through `native/fsr3.cpp` when building on Windows (with the Vulkan SDK) or Linux (with Vulkan headers and `glslangValidator`). Only the temporal upscaler and RCAS sharpening passes are compiled (frame generation and swapchain replacement are excluded).
 - Version: 1.1.4 (release tag `v1.1.4`, FSR 3.1.4).
 - Licence: MIT, compatible with the GPL-3.0-or-later whole. The SDK's `LICENSE.txt` is installed into the native prebuilt's `licenses/FidelityFX-MIT.txt` directory.
 - Copyright: (c) 2024 Advanced Micro Devices, Inc.
-- Source: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK at tag `v1.1.4` (`native/fsr3.cmake` pins the tarball URL and SHA-256). Paragon does not patch upstream FidelityFX source.
+- Source: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK at tag `v1.1.4` (`native/fsr3.cmake` pins the tarball URL and SHA-256). At build time, `native/fsr3.cmake` applies minimal portability fixes (host-visible `DEVICE_LOCAL` fallback for UMA/ReBAR Vulkan heaps in `ffx_vk.cpp`, plus Linux `wchar_t` context sizing, `glsl_compiler.cpp` `snprintf` bounds, and POSIX compatibility shims in `native/fsr3_posix/`).
 
 ## Apple MetalFX (macOS upscaling)
 

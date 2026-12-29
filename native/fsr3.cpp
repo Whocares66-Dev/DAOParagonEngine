@@ -1,9 +1,9 @@
 // AMD FidelityFX FSR 3.1.4 Upscaler (Vulkan backend) C ABI wrapper for Paragon.
 //
-// When PARAGON_HAS_FSR3 == 1 (Windows with Vulkan SDK), statically wraps
+// When PARAGON_HAS_FSR3 == 1 (Windows/Linux with Vulkan headers), statically wraps
 // FidelityFX-SDK v1.1.4's ffx_fsr3upscaler + ffx_backend_vk.
-// When PARAGON_HAS_FSR3 == 0 (macOS or builds without Vulkan SDK), provides
-// clean no-op stubs with dl_fsr3_is_compiled() == 0.
+// When PARAGON_HAS_FSR3 == 0 (macOS or builds without Vulkan headers/glslangValidator),
+// provides clean no-op stubs with dl_fsr3_is_compiled() == 0.
 
 #include "paragon_native.h"
 

@@ -242,4 +242,23 @@ mod tests {
             assert!(fsr3_is_compiled(), "expected PARAGON_HAS_FSR3=1 when VULKAN_SDK is set");
         }
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_with_vulkan_and_glslang_compiles_fsr3() {
+        let has_vulkan_h = std::env::var_os("VULKAN_SDK")
+            .is_some_and(|sdk| std::path::PathBuf::from(sdk).join("include/vulkan/vulkan.h").is_file())
+            || std::path::Path::new("/usr/include/vulkan/vulkan.h").is_file()
+            || std::path::Path::new("/usr/local/include/vulkan/vulkan.h").is_file();
+        let has_glslang = std::env::var_os("PATH").is_some_and(|paths| {
+            std::env::split_paths(&paths)
+                .any(|dir| dir.join("glslangValidator").is_file() || dir.join("glslang").is_file())
+        });
+        if has_vulkan_h && has_glslang {
+            assert!(
+                fsr3_is_compiled(),
+                "expected PARAGON_HAS_FSR3=1 when Vulkan headers and glslangValidator are installed"
+            );
+        }
+    }
 }

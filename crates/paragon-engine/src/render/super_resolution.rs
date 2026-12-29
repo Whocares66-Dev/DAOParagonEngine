@@ -251,6 +251,8 @@ fn detect_render_super_resolution_support(
             supported.backend = SuperResolutionBackend::None;
             if fsr3_is_compiled() {
                 info!("super_resolution: FSR 3.1 compiled, but active wgpu backend is not Vulkan; disabled");
+            } else {
+                info!("super_resolution: FSR 3.1 not compiled into this binary; disabled");
             }
         }
     }
