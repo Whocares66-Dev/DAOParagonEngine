@@ -538,45 +538,51 @@ fn grid_hash(corner: vec3<f32>) -> f32 {
     return f32(v.x >> 8u) / 16777216.0; // the 24 bits an f32 holds exactly
 }
 
-// 2D value noise for terrain micro-detail and anti-tiling.
+// 2D value noise for terrain micro-detail and anti-tiling: x the value, yz its exact slope along p.
 @if(ENHANCED_RELIEF)
-fn dao_value_noise2(p: vec2<f32>) -> f32 {
-    let i = floor(p);
+fn dao_value_noise2(p: vec2<f32>) -> vec3<f32> {
+    let i = vec3<f32>(floor(p), 0.0);
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
-    let a = grid_hash(vec3<f32>(i, 0.0));
-    let b = grid_hash(vec3<f32>(i, 0.0) + vec3<f32>(1.0, 0.0, 0.0));
-    let c = grid_hash(vec3<f32>(i, 0.0) + vec3<f32>(0.0, 1.0, 0.0));
-    let d = grid_hash(vec3<f32>(i, 0.0) + vec3<f32>(1.0, 1.0, 0.0));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+    let du = 6.0 * f * (1.0 - f);
+    let a = grid_hash(i);
+    let b = grid_hash(i + vec3<f32>(1.0, 0.0, 0.0));
+    let c = grid_hash(i + vec3<f32>(0.0, 1.0, 0.0));
+    let d = grid_hash(i + vec3<f32>(1.0, 1.0, 0.0));
+    let value = mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+    return vec3<f32>(value, du * vec2<f32>(mix(b - a, d - c, u.y), mix(c - a, d - b, u.x)));
 }
 
+// How high the terrain's micro-detail stands from its lowest to its highest, in metres.
+@if(ENHANCED_RELIEF)
+const TERRAIN_GRAIN_HEIGHT: f32 = 0.07;
+
 // Procedural close-up terrain micro-detail and subtle hillside anti-tiling.
-// Returns (micro_normal_x, micro_normal_y, albedo_multiplier, specular_multiplier).
+// Returns (tilt_x, tilt_z, albedo_multiplier, specular_multiplier): the tilt is what the grain adds to an upward
+// normal's world x and z.
 @if(ENHANCED_RELIEF)
 fn dao_terrain_detail(world_xz: vec2<f32>, dist: f32) -> vec4<f32> {
     // Low-frequency organic macro variation (~13 m & ~5 m wavelengths) to break up hillside tiling.
     let macro_fade = smoothstep(3.0, 12.0, dist);
-    let m0 = dao_value_noise2(world_xz * 0.075);
-    let m1 = dao_value_noise2(world_xz * 0.19 + vec2<f32>(17.3, -9.1));
+    let m0 = dao_value_noise2(world_xz * 0.075).x;
+    let m1 = dao_value_noise2(world_xz * 0.19 + vec2<f32>(17.3, -9.1)).x;
     let macro_var = (m0 * 0.65 + m1 * 0.35 - 0.5) * 0.13 * macro_fade;
 
     // Close-up micro-grain & subtle normal perturbation (fades smoothly over 2..20 m).
     let near_fade = 1.0 - smoothstep(2.0, 20.0, dist);
-    var micro_n = vec2<f32>(0.0);
+    var tilt = vec2<f32>(0.0);
     var micro_alb = 0.0;
     var micro_spec = 1.0;
     if (near_fade > 0.001) {
-        let p_fine = world_xz * 2.1;
-        let eps = 0.08;
-        let h_c = dao_value_noise2(p_fine) * 0.65 + dao_value_noise2(world_xz * 5.7 + vec2<f32>(4.1, 7.9)) * 0.35;
-        let h_x = dao_value_noise2(p_fine + vec2<f32>(eps, 0.0));
-        let h_y = dao_value_noise2(p_fine + vec2<f32>(0.0, eps));
-        micro_n = clamp(vec2<f32>(h_c - h_x, h_c - h_y) * (1.8 * near_fade), vec2<f32>(-0.16), vec2<f32>(0.16));
-        micro_alb = (h_c - 0.5) * 0.11 * near_fade;
-        micro_spec = 1.0 + (h_c - 0.5) * 0.28 * near_fade;
+        let coarse = dao_value_noise2(world_xz * 2.1);
+        let fine = dao_value_noise2(world_xz * 5.7 + vec2<f32>(4.1, 7.9));
+        let height = coarse.x * 0.65 + fine.x * 0.35;
+        let slope = coarse.yz * (0.65 * 2.1) + fine.yz * (0.35 * 5.7);
+        tilt = -slope * (TERRAIN_GRAIN_HEIGHT * near_fade);
+        micro_alb = (height - 0.5) * 0.11 * near_fade;
+        micro_spec = 1.0 + (height - 0.5) * 0.28 * near_fade;
     }
-    return vec4<f32>(micro_n.x, micro_n.y, 1.0 + macro_var + micro_alb, micro_spec);
+    return vec4<f32>(tilt, 1.0 + macro_var + micro_alb, micro_spec);
 }
 @else
 fn dao_terrain_detail(world_xz: vec2<f32>, dist: f32) -> vec4<f32> {

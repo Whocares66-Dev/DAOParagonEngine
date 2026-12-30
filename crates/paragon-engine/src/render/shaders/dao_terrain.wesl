@@ -525,13 +525,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let albedo = a.colour * w.x + b.colour * w.y + c.colour * w.z; // r0
 
     let detail = dao_terrain_detail(p.xz, eye_dist);
-    var nm = (a.normal * w.x + b.normal * w.y + c.normal * w.z) * 2.0 - 1.0 + detail.xy;
+    var nm = (a.normal * w.x + b.normal * w.y + c.normal * w.z) * 2.0 - 1.0;
     let nm_len2 = dot(nm, nm);
     if (nm_len2 > 0.96) {
         nm *= sqrt(0.96 / nm_len2);
     }
     let nz = sqrt(max(1.0 - dot(nm, nm), 0.0));
-    let n = normalize(nz * geometric + nm.x * tangent + nm.y * binormal);
+    // The grain is a height over the world's x and z, so it tilts the world's normal, the less the steeper the ground.
+    let grain = vec3<f32>(detail.x, 0.0, detail.y) * geometric.y;
+    let n = normalize(nz * geometric + nm.x * tangent + nm.y * binormal + grain);
 
     // Terrain1.psh lights the sun with the normal map. COLOR0 arrives already lit.
     let sun_authored = material.sun_color.rgb;
