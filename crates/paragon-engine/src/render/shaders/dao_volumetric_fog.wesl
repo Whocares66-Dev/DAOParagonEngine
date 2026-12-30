@@ -20,6 +20,7 @@ import bevy_pbr::render::mesh_view_bindings::{
     directional_shadow_textures,
     directional_shadow_textures_comparison_sampler,
 };
+import paragon_engine::render::shaders::dao_common::{grid_hash, interleaved_gradient_noise};
 
 struct VolumetricFogUniform {
     // x: lens_x = 2 / clip_from_view[0].x
@@ -63,28 +64,18 @@ const VOL_PI: f32 = 3.14159265;
 const VOL_TAU: f32 = 6.2831853;
 const VOL_GOLDEN_ANGLE: f32 = 2.39996323;
 
-fn ign(pixel: vec2<f32>) -> f32 {
-    return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
-}
-
-fn hash31(p: vec3<f32>) -> f32 {
-    var q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
-    q += dot(q, q.yxz + 33.33);
-    return fract((q.x + q.y) * q.z);
-}
-
 fn value_noise_3d(p: vec3<f32>) -> f32 {
     let i = floor(p);
     let f = fract(p);
     let s = f * f * (3.0 - 2.0 * f);
-    let n000 = hash31(i + vec3<f32>(0.0, 0.0, 0.0));
-    let n100 = hash31(i + vec3<f32>(1.0, 0.0, 0.0));
-    let n010 = hash31(i + vec3<f32>(0.0, 1.0, 0.0));
-    let n110 = hash31(i + vec3<f32>(1.0, 1.0, 0.0));
-    let n001 = hash31(i + vec3<f32>(0.0, 0.0, 1.0));
-    let n101 = hash31(i + vec3<f32>(1.0, 0.0, 1.0));
-    let n011 = hash31(i + vec3<f32>(0.0, 1.0, 1.0));
-    let n111 = hash31(i + vec3<f32>(1.0, 1.0, 1.0));
+    let n000 = grid_hash(i + vec3<f32>(0.0, 0.0, 0.0));
+    let n100 = grid_hash(i + vec3<f32>(1.0, 0.0, 0.0));
+    let n010 = grid_hash(i + vec3<f32>(0.0, 1.0, 0.0));
+    let n110 = grid_hash(i + vec3<f32>(1.0, 1.0, 0.0));
+    let n001 = grid_hash(i + vec3<f32>(0.0, 0.0, 1.0));
+    let n101 = grid_hash(i + vec3<f32>(1.0, 0.0, 1.0));
+    let n011 = grid_hash(i + vec3<f32>(0.0, 1.0, 1.0));
+    let n111 = grid_hash(i + vec3<f32>(1.0, 1.0, 1.0));
     let nx00 = mix(n000, n100, s.x);
     let nx10 = mix(n010, n110, s.x);
     let nx01 = mix(n001, n101, s.x);
@@ -275,8 +266,8 @@ fn volumetric_fog_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     // moody right beside sunlit golden openings.
     let ms_floor = mix(0.06, 0.16, smoothstep(0.82, 0.98, cos_theta));
 
-    let jitter = ign(in.position.xy);
-    let penumbra_seed = ign(in.position.xy + vec2<f32>(23.0, 41.0));
+    let jitter = interleaved_gradient_noise(in.position.xy);
+    let penumbra_seed = interleaved_gradient_noise(in.position.xy + vec2<f32>(23.0, 41.0));
     let inv_steps = 1.0 / f32(steps);
     let h_falloff = u.height_params.x;
     let y0 = u.height_params.y;

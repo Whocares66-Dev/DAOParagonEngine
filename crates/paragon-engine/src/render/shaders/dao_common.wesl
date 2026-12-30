@@ -522,23 +522,32 @@ fn dao_env_fresnel_boost(n: vec3<f32>, v: vec3<f32>, exponent: f32) -> f32 {
     return 1.0;
 }
 
-// Precision-safe, sin-free 2D value noise (Dave Hoskins hash12) for terrain micro-detail & anti-tiling.
-@if(ENHANCED_RELIEF)
-fn dao_hash12(p: vec2<f32>) -> f32 {
-    var p3 = fract(vec3<f32>(p.x, p.y, p.x) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
+// The random value, 0 to 1, of a corner of a noise grid: `corner` is whole numbers. (PCG3D: Jarzynski and Olano, "Hash
+// Functions for GPU Rendering", JCGT 2020.)
+//
+// Integer arithmetic, so the cells that share a corner agree on its value. A float hash does not hold that: NVIDIA's
+// Vulkan compiler makes `(i + 1) * k` into `i * k + k`, whose last bits differ, and the hash turns that into another
+// value, a seam along the cell's edge (#669).
+fn grid_hash(corner: vec3<f32>) -> f32 {
+    var v = bitcast<vec3<u32>>(vec3<i32>(corner)) * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> vec3<u32>(16u);
+    v.x += v.y * v.z;
+    return f32(v.x >> 8u) / 16777216.0; // the 24 bits an f32 holds exactly
 }
 
+// 2D value noise for terrain micro-detail and anti-tiling.
 @if(ENHANCED_RELIEF)
 fn dao_value_noise2(p: vec2<f32>) -> f32 {
     let i = floor(p);
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
-    let a = dao_hash12(i);
-    let b = dao_hash12(i + vec2<f32>(1.0, 0.0));
-    let c = dao_hash12(i + vec2<f32>(0.0, 1.0));
-    let d = dao_hash12(i + vec2<f32>(1.0, 1.0));
+    let a = grid_hash(vec3<f32>(i, 0.0));
+    let b = grid_hash(vec3<f32>(i, 0.0) + vec3<f32>(1.0, 0.0, 0.0));
+    let c = grid_hash(vec3<f32>(i, 0.0) + vec3<f32>(0.0, 1.0, 0.0));
+    let d = grid_hash(vec3<f32>(i, 0.0) + vec3<f32>(1.0, 1.0, 0.0));
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
