@@ -7,6 +7,7 @@
 //                                                 boost + additive linear HDR composite)
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
+import paragon_engine::render::shaders::dao_common::interleaved_gradient_noise;
 
 struct SunShaftsUniform {
     // x: lens_x = 2 / clip_from_view[0].x
@@ -94,8 +95,8 @@ fn sun_shafts_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     // solar-disc tangential offset per tap creates physical penumbrae so light wraps softly
     // around thin ridges, branches, and distant silhouettes instead of cutting razor-sharp gaps.
     let pixel = in.position.xy;
-    let jitter = fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
-    let jitter_t = fract(52.9829189 * fract(dot(pixel + vec2<f32>(17.0, 31.0), vec2<f32>(0.06711056, 0.00583715))));
+    let jitter = interleaved_gradient_noise(pixel);
+    let jitter_t = interleaved_gradient_noise(pixel + vec2<f32>(17.0, 31.0));
     let dir_uv = select(vec2<f32>(1.0, 0.0), delta / uv_dist, uv_dist > 1e-5);
     let perp_uv = vec2<f32>(-dir_uv.y / max(aspect, 0.5), dir_uv.x);
     let inv_steps = 1.0 / f32(steps);
