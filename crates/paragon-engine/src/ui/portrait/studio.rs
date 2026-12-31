@@ -4,7 +4,7 @@ use super::rig::shoot;
 use super::rows::{override_of, row_of};
 use super::sitter::{collect_bones, pose, sitter_look_from_parts};
 use super::{
-    Compiling, DisplayScale, LAYER, PAPERDOLL, PortraitNames, PortraitRig, Registered, Rig, drawn, figure_camera,
+    Compiling, DisplayScale, LAYERS, PAPERDOLL, PortraitNames, PortraitRig, Registered, Rig, drawn, figure_camera,
     figure_meshes, gamma_target, light, scaled_figure_size, stand_in_light, unpadded,
 };
 use crate::render::material::character::DaoCharacter;
@@ -35,8 +35,19 @@ use paragon_formats::save::SavedPortrait;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-/// Where the portrait's scene stands: far under the level.
+/// Where the portrait's first scene stands: far under the level.
 pub(super) const SCENE_AT: Vec3 = Vec3::new(0.0, -2000.0, 0.0);
+
+/// Horizontal separation between concurrent offscreen portrait scenes.
+const SLOT_SPACING: f32 = 50.0;
+
+/// Distinct camera orders for concurrent portrait slots (avoiding paperdoll `-3`, screenshot `-4`, and world `0`).
+const SLOT_CAMERA_ORDERS: [isize; LAYERS.len()] = [-2, -5, -6, -7];
+
+/// World-space origin of concurrent portrait `slot`'s scene.
+fn scene_at(slot: usize) -> Vec3 {
+    SCENE_AT + Vec3::X * (slot as f32 * SLOT_SPACING)
+}
 
 #[derive(Resource, Default)]
 pub struct Studio {
@@ -46,14 +57,14 @@ pub struct Studio {
     asked: HashSet<u32>,
     /// Extra subjects requested directly by mods or callers (e.g. non-party creatures in combat UI).
     extra_subjects: HashSet<u32>,
-    /// The one under way.
-    current: Option<Current>,
+    /// Portraits currently under way in parallel (at most [`LAYERS.len()`], each on its own render layer).
+    active: Vec<Current>,
     /// The count of the renderers set up, as the engine's (`Setup::s_counter` 0x00C3905C).
     counter: u32,
     /// Render target edge size (in physical pixels) scaled to the current game resolution.
     rendered_size: u32,
-    /// The active portrait's pixels once the GPU readback completes.
-    done: Option<Vec<u8>>,
+    /// Completed GPU readbacks keyed by the active slot's camera entity.
+    done: HashMap<Entity, Vec<u8>>,
     /// Stage figure used for the registered portrait. An older readback may arrive after a preset change.
     pub(crate) paper_source: Option<Entity>,
     /// Generation of [`crate::scripting::rules::RulesReplaced`] this studio state belongs to.
@@ -63,9 +74,54 @@ pub struct Studio {
     owned_keys: HashSet<String>,
 }
 
+/// Visible HUD portrait bar subjects (`portraits.gfx`): party members and summons when not in character creation
+/// (`front_end == 1`, where only `PAPERDOLL` renders).
+fn hud_members(tree: &paragon_core::gui::tree::Tree) -> impl Iterator<Item = u32> + '_ {
+    (tree.front_end != 1)
+        .then(|| tree.members.iter().chain(tree.summons.iter().flatten()).map(|m| m.id))
+        .into_iter()
+        .flatten()
+}
+
+/// Whether a portrait subject has a live figure in the scene (one not drawn yet, or not in the area, cannot render).
+fn subject_in_scene(member: u32, drawings: &crate::scripting::objects::ObjectDrawings, has_paper: bool) -> bool {
+    if member == PAPERDOLL {
+        has_paper
+    } else {
+        drawings.entity(member).is_some()
+    }
+}
+
 impl Studio {
     pub(super) fn has_work(&self) -> bool {
-        !self.queue.is_empty() || self.current.is_some()
+        !self.queue.is_empty() || !self.active.is_empty()
+    }
+
+    /// Count of visible HUD portrait bar subjects currently drawn in the scene that are still awaiting their first
+    /// portrait from this studio.
+    pub(crate) fn pending_hud_portraits(
+        &self,
+        tree: &paragon_core::gui::tree::Tree,
+        names: &PortraitNames,
+        drawings: &crate::scripting::objects::ObjectDrawings,
+    ) -> usize {
+        hud_members(tree)
+            .filter(|&id| subject_in_scene(id, drawings, false) && !names.0.contains_key(&id) && self.awaiting(id))
+            .count()
+    }
+
+    /// Whether `member` is still awaiting a portrait render attempt from this studio: either not yet asked,
+    /// queued, or currently rendering. Returns `false` if the studio already finished or gave up on `member`.
+    fn awaiting(&self, member: u32) -> bool {
+        !self.asked.contains(&member) || self.queue.contains(&member) || self.is_active(member)
+    }
+
+    fn is_active(&self, member: u32) -> bool {
+        self.active.iter().any(|c| c.member == member)
+    }
+
+    fn first_free_slot(&self) -> Option<usize> {
+        (0..LAYERS.len()).find(|&slot| !self.active.iter().any(|c| c.slot == slot))
     }
 
     /// Requests that the portrait studio render and register `img://portrait_<name>` for `creature_id`.
@@ -94,10 +150,23 @@ pub(super) fn release(
     mut studio: ResMut<Studio>,
     mut names: ResMut<PortraitNames>,
     registered: Res<Registered>,
+    mut commands: Commands,
 ) {
     for release in releases.read() {
         studio.asked.remove(&release.creature);
         studio.queue.retain(|&q| q != release.creature);
+        let mut i = 0;
+        while i < studio.active.len() {
+            if studio.active[i].member == release.creature {
+                let c = studio.active.remove(i);
+                studio.done.remove(&c.camera);
+                commands.entity(c.camera).try_despawn();
+                commands.entity(c.light).try_despawn();
+                commands.entity(c.scene).try_despawn();
+            } else {
+                i += 1;
+            }
+        }
         if let Some(name) = names.0.remove(&release.creature)
             && !names.0.values().any(|used| used.eq_ignore_ascii_case(&name))
         {
@@ -128,9 +197,9 @@ pub(super) fn sync_generation(
     studio.queue.clear();
     studio.asked.clear();
     studio.extra_subjects.clear();
-    studio.done = None;
+    studio.done.clear();
     studio.paper_source = None;
-    if let Some(c) = studio.current.take() {
+    for c in studio.active.drain(..) {
         commands.entity(c.camera).try_despawn();
         commands.entity(c.light).try_despawn();
         commands.entity(c.scene).try_despawn();
@@ -143,6 +212,8 @@ pub(super) fn sync_generation(
 }
 
 struct Current {
+    slot: usize,
+    layer: usize,
     member: u32,
     paper_source: Option<Entity>,
     /// The target's name, which becomes the member's `Portrait` token (`paragon_core::gui::portrait::setup`).
@@ -284,16 +355,12 @@ pub(super) fn ask(
         let tree = tree.lock();
         let in_chargen = tree.front_end == 1;
         // During character creation (`front_end == 1`), `portraits.gfx` is never shown — only `PAPERDOLL` renders.
+        members.extend(hud_members(&tree));
         if !in_chargen {
-            // The bar's members and summons, then the camp's pool and the party picker's followers.
-            let pool = tree.pool_members.iter().filter(|_| tree.in_camp);
-            members.extend(
-                tree.members
-                    .iter()
-                    .chain(tree.summons.iter().flatten())
-                    .chain(pool)
-                    .map(|m| m.id),
-            );
+            // After the bar's members and summons: the camp's pool and the party picker's followers.
+            if tree.in_camp {
+                members.extend(tree.pool_members.iter().map(|m| m.id));
+            }
             if let Some(picker) = &tree.picker {
                 members.extend(picker.names.keys().copied());
             }
@@ -515,8 +582,8 @@ fn subject_pose(
     pose
 }
 
-/// The rules [`make`] reads for the next portrait in the queue, where the studio comes to begin one this frame: none
-/// under way, or the one under way finished (its picture read back).
+/// The rules [`make`] reads for the next portraits in the queue, up to the number of free concurrent slots
+/// (counting active slots whose readbacks already completed and will drain at the start of [`make`]).
 pub(super) fn subject(
     install: Res<Install>,
     studio: Res<Studio>,
@@ -533,72 +600,89 @@ pub(super) fn subject(
     )>,
     records: Query<&PortraitSettings>,
     hero_morphs: Option<Res<crate::creature::character::HeroMorphs>>,
-) -> Option<Subject> {
-    let begins = studio.current.is_none() || studio.done.is_some();
-    if !begins {
-        return None;
+) -> Vec<Subject> {
+    let finishing = studio
+        .active
+        .iter()
+        .filter(|c| studio.done.contains_key(&c.camera))
+        .count();
+    let available = LAYERS
+        .len()
+        .saturating_sub(studio.active.len().saturating_sub(finishing));
+    if available == 0 {
+        return Vec::new();
     }
     let has_paper = paper.iter().next().is_some();
-    // Pick the first queued subject whose figure is actually present in the scene so absent
-    // members never trigger per-frame `.utc` disk parses or starve queued live figures.
-    let member = studio.queue.iter().copied().find(|&m| {
-        if m == PAPERDOLL {
-            has_paper
-        } else {
-            drawings.entity(m).is_some()
+    let paper_ref = paper.iter().next().map(|(_, paper)| paper);
+    // Pick up to `available` queued subjects whose figures are present in the scene and not already rendering,
+    // so absent members never trigger per-frame `.utc` disk parses or starve queued live figures.
+    let mut subjects = Vec::new();
+    for &member in &studio.queue {
+        if subjects.len() >= available {
+            break;
         }
-    })?;
-    let subject = table.entity(member).and_then(|entity| objects.get(entity).ok());
-    let creature = subject.and_then(|(_, _, creature, _, _)| creature);
-    let holdings = subject.and_then(|(_, _, _, holdings, _)| holdings);
-    let paper = paper.iter().next().map(|(_, paper)| paper);
-    let who = if member == PAPERDOLL {
-        (
-            "paperdoll".into(),
-            paper.map_or(0, |p| p.appearance),
-            paper.map_or(0, |p| p.gender),
-        )
-    } else {
-        (
-            subject.map_or_else(String::new, |(object, _, _, _, _)| object.tag.clone()),
-            subject
-                .and_then(|(_, model, _, _, _)| model)
-                .map_or(0, |model| model.appearance),
-            paragon_core::world::creature::appearance::gender(creature),
-        )
-    };
-    let looks = sitter_look_from_parts(
-        &install.0,
-        member,
-        hero.0,
-        subject.map(|(object, model, creature, holdings, _)| (object, model, creature, holdings)),
-        || {
-            crate::creature::character::worn_items_with_looks(holdings, creature.map(|c| &c.slot_looks), |id| {
-                let (object, _, _, _, item) = objects.get(table.entity(id)?).ok()?;
-                Some((object, item?))
-            })
-        },
-        paper,
-        hero_morphs.as_deref(),
-    );
-    // The hero's record alone (`ApplySavedPortraitSettings` 0x006ADA50 is the player character's); the paper creature,
-    // no object of the rules, has the page's sliders for one ([`make`]).
-    let record = (member == hero.0)
-        .then(|| hero_record(table.entity(member).and_then(|entity| records.get(entity).ok())))
-        .flatten();
-    Some(Subject {
-        member,
-        who,
-        original: creature.and_then(|c| c.original_appearance),
-        looks,
-        record,
-    })
+        if !subject_in_scene(member, &drawings, has_paper) {
+            continue;
+        }
+        let still_active = studio
+            .active
+            .iter()
+            .any(|c| c.member == member && !studio.done.contains_key(&c.camera));
+        if still_active || subjects.iter().any(|s: &Subject| s.member == member) {
+            continue;
+        }
+        let subject = table.entity(member).and_then(|entity| objects.get(entity).ok());
+        let creature = subject.and_then(|(_, _, creature, _, _)| creature);
+        let holdings = subject.and_then(|(_, _, _, holdings, _)| holdings);
+        let who = if member == PAPERDOLL {
+            (
+                "paperdoll".into(),
+                paper_ref.map_or(0, |p| p.appearance),
+                paper_ref.map_or(0, |p| p.gender),
+            )
+        } else {
+            (
+                subject.map_or_else(String::new, |(object, _, _, _, _)| object.tag.clone()),
+                subject
+                    .and_then(|(_, model, _, _, _)| model)
+                    .map_or(0, |model| model.appearance),
+                paragon_core::world::creature::appearance::gender(creature),
+            )
+        };
+        let looks = sitter_look_from_parts(
+            &install.0,
+            member,
+            hero.0,
+            subject.map(|(object, model, creature, holdings, _)| (object, model, creature, holdings)),
+            || {
+                crate::creature::character::worn_items_with_looks(holdings, creature.map(|c| &c.slot_looks), |id| {
+                    let (object, _, _, _, item) = objects.get(table.entity(id)?).ok()?;
+                    Some((object, item?))
+                })
+            },
+            paper_ref,
+            hero_morphs.as_deref(),
+        );
+        // The hero's record alone (`ApplySavedPortraitSettings` 0x006ADA50 is the player character's); the paper creature,
+        // no object of the rules, has the page's sliders for one ([`make`]).
+        let record = (member == hero.0)
+            .then(|| hero_record(table.entity(member).and_then(|entity| records.get(entity).ok())))
+            .flatten();
+        subjects.push(Subject {
+            member,
+            who,
+            original: creature.and_then(|c| c.original_appearance),
+            looks,
+            record,
+        });
+    }
+    subjects
 }
 
-/// The studio: one portrait at a time, a camera until the figure is drawn, then the readback. The rules of the portrait
-/// it begins are [`subject`]'s.
+/// The studio: up to [`LAYERS.len()`] portraits in parallel, each on its own render layer and camera until its figure
+/// is drawn, then read back. The rules of the portraits it begins are [`subject`]'s.
 pub(super) fn make(
-    In(subject): In<Option<Subject>>,
+    In(subjects): In<Vec<Subject>>,
     mut commands: Commands,
     mut studio: ResMut<Studio>,
     mut images: ResMut<Assets<Image>>,
@@ -613,14 +697,7 @@ pub(super) fn make(
     settings: Option<Res<crate::settings::Settings>>,
     mut drawn_portraits: MessageWriter<super::PortraitDrawn>,
 ) {
-    // Whether a subject has a figure in the scene (one not drawn yet, or not in the area, has no portrait yet).
-    let in_scene = |member: u32| -> bool {
-        if member == PAPERDOLL {
-            paper.iter().next().is_some()
-        } else {
-            objects.entity(member).is_some()
-        }
-    };
+    let has_paper = paper.iter().next().is_some();
     let Figures {
         children,
         names: node_names,
@@ -637,56 +714,67 @@ pub(super) fn make(
     let Some(rig) = rig.as_deref() else {
         return;
     };
-    // A finished picture: registered under the name its target was set up with, which is the token. `Setup`
+    // Finished pictures: registered under the name each target was set up with, which is the token. `Setup`
     // (0x007F3E20) hands the token over before the render (0x007F3FD5), the target being live; here it is given once
     // the copy is there to be asked for. The registry finds a picture by its name in lower case (the texture cache's
     // names have no case).
-    if let Some(padded) = studio.done.take()
-        && let Some(c) = studio.current.take()
-    {
-        let picture = Picture {
-            width: c.size,
-            height: c.size,
-            rgba: unpadded(&padded, c.size, c.size),
-        };
-        if c.member == PAPERDOLL {
-            studio.paper_source = c.paper_source;
-        }
-        let name = c.name;
-        info!("portrait: {name} made ({}x{})", c.size, c.size);
-        // PARAGON_PORTRAIT_DUMP=<folder>: each picture as a PNG, for a look.
-        if let Some(dir) = settings.as_ref().and_then(|s| s.gui.portrait_dump.as_deref()) {
-            let _ = std::fs::write(
-                std::path::Path::new(&dir).join(format!("{name}.png")),
-                paragon_gui::gfx::encode_png(&picture),
-            );
-        }
-        let key = name.to_ascii_lowercase();
-        let previous = names.0.insert(c.member, name.clone());
-        let mut reg = registered.0.lock().unwrap();
-        reg.insert(key.clone(), picture);
-        studio.owned_keys.insert(key);
-        if let Some(previous) = previous
-            && !names.0.values().any(|used| used.eq_ignore_ascii_case(&previous))
-        {
-            let prev_key = previous.to_ascii_lowercase();
-            reg.remove(&prev_key);
-            studio.owned_keys.remove(&prev_key);
-        }
-        drop(reg);
-        drawn_portraits.write(super::PortraitDrawn { name });
-        commands.entity(c.camera).despawn();
-        commands.entity(c.light).despawn();
-        commands.entity(c.scene).despawn();
-    }
-    // The one under way: the figure drawn and dressed, the frames it needs to draw (the pipelines may still be
-    // compiling), then the readback.
     let studio = &mut *studio;
-    if let Some(current) = studio.current.as_mut() {
-        let now = Instant::now();
-        // The pictures still to come for the figure's own textures.
-        let own_pending =
-            |textures: &HashSet<AssetId<Image>>| pending_assets.as_ref().map_or(0, |p| p.pictures_for(textures));
+    let mut i = 0;
+    while i < studio.active.len() {
+        let camera = studio.active[i].camera;
+        if let Some(padded) = studio.done.remove(&camera) {
+            let c = studio.active.remove(i);
+            let picture = Picture {
+                width: c.size,
+                height: c.size,
+                rgba: unpadded(&padded, c.size, c.size),
+            };
+            if c.member == PAPERDOLL {
+                studio.paper_source = c.paper_source;
+            }
+            let name = c.name;
+            info!("portrait: {name} made ({}x{})", c.size, c.size);
+            // PARAGON_PORTRAIT_DUMP=<folder>: each picture as a PNG, for a look.
+            if let Some(dir) = settings.as_ref().and_then(|s| s.gui.portrait_dump.as_deref()) {
+                let _ = std::fs::write(
+                    std::path::Path::new(&dir).join(format!("{name}.png")),
+                    paragon_gui::gfx::encode_png(&picture),
+                );
+            }
+            let key = name.to_ascii_lowercase();
+            let previous = names.0.insert(c.member, name.clone());
+            let mut reg = registered.0.lock().unwrap();
+            reg.insert(key.clone(), picture);
+            studio.owned_keys.insert(key);
+            if let Some(previous) = previous
+                && !names.0.values().any(|used| used.eq_ignore_ascii_case(&previous))
+            {
+                let prev_key = previous.to_ascii_lowercase();
+                reg.remove(&prev_key);
+                studio.owned_keys.remove(&prev_key);
+            }
+            drop(reg);
+            drawn_portraits.write(super::PortraitDrawn { name });
+            commands.entity(c.camera).try_despawn();
+            commands.entity(c.light).try_despawn();
+            commands.entity(c.scene).try_despawn();
+        } else {
+            i += 1;
+        }
+    }
+    studio
+        .done
+        .retain(|camera, _| studio.active.iter().any(|c| c.camera == *camera));
+    // Active portraits under way: each figure drawn and dressed on its own render layer, the frames it needs to draw
+    // (the pipelines may still be compiling), then its readback.
+    let now = Instant::now();
+    // The pictures still to come for a figure's own textures.
+    let own_pending =
+        |textures: &HashSet<AssetId<Image>>| pending_assets.as_ref().map_or(0, |p| p.pictures_for(textures));
+    let expected_generation = studio.rules_generation;
+    let mut i = 0;
+    while i < studio.active.len() {
+        let current = &mut studio.active[i];
         // Its progress: until the figure is dressed its textures are not known, and while any is still to come it
         // waits in the pool's queue with the area's, so the queue's draining is its progress. Once its own textures
         // are in, the frames it counts towards the read are (below), and the area's queue no longer matters.
@@ -696,7 +784,8 @@ pub(super) fn make(
                 .note(pending_assets.as_ref().map_or(0, |p| p.remaining()), now);
         }
         if let Some(gave_up) = current.wait.gave_up(now) {
-            let c = studio.current.take().expect("checked Some above");
+            let c = studio.active.remove(i);
+            studio.done.remove(&c.camera);
             warn!(
                 "portrait: gave up ({gave_up:?}) waiting for {} after {:.1} s (dressed={}, read={})",
                 c.name,
@@ -707,18 +796,18 @@ pub(super) fn make(
             commands.entity(c.camera).try_despawn();
             commands.entity(c.light).try_despawn();
             commands.entity(c.scene).try_despawn();
-            return;
+            continue;
         }
         if !current.dressed && figure_meshes(current.sitter, &children, &meshes, &materials, &standards).1 {
             current.dressed = true;
             current.bones = collect_bones(current.sitter, &children, &bone_nodes);
-            // On the portrait layer alone, and each character material its own, which the rig lights.
+            // On this slot's portrait layer alone, and each character material its own, which the rig lights.
             for d in children.iter_descendants(current.sitter) {
                 if meshes.get(d).is_err() {
                     continue;
                 }
                 let mut entity = commands.entity(d);
-                entity.insert(RenderLayers::layer(LAYER));
+                entity.insert(RenderLayers::layer(current.layer));
                 if let Ok(MeshMaterial3d(handle)) = materials.get(d)
                     && let Some(mut material) = characters.get(handle).cloned()
                 {
@@ -785,167 +874,180 @@ pub(super) fn make(
         let ready = drawn(current.frames, current.quiet);
         if ready && !current.read {
             debug!(
-                "portrait: read after {} frames, {} character materials lit",
+                "portrait: read {} after {} frames, {} character materials lit (slot {}, layer {})",
+                current.name,
                 current.frames,
-                current.materials.len()
+                current.materials.len(),
+                current.slot,
+                current.layer,
             );
             current.read = true;
-            let expected_generation = studio.rules_generation;
             let expected_camera = current.camera;
             commands.spawn(ReadbackOnce::texture(current.image.clone())).observe(
                 move |mut event: On<ReadbackComplete>, mut studio: ResMut<Studio>, mut commands: Commands| {
                     if studio.rules_generation == expected_generation
-                        && studio.current.as_ref().is_some_and(|c| c.camera == expected_camera)
+                        && studio.active.iter().any(|c| c.camera == expected_camera)
                     {
-                        studio.done = Some(std::mem::take(&mut event.data));
+                        studio.done.insert(expected_camera, std::mem::take(&mut event.data));
                     }
                     commands.entity(event.entity).try_despawn();
                 },
             );
         }
-        return;
+        i += 1;
     }
-    // Read for this member by [`subject`], which picked the first queued subject present in the scene.
-    let Some(Subject {
+    // Fill any free concurrent slots with the queued subjects read by [`subject`].
+    let paper_source = paper.iter().next().map(|(entity, _)| entity);
+    for Subject {
         member,
         who: (tag, appearance, gender),
         original,
         looks: (file, mut look),
         record,
-    }) = subject
-    else {
-        return;
-    };
-    if let Some(pos) = studio.queue.iter().position(|&q| q == member) {
-        studio.queue.remove(pos);
-    }
-    if !in_scene(member) {
-        // Not in the scene (yet): asked again later.
-        studio.asked.remove(&member);
-        return;
-    }
-    let size = studio.rendered_size.max(PORTRAIT_SIZE);
-    // `PortraitRenderer::Setup` (0x007F3E20): the target's name, and the clone's appearance type and gender, by which
-    // its clips are found. Setup runs once a renderer: a creature whose renderer stands (a picture of the studio's at
-    // this size under its name) is rendered again into that target under that name (`CCCreature::UpdatePortrait`
-    // 0x006AE2D0), so the movies showing it are drawn the new picture with no reload.
-    let setup = match standing_target(&names, &registered, member, size) {
-        Some(name) => paragon_core::gui::portrait::Setup {
-            name,
+    } in subjects
+    {
+        let Some(slot) = studio.first_free_slot() else {
+            break;
+        };
+        if studio.is_active(member) {
+            continue;
+        }
+        if let Some(pos) = studio.queue.iter().position(|&q| q == member) {
+            studio.queue.remove(pos);
+        }
+        if !subject_in_scene(member, &objects, has_paper) {
+            // Not in the scene (yet): asked again later.
+            studio.asked.remove(&member);
+            continue;
+        }
+        let size = studio.rendered_size.max(PORTRAIT_SIZE);
+        // `PortraitRenderer::Setup` (0x007F3E20): the target's name, and the clone's appearance type and gender, by which
+        // its clips are found. Setup runs once a renderer: a creature whose renderer stands (a picture of the studio's at
+        // this size under its name) is rendered again into that target under that name (`CCCreature::UpdatePortrait`
+        // 0x006AE2D0), so the movies showing it are drawn the new picture with no reload.
+        let setup = match standing_target(&names, &registered, member, size) {
+            Some(name) => paragon_core::gui::portrait::Setup {
+                name,
+                appearance,
+                gender,
+            },
+            None => paragon_core::gui::portrait::setup(&mut studio.counter, &tag, appearance, gender),
+        };
+        let female = setup.gender == GENDER_FEMALE;
+        // The appearance's original type (+0x5A), which PlaceCamera compares with the type: none kept is the type itself
+        // (`SetAppearanceType` records one when it first changes the type).
+        let original = original.unwrap_or(appearance);
+        let mut pose = subject_pose(&install.0, &tag, (appearance, original), record);
+        if member == PAPERDOLL {
+            pose.apply_moves(&paper_moves(&tree.lock()));
+        }
+        // The appearance's type as a humanoid's or not (`ForScript_IsHumanoid` 0x006A25A0).
+        let humanoid = paragon_data::install_data::is_combat_humanoid(&install.0, appearance);
+        // The figure's looks, without the weapons and the helmet, and the clip it is held in (`refresh_clone`, 0x007F4440).
+        let worn = look.as_mut().map(|look| std::mem::take(&mut look.equipment));
+        let clone = refresh_clone(
+            worn.unwrap_or_default(),
+            |item| item.slot,
             appearance,
+            original,
+            humanoid,
             gender,
-        },
-        None => paragon_core::gui::portrait::setup(&mut studio.counter, &tag, appearance, gender),
-    };
-    let female = setup.gender == GENDER_FEMALE;
-    // The appearance's original type (+0x5A), which PlaceCamera compares with the type: none kept is the type itself
-    // (`SetAppearanceType` records one when it first changes the type).
-    let original = original.unwrap_or(appearance);
-    let mut pose = subject_pose(&install.0, &tag, (appearance, original), record);
-    if member == PAPERDOLL {
-        pose.apply_moves(&paper_moves(&tree.lock()));
+        );
+        let posed = clone.clip;
+        if let Some(look) = look.as_mut() {
+            look.equipment = clone.wears;
+        }
+        let layer = LAYERS[slot];
+        let order = SLOT_CAMERA_ORDERS[slot];
+        // The portrait's scene: the game's axes (Z up), far under the level, the figure at its origin turned by the
+        // rotation.
+        let scene = commands
+            .spawn((
+                Name::new(format!("portrait scene {tag}")),
+                Transform::from_translation(scene_at(slot))
+                    .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+                Visibility::default(),
+            ))
+            .id();
+        let sitter = commands
+            .spawn((
+                Name::new(format!("portrait figure {tag}")),
+                // Turned about Z to face as PlaceCamera's SetOrientation has it (its bearing, `Vector3::ToAngle`, in
+                // degrees).
+                Transform::from_rotation(Quat::from_rotation_z(
+                    paragon_core::gui::portrait::figure_facing(pose.rotation)
+                        .to_angle()
+                        .to_radians(),
+                )),
+                Visibility::default(),
+                RenderLayers::layer(layer),
+                crate::world::level::figures::Sitter {
+                    file,
+                    look,
+                    cube: rig.cube.clone(),
+                    drawn: false,
+                    posed: false,
+                },
+                ChildOf(scene),
+            ))
+            .id();
+        // The clip it is posed by (`refresh_clone`'s: anim_base 677 male, 678 female, the portrait expression, where the
+        // appearance is its original one and a humanoid's; for the appearance as it stands, the clip behind it by the name
+        // pattern if the table's row has no file).
+        let clip = posed
+            .and_then(|id| {
+                install
+                    .0
+                    .anim_clip(setup.appearance, setup.gender, id)
+                    .or_else(|| Some(format!("default.{}_exp.ani", if female { "hf" } else { "hm" })))
+            })
+            .and_then(|file| install.0.read(&file).ok())
+            .and_then(|b| Clip::parse(&b).ok());
+        if posed.is_some() && clip.is_none() {
+            warn!("portrait: no expression clip for {tag}: the figure keeps its bind pose");
+        }
+        let light = commands.spawn((stand_in_light(layer), Transform::default(), Rig)).id();
+        let handle = gamma_target(&mut images, size, size);
+        let [red, green, blue, alpha] = PORTRAIT_CLEAR_COLOR;
+        let camera = commands
+            .spawn((
+                figure_camera(&handle, PORTRAIT_FOV, PORTRAIT_NEAR, PORTRAIT_FAR),
+                Camera {
+                    order,
+                    clear_color: Color::srgba(red, green, blue, alpha).into(),
+                    ..default()
+                },
+                Hdr,
+                Transform::default(),
+                RenderLayers::layer(layer),
+                Rig,
+            ))
+            .id();
+        studio.active.push(Current {
+            slot,
+            layer,
+            member,
+            paper_source,
+            name: setup.name,
+            camera,
+            scene,
+            sitter,
+            pose,
+            light,
+            bones: HashMap::new(),
+            materials: Vec::new(),
+            dressed: false,
+            clip,
+            image: handle,
+            size,
+            frames: 0,
+            wait: Wait::begin(Instant::now()),
+            textures: HashSet::new(),
+            quiet: 0,
+            read: false,
+            lit: None,
+        });
     }
-    // The appearance's type as a humanoid's or not (`ForScript_IsHumanoid` 0x006A25A0).
-    let humanoid = paragon_data::install_data::is_combat_humanoid(&install.0, appearance);
-    // The figure's looks, without the weapons and the helmet, and the clip it is held in (`refresh_clone`, 0x007F4440).
-    let worn = look.as_mut().map(|look| std::mem::take(&mut look.equipment));
-    let clone = refresh_clone(
-        worn.unwrap_or_default(),
-        |item| item.slot,
-        appearance,
-        original,
-        humanoid,
-        gender,
-    );
-    let posed = clone.clip;
-    if let Some(look) = look.as_mut() {
-        look.equipment = clone.wears;
-    }
-    // The portrait's scene: the game's axes (Z up), far under the level, the figure at its origin turned by the
-    // rotation.
-    let scene = commands
-        .spawn((
-            Name::new(format!("portrait scene {tag}")),
-            Transform::from_translation(SCENE_AT).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
-            Visibility::default(),
-        ))
-        .id();
-    let sitter = commands
-        .spawn((
-            Name::new(format!("portrait figure {tag}")),
-            // Turned about Z to face as PlaceCamera's SetOrientation has it (its bearing, `Vector3::ToAngle`, in
-            // degrees).
-            Transform::from_rotation(Quat::from_rotation_z(
-                paragon_core::gui::portrait::figure_facing(pose.rotation)
-                    .to_angle()
-                    .to_radians(),
-            )),
-            Visibility::default(),
-            RenderLayers::layer(LAYER),
-            crate::world::level::figures::Sitter {
-                file,
-                look,
-                cube: rig.cube.clone(),
-                drawn: false,
-                posed: false,
-            },
-            ChildOf(scene),
-        ))
-        .id();
-    // The clip it is posed by (`refresh_clone`'s: anim_base 677 male, 678 female, the portrait expression, where the
-    // appearance is its original one and a humanoid's; for the appearance as it stands, the clip behind it by the name
-    // pattern if the table's row has no file).
-    let clip = posed
-        .and_then(|id| {
-            install
-                .0
-                .anim_clip(setup.appearance, setup.gender, id)
-                .or_else(|| Some(format!("default.{}_exp.ani", if female { "hf" } else { "hm" })))
-        })
-        .and_then(|file| install.0.read(&file).ok())
-        .and_then(|b| Clip::parse(&b).ok());
-    if posed.is_some() && clip.is_none() {
-        warn!("portrait: no expression clip for {tag}: the figure keeps its bind pose");
-    }
-    let light = commands.spawn((stand_in_light(LAYER), Transform::default(), Rig)).id();
-    let handle = gamma_target(&mut images, size, size);
-    let [red, green, blue, alpha] = PORTRAIT_CLEAR_COLOR;
-    let camera = commands
-        .spawn((
-            figure_camera(&handle, PORTRAIT_FOV, PORTRAIT_NEAR, PORTRAIT_FAR),
-            Camera {
-                order: -2,
-                clear_color: Color::srgba(red, green, blue, alpha).into(),
-                ..default()
-            },
-            Hdr,
-            Transform::default(),
-            RenderLayers::layer(LAYER),
-            Rig,
-        ))
-        .id();
-    studio.current = Some(Current {
-        member,
-        paper_source: paper.iter().next().map(|(entity, _)| entity),
-        name: setup.name,
-        camera,
-        scene,
-        sitter,
-        pose,
-        light,
-        bones: HashMap::new(),
-        materials: Vec::new(),
-        dressed: false,
-        clip,
-        image: handle,
-        size,
-        frames: 0,
-        wait: Wait::begin(Instant::now()),
-        textures: HashSet::new(),
-        quiet: 0,
-        read: false,
-        lit: None,
-    });
 }
 
 #[cfg(test)]
@@ -1205,7 +1307,12 @@ mod tests {
         crate::scripting::objects::spawn_drawing(world, hero, ());
         world.resource_mut::<Studio>().queue.push(hero);
 
-        let sitter = world.run_system_once(subject).unwrap().expect("the hero sits");
+        let sitter = world
+            .run_system_once(subject)
+            .unwrap()
+            .into_iter()
+            .next()
+            .expect("the hero sits");
         let _ = std::fs::remove_dir_all(dir);
         let look = sitter.looks.1.expect("the hero's look");
         let worn: Vec<_> = look.equipment.iter().map(|item| (item.slot, item.heraldry)).collect();
@@ -1259,7 +1366,9 @@ mod tests {
                 },
             ))
             .id();
-        world.resource_mut::<Studio>().current = Some(Current {
+        world.resource_mut::<Studio>().active.push(Current {
+            slot: 0,
+            layer: LAYERS[0],
             member: 1,
             paper_source: None,
             name: String::new(),
@@ -1281,7 +1390,7 @@ mod tests {
             read: false,
             lit: None,
         });
-        world.run_system_once_with(make, None).unwrap();
+        world.run_system_once_with(make, Vec::new()).unwrap();
         let _ = std::fs::remove_dir_all(dir);
         let bound = &world.get::<MeshMaterial3d<DaoCharacter>>(mesh).unwrap().0;
         assert_ne!(bound, &original);
@@ -1324,7 +1433,9 @@ mod tests {
             pending.push_test_pending_for(vec![decal.clone()]);
             pending.push_test_pending();
         }
-        world.resource_mut::<Studio>().current = Some(Current {
+        world.resource_mut::<Studio>().active.push(Current {
+            slot: 0,
+            layer: LAYERS[0],
             member: 1,
             paper_source: None,
             name: String::new(),
@@ -1347,12 +1458,12 @@ mod tests {
             lit: None,
         });
         let current = |world: &World| {
-            let current = world.resource::<Studio>().current.as_ref();
+            let current = world.resource::<Studio>().active.first();
             current.map(|c| (c.dressed, c.frames, c.textures.contains(&decal.id())))
         };
 
         // Dressed, its decal still to come: no frame counted.
-        world.run_system_once_with(make, None).unwrap();
+        world.run_system_once_with(make, Vec::new()).unwrap();
         assert_eq!(current(world), Some((true, 0, true)));
 
         // Its decal in, an area texture still to come: the frames count.
@@ -1361,7 +1472,7 @@ mod tests {
             pending.advance_generation();
             pending.push_test_pending();
         }
-        world.run_system_once_with(make, None).unwrap();
+        world.run_system_once_with(make, Vec::new()).unwrap();
         assert_eq!(current(world), Some((true, 1, true)));
 
         // Waiting on its decal again past the ceiling, the queue having just drained a job: given up.
@@ -1372,9 +1483,9 @@ mod tests {
             let began = Instant::now() - (WAIT_MOST + std::time::Duration::from_secs(1));
             let mut wait = Wait::begin(began);
             wait.note(3, began);
-            world.resource_mut::<Studio>().current.as_mut().unwrap().wait = wait;
+            world.resource_mut::<Studio>().active[0].wait = wait;
         }
-        world.run_system_once_with(make, None).unwrap();
+        world.run_system_once_with(make, Vec::new()).unwrap();
         assert_eq!(current(world), None);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1573,7 +1684,7 @@ mod tests {
         {
             let mut studio = app.world_mut().resource_mut::<Studio>();
             studio.request_portrait(999);
-            studio.done = Some(vec![1, 2, 3, 4]);
+            studio.done.insert(Entity::PLACEHOLDER, vec![1, 2, 3, 4]);
             studio.owned_keys.insert("portrait_old".to_owned());
         }
         app.world_mut()
@@ -1600,7 +1711,7 @@ mod tests {
 
         let studio = app.world().resource::<Studio>();
         assert_eq!(studio.rules_generation, 1);
-        assert!(studio.done.is_none(), "stale GPU readback pixels must be discarded");
+        assert!(studio.done.is_empty(), "stale GPU readback pixels must be discarded");
         assert!(
             studio.extra_subjects.is_empty(),
             "stale extra portrait requests from the prior save must be cleared"
@@ -1677,5 +1788,127 @@ mod tests {
         assert_eq!(mod_tex.rgba, vec![200, 0, 0, 255]);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parallel_portraits_spawn_on_distinct_layers_and_finish_out_of_order() {
+        use paragon_core::scripting::value::OBJECT_INVALID;
+        use paragon_core::world::state::object::ObjectType;
+
+        let (mut app, dir) = ask_test_app("parallel_slots");
+        app.init_resource::<Registered>()
+            .init_resource::<Compiling>()
+            .add_message::<super::super::PortraitDrawn>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<DaoCharacter>>()
+            .insert_resource(PortraitRig {
+                lights: default(),
+                cube: String::new(),
+            })
+            .add_systems(Update, subject.pipe(make).after(ask));
+
+        // Spawn 5 creatures (> LAYERS.len() = 4) into the scene.
+        let mut ids = Vec::new();
+        for idx in 0..5 {
+            let id = crate::scripting::rules::rules_mut(app.world_mut()).add(
+                ObjectType::Creature,
+                &format!("party_{idx}"),
+                &format!("party_{idx}"),
+                OBJECT_INVALID,
+                paragon_core::math::Vec3::ZERO,
+            );
+            crate::scripting::objects::spawn_drawing(app.world_mut(), id, ());
+            ids.push(id);
+        }
+        {
+            let tree = app.world().resource::<crate::ui::gui::SharedTree>().clone();
+            let mut tree = tree.lock();
+            tree.front_end = 0;
+            for &id in &ids {
+                tree.members.push(paragon_core::gui::tree::Member {
+                    id,
+                    ..Default::default()
+                });
+            }
+        }
+
+        // First update: all 4 concurrent slots fill in parallel; the 5th waits in the queue.
+        app.update();
+        let (slot2_member, slot2_camera, slot2_scene, slot2_light, slot2_size) = {
+            let studio = app.world().resource::<Studio>();
+            assert_eq!(studio.active.len(), LAYERS.len());
+            assert_eq!(studio.queue, vec![ids[4]]);
+            let slots: Vec<usize> = studio.active.iter().map(|c| c.slot).collect();
+            let layers: Vec<usize> = studio.active.iter().map(|c| c.layer).collect();
+            assert_eq!(slots, vec![0, 1, 2, 3]);
+            assert_eq!(layers, LAYERS.to_vec());
+            for c in &studio.active {
+                assert_eq!(
+                    app.world().get::<RenderLayers>(c.camera),
+                    Some(&RenderLayers::layer(c.layer)),
+                    "camera must isolate to its slot's render layer"
+                );
+                assert_eq!(
+                    app.world().get::<RenderLayers>(c.sitter),
+                    Some(&RenderLayers::layer(c.layer)),
+                    "sitter must isolate to its slot's render layer"
+                );
+            }
+            let c2 = &studio.active[2];
+            (c2.member, c2.camera, c2.scene, c2.light, c2.size)
+        };
+
+        // Re-queuing an already-active member must NOT spawn a duplicate concurrent render for it.
+        app.world_mut().resource_mut::<Studio>().queue.insert(0, ids[0]);
+
+        // Complete slot 2's readback out of order (before slots 0, 1, 3).
+        let row_bytes = (slot2_size as usize * 4).next_multiple_of(256);
+        let padded = vec![0x7fu8; row_bytes * slot2_size as usize];
+        app.world_mut()
+            .resource_mut::<Studio>()
+            .done
+            .insert(slot2_camera, padded);
+
+        app.update();
+
+        // Slot 2's portrait is now registered, its entities are despawned, and ids[4] took freed slot 2
+        // (while ids[0] stayed queued until its own active render finishes).
+        assert!(app.world().resource::<PortraitNames>().0.contains_key(&slot2_member));
+        assert!(app.world().get_entity(slot2_camera).is_err());
+        assert!(app.world().get_entity(slot2_scene).is_err());
+        assert!(app.world().get_entity(slot2_light).is_err());
+        let studio = app.world().resource::<Studio>();
+        assert_eq!(studio.active.len(), LAYERS.len());
+        let fifth = studio
+            .active
+            .iter()
+            .find(|c| c.member == ids[4])
+            .expect("5th queued member should take freed slot 2");
+        assert_eq!(fifth.slot, 2);
+        assert_eq!(fifth.layer, LAYERS[2]);
+        assert_eq!(
+            studio.active.iter().filter(|c| c.member == ids[0]).count(),
+            1,
+            "must never run two concurrent renders for the same member"
+        );
+        assert_eq!(studio.queue, vec![ids[0]]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn awaiting_distinguishes_unasked_queued_active_and_gave_up() {
+        let mut studio = Studio::default();
+        assert!(studio.awaiting(1), "unasked member is awaited");
+
+        studio.asked.insert(1);
+        studio.queue.push(1);
+        assert!(studio.awaiting(1), "queued member is awaited");
+
+        studio.queue.clear();
+        assert!(
+            !studio.awaiting(1),
+            "asked member no longer queued or active (finished or gave up) must not block load screen"
+        );
     }
 }

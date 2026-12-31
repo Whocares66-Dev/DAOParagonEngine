@@ -366,6 +366,45 @@ impl DefaultHints {
     }
 }
 
+/// Visible HUD portrait readiness gate for [`LoadScreen`]: waits until every party member and summon
+/// drawn in the current scene has finished its first portrait render (or been abandoned by the studio) so
+/// the party portrait bar does not visibly pop in after the loading screen drops.
+#[cfg(feature = "gui")]
+#[derive(bevy::ecs::system::SystemParam)]
+struct PortraitGate<'w, 's> {
+    studio: Option<Res<'w, crate::ui::portrait::Studio>>,
+    names: Option<Res<'w, crate::ui::portrait::PortraitNames>>,
+    rig: Option<Res<'w, crate::ui::portrait::PortraitRig>>,
+    tree: Option<Res<'w, crate::ui::gui::SharedTree>>,
+    drawings: crate::scripting::objects::ObjectDrawings<'w, 's>,
+}
+
+#[cfg(feature = "gui")]
+impl PortraitGate<'_, '_> {
+    fn pending(&self) -> usize {
+        let (Some(studio), Some(names), Some(_rig), Some(tree)) = (
+            self.studio.as_deref(),
+            self.names.as_deref(),
+            self.rig.as_deref(),
+            self.tree.as_deref(),
+        ) else {
+            return 0;
+        };
+        studio.pending_hud_portraits(&tree.lock(), names, &self.drawings)
+    }
+}
+
+#[cfg(not(feature = "gui"))]
+#[derive(bevy::ecs::system::SystemParam)]
+struct PortraitGate;
+
+#[cfg(not(feature = "gui"))]
+impl PortraitGate {
+    fn pending(&self) -> usize {
+        0
+    }
+}
+
 /// The load screen's frame. The load's kind chooses the world map as its screen where `SetLoadKind` (0x006C63F0) calls
 /// `UseWorldMapAsScreen`: CALLs 0x006C647A, 0x006C64AC and 0x006C64CF.
 fn run(
@@ -378,11 +417,10 @@ fn run(
     ),
     module: Option<Res<ModuleLoaded>>,
     (compiling, pending_assets): (Res<Compiling>, Option<Res<crate::world::level::pending::PendingAssets>>),
+    portraits: PortraitGate,
     roots: Query<(), With<LevelRoot>>,
     meshes: Query<(), With<Mesh3d>>,
-    mut last_mode: Local<GameMode>,
-    mut last_sent: Local<bool>,
-    mut saw_loading: Local<bool>,
+    (mut last_mode, mut last_sent, mut saw_loading): (Local<GameMode>, Local<bool>, Local<bool>),
     object_table: Option<Res<Objects>>,
     controller: Option<Res<GameModeController>>,
     interface: Option<ResMut<Interface>>,
@@ -458,7 +496,8 @@ fn run(
         info!("load screen: {:?} up (hint {:?})", screen.kind, screen.text);
     }
     if screen.up {
-        let remaining = pending_assets.as_ref().map_or(0, |p| p.remaining()) + compiling.waiting();
+        let remaining =
+            pending_assets.as_ref().map_or(0, |p| p.remaining()) + compiling.waiting() + portraits.pending();
         advance_outro(
             &mut screen,
             loading,
@@ -862,5 +901,189 @@ mod tests {
         let screen = app.world().resource::<LoadScreen>();
         assert!(screen.up);
         assert_eq!(screen.text, "Low on health? Drink a poultice.");
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn load_screen_waits_for_visible_party_portraits_before_outro() {
+        use super::{LoadScreenPlugin, ModuleLoaded};
+        use crate::ui::gui::SharedTree;
+        use crate::ui::portrait::{PortraitNames, PortraitRig, Studio};
+        use bevy::prelude::*;
+        use paragon_core::game_modes::game_mode_controller::GameModeController;
+        use paragon_core::gui::GameMode;
+        use paragon_core::gui::tree::Member;
+        use paragon_core::save::marks::SaveMarks;
+        use paragon_core::scripting::value::OBJECT_INVALID;
+        use paragon_core::world::state::object::ObjectType;
+        use paragon_core::world::worldmap::WorldMap;
+
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.add_plugins(LoadScreenPlugin)
+            .init_resource::<ModuleLoaded>()
+            .init_resource::<SaveMarks>()
+            .init_resource::<WorldMap>()
+            .init_resource::<SharedTree>()
+            .init_resource::<Studio>()
+            .init_resource::<PortraitNames>()
+            .insert_resource(PortraitRig::default());
+        app.world_mut()
+            .spawn((crate::world::level::LevelRoot, Mesh3d::default()));
+
+        // Spawn two party members with live drawings in the scene.
+        let m1 = crate::scripting::rules::rules_mut(app.world_mut()).add(
+            ObjectType::Creature,
+            "hero",
+            "hero",
+            OBJECT_INVALID,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let m2 = crate::scripting::rules::rules_mut(app.world_mut()).add(
+            ObjectType::Creature,
+            "alistair",
+            "alistair",
+            OBJECT_INVALID,
+            paragon_core::math::Vec3::ZERO,
+        );
+        crate::scripting::objects::spawn_drawing(app.world_mut(), m1, ());
+        crate::scripting::objects::spawn_drawing(app.world_mut(), m2, ());
+        {
+            let tree = app.world().resource::<SharedTree>().clone();
+            let mut tree = tree.lock();
+            tree.members.push(Member { id: m1, ..default() });
+            tree.members.push(Member { id: m2, ..default() });
+        }
+
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::Loading);
+        app.update();
+        assert!(app.world().resource::<LoadScreen>().up);
+
+        // Leave GameMode::Loading while both portraits are still unrendered: LoadScreen must stay up.
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::Explore);
+        for _ in 0..(super::CALM_FRAMES + 2) {
+            app.update();
+        }
+        assert!(
+            app.world().resource::<LoadScreen>().up,
+            "load screen must wait while visible HUD portraits are still pending"
+        );
+
+        // Finish first portrait: still waiting on second.
+        app.world_mut()
+            .resource_mut::<PortraitNames>()
+            .0
+            .insert(m1, "portrait_hero0".into());
+        for _ in 0..(super::CALM_FRAMES + 2) {
+            app.update();
+        }
+        assert!(
+            app.world().resource::<LoadScreen>().up,
+            "load screen must wait until all visible HUD portraits finish"
+        );
+
+        // Finish second portrait: CALM_FRAMES brings LoadScreen down cleanly.
+        app.world_mut()
+            .resource_mut::<PortraitNames>()
+            .0
+            .insert(m2, "portrait_alistair1".into());
+        for _ in 0..super::CALM_FRAMES {
+            app.update();
+        }
+        assert!(!app.world().resource::<LoadScreen>().up);
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn load_screen_does_not_hang_on_unspawned_or_chargen_portraits() {
+        use super::{LoadScreenPlugin, ModuleLoaded};
+        use crate::ui::gui::SharedTree;
+        use crate::ui::portrait::{PortraitNames, PortraitRig, Studio};
+        use bevy::prelude::*;
+        use paragon_core::game_modes::game_mode_controller::GameModeController;
+        use paragon_core::gui::GameMode;
+        use paragon_core::gui::tree::Member;
+        use paragon_core::save::marks::SaveMarks;
+        use paragon_core::scripting::value::OBJECT_INVALID;
+        use paragon_core::world::state::object::ObjectType;
+        use paragon_core::world::worldmap::WorldMap;
+
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.add_plugins(LoadScreenPlugin)
+            .init_resource::<ModuleLoaded>()
+            .init_resource::<SaveMarks>()
+            .init_resource::<WorldMap>()
+            .init_resource::<SharedTree>()
+            .init_resource::<Studio>()
+            .init_resource::<PortraitNames>()
+            .insert_resource(PortraitRig::default());
+        app.world_mut()
+            .spawn((crate::world::level::LevelRoot, Mesh3d::default()));
+
+        // Member with no drawing in the scene should never hold the load screen.
+        let unspawned = crate::scripting::rules::rules_mut(app.world_mut()).add(
+            ObjectType::Creature,
+            "distant",
+            "distant",
+            OBJECT_INVALID,
+            paragon_core::math::Vec3::ZERO,
+        );
+        app.world().resource::<SharedTree>().lock().members.push(Member {
+            id: unspawned,
+            ..default()
+        });
+
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::Loading);
+        app.update();
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::Explore);
+        for _ in 0..super::CALM_FRAMES {
+            app.update();
+        }
+        assert!(
+            !app.world().resource::<LoadScreen>().up,
+            "unspawned party member must not hang the load screen"
+        );
+
+        // During character creation (front_end == 1), spawned party members must not hold the load screen either.
+        let chargen_member = crate::scripting::rules::rules_mut(app.world_mut()).add(
+            ObjectType::Creature,
+            "chargen_hero",
+            "chargen_hero",
+            OBJECT_INVALID,
+            paragon_core::math::Vec3::ZERO,
+        );
+        crate::scripting::objects::spawn_drawing(app.world_mut(), chargen_member, ());
+        {
+            let tree = app.world().resource::<SharedTree>().clone();
+            let mut tree = tree.lock();
+            tree.front_end = 1;
+            tree.members.push(Member {
+                id: chargen_member,
+                ..default()
+            });
+        }
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::Loading);
+        app.update();
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::Explore);
+        for _ in 0..super::CALM_FRAMES {
+            app.update();
+        }
+        assert!(
+            !app.world().resource::<LoadScreen>().up,
+            "chargen front_end == 1 must not wait on party portraits"
+        );
     }
 }

@@ -65,8 +65,14 @@ pub(crate) use self::target::{
     DisplayScale, drawn, figure_camera, figure_meshes, gamma_target, scaled_figure_size, stand_in_light, unpadded,
 };
 
-/// The render layer the portrait camera sees (the creature is on it as well as layer 0).
+/// The render layer the first portrait slot sees (slot 0); additional concurrent portrait slots use dedicated layers
+/// above paperdoll (2) and chargen screenshot (3).
 const LAYER: usize = 1;
+
+/// Dedicated render layers for concurrent offscreen portrait renders (4 covers a full active party in one batch).
+/// Layer 2 belongs to the paperdoll view (`ui/paperdoll/view.rs`) and layer 3 to the chargen screenshot
+/// (`ui/paperdoll/screenshot.rs`).
+pub(super) const LAYERS: [usize; 4] = [LAYER, 4, 5, 6];
 
 /// The id the paperdoll of character creation (tag "paperdoll", a creature of its own with no object in the script
 /// world) has as a portrait's subject.
