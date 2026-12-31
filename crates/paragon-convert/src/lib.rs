@@ -12,15 +12,6 @@ use paragon_assets::Picture;
 use paragon_formats::gff4;
 use std::borrow::Cow;
 
-/// The stored RGBA8 bytes are the same in both formats. The texture view decodes sRGB on sampling.
-fn rgba8_format(srgb: bool) -> TextureFormat {
-    if srgb {
-        TextureFormat::Rgba8UnormSrgb
-    } else {
-        TextureFormat::Rgba8Unorm
-    }
-}
-
 /// Decodes one 8-bit sRGB code value to linear light per IEC 61966-2-1.
 fn srgb_to_linear_channel(byte: u8) -> f32 {
     let s = f32::from(byte) / 255.0;
@@ -380,144 +371,9 @@ fn bake_face(picture: &mut Picture, layers: &FaceLayers, look: &FaceLook) {
     }
 }
 
-/// A probe's reflection cube (core's dds::DecodeCube) as a cube image: six layers in Direct3D's
-/// face order, which a cube view takes as it is (+X, -X, +Y, -Y, +Z, -Z), each with its pictures,
-/// as stored. The format selects whether sampling decodes the RGB channels to linear light.
-pub fn cube_image(cube: &paragon_assets::Cube, srgb: bool) -> Image {
-    let pictures = cube.faces.iter().map(Vec::len).min().unwrap_or(0).max(1) as u32;
-    let mut image = Image::new_uninit(
-        Extent3d {
-            width: cube.side.max(1),
-            height: cube.side.max(1),
-            depth_or_array_layers: 6,
-        },
-        TextureDimension::D2,
-        rgba8_format(srgb),
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    image.texture_descriptor.mip_level_count = pictures;
-    // Layer by layer, each layer's pictures largest first (Bevy's default order).
-    let capacity = cube
-        .faces
-        .iter()
-        .flat_map(|face| face.iter().take(pictures as usize))
-        .map(Vec::len)
-        .sum();
-    let mut data = Vec::with_capacity(capacity);
-    for face in &cube.faces {
-        for level in face.iter().take(pictures as usize) {
-            data.extend_from_slice(level);
-        }
-    }
-    image.data = Some(data);
-    image.texture_view_descriptor = Some(bevy::render::render_resource::TextureViewDescriptor {
-        dimension: Some(bevy::render::render_resource::TextureViewDimension::Cube),
-        ..default()
-    });
-    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        mipmap_filter: bevy::image::ImageFilterMode::Linear,
-        ..ImageSamplerDescriptor::linear()
-    });
-    image
-}
-
-/// A volume texture (`paragon_assets::Volume`) as a 3D Bevy image with its full mip chain, largest first.
-pub fn volume_image(volume: &paragon_assets::Volume, srgb: bool) -> Image {
-    let mips = volume.mips.len().max(1) as u32;
-    let mut image = Image::new_uninit(
-        Extent3d {
-            width: volume.width.max(1),
-            height: volume.height.max(1),
-            depth_or_array_layers: volume.depth.max(1),
-        },
-        TextureDimension::D3,
-        rgba8_format(srgb),
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    image.texture_descriptor.mip_level_count = mips;
-    let capacity = volume.mips.iter().map(Vec::len).sum();
-    let mut data = Vec::with_capacity(capacity);
-    for level in &volume.mips {
-        data.extend_from_slice(level);
-    }
-    image.data = Some(data);
-    image.texture_view_descriptor = Some(bevy::render::render_resource::TextureViewDescriptor {
-        dimension: Some(bevy::render::render_resource::TextureViewDimension::D3),
-        ..default()
-    });
-    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::Repeat,
-        address_mode_v: ImageAddressMode::Repeat,
-        address_mode_w: ImageAddressMode::Repeat,
-        mipmap_filter: bevy::image::ImageFilterMode::Linear,
-        ..ImageSamplerDescriptor::linear()
-    });
-    image
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn cube_sampling_format_preserves_face_and_mip_bytes() {
-        let cube = paragon_assets::Cube {
-            side: 2,
-            faces: std::array::from_fn(|face| vec![vec![face as u8; 16], vec![face as u8 + 6; 4]]),
-        };
-        // Each D3D face owns five texels, including its 1x1 mip, before the next face begins.
-        let expected = [
-            0, 0, 0, 0, 6, 1, 1, 1, 1, 7, 2, 2, 2, 2, 8, 3, 3, 3, 3, 9, 4, 4, 4, 4, 10, 5, 5, 5, 5, 11,
-        ]
-        .map(|value| [value; 4]);
-        for (srgb, format) in [
-            (false, TextureFormat::Rgba8Unorm),
-            (true, TextureFormat::Rgba8UnormSrgb),
-        ] {
-            let image = cube_image(&cube, srgb);
-            assert_eq!(image.texture_descriptor.format, format);
-            assert_eq!(image.texture_descriptor.size.depth_or_array_layers, 6);
-            assert_eq!(image.texture_descriptor.mip_level_count, 2);
-            assert_eq!(image.data.as_deref(), Some(expected.as_flattened()));
-            assert_eq!(
-                image.texture_view_descriptor.unwrap().dimension,
-                Some(bevy::render::render_resource::TextureViewDimension::Cube)
-            );
-        }
-    }
-
-    #[test]
-    fn volume_image_preserves_dimensions_mips_and_format() {
-        let volume = paragon_assets::Volume {
-            width: 4,
-            height: 2,
-            depth: 2,
-            mips: vec![vec![1u8; 4 * 2 * 2 * 4], vec![2u8; 2 * 4], vec![3u8; 4]],
-        };
-        let expected = [[1u8; 64].as_slice(), &[2; 8], &[3; 4]].concat();
-        for (srgb, format) in [
-            (false, TextureFormat::Rgba8Unorm),
-            (true, TextureFormat::Rgba8UnormSrgb),
-        ] {
-            let image = volume_image(&volume, srgb);
-            assert_eq!(image.texture_descriptor.dimension, TextureDimension::D3);
-            assert_eq!(image.texture_descriptor.format, format);
-            assert_eq!(
-                image.texture_descriptor.size,
-                Extent3d {
-                    width: 4,
-                    height: 2,
-                    depth_or_array_layers: 2,
-                }
-            );
-            assert_eq!(image.texture_descriptor.mip_level_count, 3);
-            assert_eq!(image.data.as_deref(), Some(expected.as_slice()));
-            assert_eq!(
-                image.texture_view_descriptor.unwrap().dimension,
-                Some(bevy::render::render_resource::TextureViewDimension::D3)
-            );
-        }
-    }
 
     fn picture(width: u32, height: u32, seed: u32) -> Picture {
         let mut state = seed;

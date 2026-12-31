@@ -555,30 +555,11 @@ impl Loader<'_> {
         }
         let file_for_pool = file.clone();
         let handle = self.later(Some(cache_key), move |install| {
-            let decoded = install
-                .read(&file_for_pool)
-                .and_then(|b| paragon_assets::Cube::decode(&b))
-                .map(|cube| convert::cube_image(&cube, false));
-            match decoded {
+            match read_cube_image(install, &file_for_pool) {
                 Ok(img) => Ok(img),
                 Err(e) => {
                     warn!("probe cube {file_for_pool}: {e}");
-                    let mut fallback = Image::new_fill(
-                        bevy::render::render_resource::Extent3d {
-                            width: 1,
-                            height: 1,
-                            depth_or_array_layers: 6,
-                        },
-                        bevy::render::render_resource::TextureDimension::D2,
-                        &[0, 0, 0, 255],
-                        bevy::render::render_resource::TextureFormat::Rgba8Unorm,
-                        RenderAssetUsages::RENDER_WORLD,
-                    );
-                    fallback.texture_view_descriptor = Some(bevy::render::render_resource::TextureViewDescriptor {
-                        dimension: Some(bevy::render::render_resource::TextureViewDimension::Cube),
-                        ..default()
-                    });
-                    Ok(fallback)
+                    Ok(crate::render::material::black_cube_image())
                 }
             }
         });
@@ -645,6 +626,27 @@ fn load_tga(file: &str, bytes: &[u8], srgb: bool, sampler: Sampler) -> Result<Im
     Ok(mipped_picture(&picture, srgb, sampler))
 }
 
+/// A reflection probe cubemap (`<probe>.dds`) decoded through Bevy's DDS loader, keeping GPU block compression (DXT1,
+/// BC7, etc.) intact with trilinear filtering.
+pub(crate) fn read_cube_image(install: &Index, file: &str) -> Result<Image, String> {
+    let bytes = install.read(file).map_err(|e| e.to_string())?;
+    read_cube_image_bytes(file, &bytes)
+}
+
+fn read_cube_image_bytes(file: &str, bytes: &[u8]) -> Result<Image, String> {
+    use bevy::render::render_resource::TextureViewDimension;
+
+    let mut image = read_image_bytes(file, bytes, false, Sampler::LINEAR_WRAP, 0)?;
+    if image.texture_view_descriptor.as_ref().and_then(|view| view.dimension) != Some(TextureViewDimension::Cube) {
+        return Err(format!("{file}: not a cube map"));
+    }
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        mipmap_filter: bevy::image::ImageFilterMode::Linear,
+        ..ImageSamplerDescriptor::linear()
+    });
+    Ok(image)
+}
+
 /// [`read_image`] with the sampler its pass gives it and the texture quality's mip skip.
 fn read_image_sampled(
     install: &Index,
@@ -653,22 +655,29 @@ fn read_image_sampled(
     sampler: Sampler,
     mip_skip: u32,
 ) -> Result<Image, String> {
-    let _phase = paragon_assets::profile::phase("read_image (Bevy dds decode)");
     let bytes = install.read(file).map_err(|e| e.to_string())?;
+    read_image_bytes(file, &bytes, srgb, sampler, mip_skip)
+}
+
+/// Decodes texture bytes (`file`'s extension) through Bevy's image/DDS loader, with the TGA and legacy 16/24-bit DDS
+/// fallbacks used by [`read_image`].
+pub(crate) fn read_image_bytes(
+    file: &str,
+    bytes: &[u8],
+    srgb: bool,
+    sampler: Sampler,
+    mip_skip: u32,
+) -> Result<Image, String> {
+    let _phase = paragon_assets::profile::phase("read_image (Bevy dds decode)");
     let extension = file.rsplit_once('.').map_or("dds", |(_, extension)| extension);
     if extension.eq_ignore_ascii_case("tga") {
-        return load_tga(file, &bytes, srgb, sampler);
+        return load_tga(file, bytes, srgb, sampler);
     }
-    if (file.contains("_pbr_normal.") || file.contains("_pbr_normal_")) && lacks_alpha(&bytes) {
+    if (file.contains("_pbr_normal.") || file.contains("_pbr_normal_")) && lacks_alpha(bytes) {
         warn!("{file} has no X in its alpha: a standard normal map is named _pbr_normalgl or _pbr_normaldx");
     }
-    if let Some(volume) = read_volume(&bytes) {
+    if let Some(volume) = read_volume(bytes) {
         return Ok(volume);
-    }
-    if let Ok(volume) = paragon_assets::Volume::decode(&bytes) {
-        let mut image = convert::volume_image(&volume, srgb);
-        image.sampler = picture_sampler(sampler);
-        return Ok(image);
     }
     // A plain 16 bits a pixel (A4R4G4B4: the creatures' tint masks, the hair cards'
     // packed texture; 10,606 of the install's) through core's decoder: Bevy's DDS reading of
@@ -679,13 +688,13 @@ fn read_image_sampled(
         .then(|| u32::from_le_bytes([bytes[88], bytes[89], bytes[90], bytes[91]]));
     let plain =
         matches!(plain_bits, Some(16 | 24)) && u32::from_le_bytes([bytes[84], bytes[85], bytes[86], bytes[87]]) == 0;
-    if plain && let Ok(picture) = paragon_assets::Picture::decode(&bytes, false) {
+    if plain && let Ok(picture) = paragon_assets::Picture::decode(bytes, false) {
         return Ok(mipped_picture(&picture, srgb, sampler));
     }
     // By the file's own extension: TextureManager::Load 0x00845D80 takes .dds, .png or .jpg here (`.tga` goes
     // through `load_tga` above).
     let mut image = Image::from_buffer(
-        &bytes,
+        bytes,
         ImageType::Extension(extension),
         CompressedImageFormats::BC,
         srgb,
@@ -780,9 +789,9 @@ fn trim_bc_mips(image: &mut Image, mip_skip: u32) {
 
 /// A volume texture (a DDS with the volume cap, `DDSCAPS2_VOLUME`) of one 8-bit channel with no mips, as
 /// `gore_default.dds` is (512 x 512 x 4, L8): the slices one after the other, read as stored. Bevy's DDS reading has no
-/// 8-bit luminance; none of the install's other volumes is read. Its sampler, smpGore, is named in the states of every
-/// material that has it (49 of the install's states.erf `.sta`s, e.g. Weapon.sta, Character.sta): linear in min, mag
-/// and mip, wrap in U and V, clamp in W.
+/// 8-bit luminance (other volumes fall through to Bevy's DDS loader). Its sampler, smpGore, is named in the states of
+/// every material that has it (49 of the install's states.erf `.sta`s, e.g. Weapon.sta, Character.sta): linear in min,
+/// mag and mip, wrap in U and V, clamp in W.
 fn read_volume(bytes: &[u8]) -> Option<Image> {
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
@@ -1318,5 +1327,84 @@ mod pbr_normal_tests {
         assert!(lacks_alpha(&packed(b"ATI2", 0)));
         assert!(lacks_alpha(&packed(b"DX10", BC5_UNORM)));
         assert!(!lacks_alpha(&packed(b"DX10", BC7_UNORM)));
+    }
+
+    #[test]
+    fn read_cube_image_and_volume_use_bevy_dds_path_for_bc7() {
+        use super::{Sampler, read_cube_image_bytes, read_image_bytes};
+        use bevy::render::render_resource::{TextureDimension, TextureFormat, TextureViewDimension};
+
+        let bc7_dds = |depth: u32, caps: u32, caps2: u32, dim: u32, misc: u32, blocks: usize| {
+            let mut file = vec![0u8; 128 + 20 + blocks * 16];
+            file[..4].copy_from_slice(b"DDS ");
+            let put = |buf: &mut [u8], at: usize, v: u32| buf[at..at + 4].copy_from_slice(&v.to_le_bytes());
+            let flags = 0x0008_1007 | if depth > 1 { 0x0080_0000 } else { 0 };
+            put(&mut file, 4, 124);
+            put(&mut file, 8, flags);
+            put(&mut file, 12, 4);
+            put(&mut file, 16, 4);
+            put(&mut file, 20, 16);
+            put(&mut file, 24, depth);
+            put(&mut file, 76, 32);
+            put(&mut file, 80, 0x4);
+            file[84..88].copy_from_slice(b"DX10");
+            put(&mut file, 108, caps);
+            put(&mut file, 112, caps2);
+            put(&mut file, 128, BC7_UNORM);
+            put(&mut file, 132, dim);
+            put(&mut file, 136, misc);
+            put(&mut file, 140, 1);
+            file
+        };
+
+        // 4x4 BC7 cubemap (6 faces, 1 block each).
+        let cube = bc7_dds(0, 0x1008, 0xFE00, 3, 0x4, 6);
+        let img = read_cube_image_bytes("probe.dds", &cube).expect("BC7 cubemap");
+        assert_eq!(img.texture_descriptor.format, TextureFormat::Bc7RgbaUnorm);
+        assert_eq!(img.texture_descriptor.size.depth_or_array_layers, 6);
+        assert_eq!(
+            img.texture_view_descriptor.as_ref().and_then(|v| v.dimension),
+            Some(TextureViewDimension::Cube)
+        );
+
+        // Flat 2D BC7 DDS is rejected by read_cube_image_bytes.
+        let flat = bc7_dds(0, 0x1000, 0, 3, 0, 1);
+        assert!(read_cube_image_bytes("flat.dds", &flat).is_err());
+
+        // 4x4x2 BC7 3D volume texture (2 depth slices, 1 block each).
+        let vol = bc7_dds(2, 0x1008, 0x0020_0000, 4, 0, 2);
+        let img = read_image_bytes("vol.dds", &vol, false, Sampler::LINEAR_WRAP, 0).expect("BC7 volume");
+        assert_eq!(img.texture_descriptor.format, TextureFormat::Bc7RgbaUnorm);
+        assert_eq!(img.texture_descriptor.dimension, TextureDimension::D3);
+        assert_eq!(img.texture_descriptor.size.depth_or_array_layers, 2);
+    }
+
+    #[test]
+    fn shipped_probe_cubemaps_and_volumes_load_via_bevy_dds() {
+        use super::{Sampler, read_cube_image, read_image_bytes};
+        use bevy::render::render_resource::{TextureDimension, TextureFormat, TextureViewDimension};
+
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let probe = read_cube_image(&install, "brc100d_probe_7e.dds").expect("shipped probe cube");
+        assert_eq!(probe.texture_descriptor.format, TextureFormat::Bc1RgbaUnorm);
+        assert_eq!(probe.texture_descriptor.size.depth_or_array_layers, 6);
+        assert_eq!(
+            probe.texture_view_descriptor.as_ref().and_then(|v| v.dimension),
+            Some(TextureViewDimension::Cube)
+        );
+
+        let smoke_bytes = install.read_shipped("fx_smoke_vol.dds").expect("shipped smoke volume");
+        let smoke = read_image_bytes("fx_smoke_vol.dds", &smoke_bytes, false, Sampler::LINEAR_WRAP, 0)
+            .expect("shipped BGRA volume via Bevy DDS");
+        assert_eq!(smoke.texture_descriptor.format, TextureFormat::Bgra8Unorm);
+        assert_eq!(smoke.texture_descriptor.dimension, TextureDimension::D3);
+
+        let gore_bytes = install.read_shipped("gore_default.dds").expect("shipped gore volume");
+        let gore = read_image_bytes("gore_default.dds", &gore_bytes, false, Sampler::LINEAR_WRAP, 0)
+            .expect("shipped L8 volume via read_volume");
+        assert_eq!(gore.texture_descriptor.format, TextureFormat::R8Unorm);
+        assert_eq!(gore.texture_descriptor.dimension, TextureDimension::D3);
     }
 }

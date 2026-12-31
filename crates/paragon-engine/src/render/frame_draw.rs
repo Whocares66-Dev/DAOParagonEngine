@@ -125,7 +125,7 @@ fn load_masks(
     };
     let mut load = |name: &str| {
         let file = format!("{name}.dds");
-        crate::render::stored_texture(&file, install.0.read_shipped(&file), &mut images).unwrap_or_default()
+        crate::render::stored_texture(&file, install.0.read_shipped(&file), false, &mut images).unwrap_or_default()
     };
     commands.insert_resource(FadeMasks {
         saturate: load("fadesaturatemask"),

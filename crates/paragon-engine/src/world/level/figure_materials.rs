@@ -723,18 +723,17 @@ mod tests {
                     let shoulder = (437 * mask.width as usize + 264) * 4;
                     assert_eq!(mask.rgba[shoulder + 3], 43);
                     let probe = "brc100d_probe_7e";
-                    let cube = paragon_assets::Cube::decode(&install.0.read(&format!("{probe}.dds")).unwrap()).unwrap();
-                    let image = convert::cube_image(&cube, false);
-                    assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba8Unorm);
+                    let image =
+                        crate::world::level::pictures::read_cube_image(&install.0, &format!("{probe}.dds")).unwrap();
+                    assert_eq!(image.texture_descriptor.format, TextureFormat::Bc1RgbaUnorm);
                     assert_eq!(image.texture_descriptor.size.depth_or_array_layers, 6);
                     assert_eq!(image.texture_descriptor.mip_level_count, 9);
                     assert_eq!(
                         image.texture_view_descriptor.unwrap().dimension,
                         Some(TextureViewDimension::Cube)
                     );
-                    let pixels = image.data.unwrap();
-                    assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[0] != 0));
-                    assert!(pixels.iter().eq(cube.faces.iter().flatten().flatten()));
+                    let data = image.data.unwrap();
+                    assert!(data.iter().any(|&b| b != 0));
                     loader.probes.push(LevelProbe {
                         at: Vec3::ZERO,
                         irradiance: [0.; 48],

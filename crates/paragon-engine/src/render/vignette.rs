@@ -88,11 +88,8 @@ fn load_texture(
         return;
     };
     let file = "da_vignette.dds";
-    let handle = crate::render::stored_texture(file, install.0.read(file), &mut images).unwrap_or_default();
-    if let Some(mut image) = images.get_mut(&handle) {
-        // The HDR blend operates on linear RGB. The sRGB texture view decodes RGB and keeps alpha as stored.
-        image.texture_descriptor.format = TextureFormat::Rgba8UnormSrgb;
-    }
+    // The HDR blend operates on linear RGB. The sRGB texture view decodes RGB and keeps alpha as stored.
+    let handle = crate::render::stored_texture(file, install.0.read(file), true, &mut images).unwrap_or_default();
     commands.insert_resource(VignetteTexture(handle));
 }
 

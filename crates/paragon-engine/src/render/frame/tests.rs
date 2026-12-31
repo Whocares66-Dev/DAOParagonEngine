@@ -366,7 +366,7 @@ fn set_area_color_curve_0x00458990_and_startup_0x00458b10_take_a_curve_whatever_
             height,
             rgba: vec![9; (width * height * 4) as usize],
         };
-        let image = crate::render::stored_image(&picture);
+        let (_, image) = curve_in_frame_space(&picture);
         assert_eq!((image.width(), image.height()), (width, height));
     }
 }

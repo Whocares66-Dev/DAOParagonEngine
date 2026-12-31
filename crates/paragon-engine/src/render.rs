@@ -47,7 +47,7 @@ pub(crate) mod volumetric_fog;
 pub(crate) mod wearers;
 
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureFormat};
+use bevy::render::render_resource::Extent3d;
 
 /// Maximum physical viewport width (`1920`) before resolution-adaptive half-res post-processing activates.
 pub(crate) const HALF_RES_MAX_WIDTH: u32 = 1920;
@@ -102,20 +102,19 @@ impl Plugin for CoreRenderPlugin {
     }
 }
 
-/// A picture of the install as the texture drawn: as stored, at its own size, its mips made.
-pub(crate) fn stored_image(picture: &paragon_assets::Picture) -> Image {
-    crate::convert::with_mips(picture, TextureFormat::Rgba8Unorm, false, |_| {})
-}
-
-/// The texture [`stored_image`] makes of the bytes read of `file`; none, said once, where they cannot be read or
-/// decoded.
+/// The texture Bevy's image/DDS loader makes of the bytes read of `file` (at full resolution, with optional sRGB
+/// decoding); none, logged once, where they cannot be read or decoded.
 pub(crate) fn stored_texture(
     file: &str,
     read: paragon_assets::Result<Vec<u8>>,
+    srgb: bool,
     images: &mut Assets<Image>,
 ) -> Option<Handle<Image>> {
-    match read.and_then(|bytes| paragon_assets::Picture::decode(&bytes, false)) {
-        Ok(picture) => Some(images.add(stored_image(&picture))),
+    let image = read.map_err(|e| e.to_string()).and_then(|bytes| {
+        crate::world::level::pictures::read_image_bytes(file, &bytes, srgb, state::Sampler::LINEAR_WRAP, 0)
+    });
+    match image {
+        Ok(image) => Some(images.add(image)),
         Err(e) => {
             warn!("{file}: {e}");
             None
@@ -170,6 +169,70 @@ mod tests {
                     height: eh,
                     depth_or_array_layers: 1,
                 }
+            );
+        }
+    }
+
+    #[test]
+    fn stored_texture_uses_bevy_dds_path_for_bc7_linear_and_srgb() {
+        use bevy::render::render_resource::TextureFormat;
+
+        let mut dds = vec![0u8; 128 + 20 + 16];
+        dds[..4].copy_from_slice(b"DDS ");
+        let put = |buf: &mut [u8], at: usize, v: u32| buf[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        put(&mut dds, 4, 124); // header size
+        put(&mut dds, 8, 0x0008_1007); // CAPS | HEIGHT | WIDTH | PIXELFORMAT | LINEARSIZE
+        put(&mut dds, 12, 4); // height
+        put(&mut dds, 16, 4); // width
+        put(&mut dds, 20, 16); // one 4x4 BC7 block
+        put(&mut dds, 76, 32); // pixel format size
+        put(&mut dds, 80, 0x4); // DDPF_FOURCC
+        dds[84..88].copy_from_slice(b"DX10");
+        put(&mut dds, 108, 0x1000); // DDSCAPS_TEXTURE
+        put(&mut dds, 128, 98); // DXGI_FORMAT_BC7_UNORM
+        put(&mut dds, 132, 3); // D3D10_RESOURCE_DIMENSION_TEXTURE2D
+        put(&mut dds, 140, 1); // arraySize
+
+        let mut images = Assets::<Image>::default();
+        let linear = stored_texture("fadeeffectmask.dds", Ok(dds.clone()), false, &mut images)
+            .expect("BC7 mask should load via Bevy DDS");
+        assert_eq!(
+            images.get(&linear).unwrap().texture_descriptor.format,
+            TextureFormat::Bc7RgbaUnorm
+        );
+
+        let srgb = stored_texture("da_vignette.dds", Ok(dds), true, &mut images)
+            .expect("BC7 vignette should load via Bevy DDS");
+        assert_eq!(
+            images.get(&srgb).unwrap().texture_descriptor.format,
+            TextureFormat::Bc7RgbaUnormSrgb
+        );
+    }
+
+    #[test]
+    fn shipped_fade_masks_and_vignette_load_via_bevy_dds_path() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut images = Assets::<Image>::default();
+        for (file, srgb) in [
+            ("fadesaturatemask.dds", false),
+            ("fadeeffectmask.dds", false),
+            ("da_vignette.dds", true),
+        ] {
+            let bytes = if srgb {
+                install.read(file)
+            } else {
+                install.read_shipped(file)
+            };
+            let handle = stored_texture(file, bytes, srgb, &mut images)
+                .unwrap_or_else(|| panic!("{file} must load via Bevy DDS"));
+            let format = images.get(&handle).unwrap().texture_descriptor.format;
+            assert_eq!(format.is_srgb(), srgb, "{file} sRGB mismatch: {format:?}");
+            assert_eq!(
+                format.sample_type(None, None),
+                Some(bevy::render::render_resource::TextureSampleType::Float { filterable: true }),
+                "{file} must be float-filterable: {format:?}"
             );
         }
     }
