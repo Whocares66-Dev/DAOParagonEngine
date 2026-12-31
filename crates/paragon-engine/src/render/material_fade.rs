@@ -128,6 +128,9 @@ pub(crate) struct CameraFaded;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ActiveFade {
     pub(crate) mode: FadeMode,
+    /// Model/cutaway owner stamped as [`crate::render::draw_order::FadeGroup`] for 2-pass depth prepass
+    /// (`FadeMode::Model` / `FadeMode::Cutoff`, #693), `None` for non-depth-writing fades (`Tile`).
+    pub(crate) group: Option<Entity>,
     /// Tint bits on `original` when the fade started, so external in-place tint mutations on `own` (outside
     /// `apply_part_tint`) are never lost when the fade ends.
     pub(crate) snapshot_tint: Option<[u32; 4]>,
@@ -203,6 +206,21 @@ impl FadeAssets<'_> {
         alpha: f32,
         mode: FadeMode,
     ) {
+        self.set_grouped(commands, entity, entity, materials, alpha, mode);
+    }
+
+    /// Same as [`Self::set`], associating `entity` with [`crate::render::draw_order::FadeGroup`]`(group)`
+    /// while faded under `FadeMode::Model` or `FadeMode::Cutoff` so all meshes of the same faded model
+    /// share a single depth-only prepass before their `Equal`-depth color pass (#693).
+    pub(crate) fn set_grouped(
+        &mut self,
+        commands: &mut Commands,
+        entity: Entity,
+        group: Entity,
+        materials: &mut PathMaterials,
+        alpha: f32,
+        mode: FadeMode,
+    ) {
         sanitize_override(materials);
         let alpha = match mode {
             FadeMode::Model => match apply_model_opacity(alpha) {
@@ -248,10 +266,26 @@ impl FadeAssets<'_> {
         };
 
         let previous = materials.override_state.as_deref().and_then(|ov| ov.fade);
-        let ov = self.begin_fade(materials, mode);
+        let fade_group = matches!(mode, FadeMode::Model | FadeMode::Cutoff).then_some(group);
+        let ov = self.begin_fade_grouped(materials, mode, fade_group);
         self.write_vanilla(&ov.own, &ov.original, Some(alpha), mode);
         if previous.is_none() {
             commands.entity(entity).try_insert(CameraFaded);
+        }
+        let prev_group = previous.and_then(|fade| fade.group);
+        if fade_group != prev_group {
+            match fade_group {
+                Some(group) => {
+                    commands
+                        .entity(entity)
+                        .try_insert(crate::render::draw_order::FadeGroup(group));
+                }
+                None => {
+                    commands
+                        .entity(entity)
+                        .try_remove::<crate::render::draw_order::FadeGroup>();
+                }
+            }
         }
         let was_model = previous.is_some_and(|fade| fade.mode == FadeMode::Model);
         if mode == FadeMode::Model && !was_model {
@@ -266,6 +300,15 @@ impl FadeAssets<'_> {
     /// Pin the private material for the duration of a fade, even if glow starts or ends meanwhile.
     /// Corpse decay shares this copy with scene fades but selects its own draw group and shadow flag.
     pub(crate) fn begin_fade<'a>(&mut self, materials: &'a mut PathMaterials, mode: FadeMode) -> &'a MaterialOverride {
+        self.begin_fade_grouped(materials, mode, None)
+    }
+
+    fn begin_fade_grouped<'a>(
+        &mut self,
+        materials: &'a mut PathMaterials,
+        mode: FadeMode,
+        group: Option<Entity>,
+    ) -> &'a MaterialOverride {
         let ov = materials.override_state.get_or_insert_with(|| {
             let original = materials.vanilla.clone();
             let own = self.own_vanilla(&original);
@@ -278,12 +321,13 @@ impl FadeAssets<'_> {
                 keep_own: false,
             })
         });
-        ov.fade
-            .get_or_insert_with(|| ActiveFade {
-                mode,
-                snapshot_tint: self.tint_bits(&ov.original),
-            })
-            .mode = mode;
+        let active = ov.fade.get_or_insert_with(|| ActiveFade {
+            mode,
+            group,
+            snapshot_tint: self.tint_bits(&ov.original),
+        });
+        active.mode = mode;
+        active.group = group;
         ov
     }
 
@@ -302,6 +346,11 @@ impl FadeAssets<'_> {
             commands
                 .entity(entity)
                 .try_remove::<crate::render::shadow::FadeoutObject>();
+        }
+        if active_fade.group.is_some() {
+            commands
+                .entity(entity)
+                .try_remove::<crate::render::draw_order::FadeGroup>();
         }
         commands.entity(entity).try_remove::<CameraFaded>();
 
@@ -1384,5 +1433,55 @@ pub(crate) mod tests {
         assert_ne!(handle(&world, part_half), orig_half);
         assert_eq!(drawn(&world, part_half), (ENDED_MULTIPLIER, Draw::opaque()));
         assert_eq!(own(&world, &orig_half), 0.5);
+    }
+
+    #[test]
+    fn fade_group_tracks_depth_writing_fades_and_clears_on_tile_or_end() {
+        use crate::render::draw_order::FadeGroup;
+
+        let (mut world, _, part) = one_mesh(1.0);
+        let owner = world.spawn_empty().id();
+        world
+            .run_system_once(
+                move |mut commands: Commands, mut assets: FadeAssets, mut meshes: Query<&mut PathMaterials>| {
+                    let mut materials = meshes.get_mut(part).unwrap();
+                    assets.set_grouped(&mut commands, part, owner, &mut materials, 0.6, FadeMode::Model);
+                },
+            )
+            .unwrap();
+        assert_eq!(world.get::<FadeGroup>(part), Some(&FadeGroup(owner)));
+
+        // Switching to Tile (non-depth-writing) clears FadeGroup.
+        fade(&mut world, part, 0.5, FadeMode::Tile { biased: false });
+        assert!(world.get::<FadeGroup>(part).is_none());
+
+        // Switching to Cutoff restores FadeGroup with the cutoff owner.
+        world
+            .run_system_once(
+                move |mut commands: Commands, mut assets: FadeAssets, mut meshes: Query<&mut PathMaterials>| {
+                    let mut materials = meshes.get_mut(part).unwrap();
+                    assets.set_grouped(
+                        &mut commands,
+                        part,
+                        Entity::PLACEHOLDER,
+                        &mut materials,
+                        0.5,
+                        FadeMode::Cutoff,
+                    );
+                },
+            )
+            .unwrap();
+        assert_eq!(world.get::<FadeGroup>(part), Some(&FadeGroup(Entity::PLACEHOLDER)));
+
+        // Restoring cutoff clears FadeGroup.
+        world
+            .run_system_once(
+                move |mut commands: Commands, mut assets: FadeAssets, mut meshes: Query<&mut PathMaterials>| {
+                    let mut materials = meshes.get_mut(part).unwrap();
+                    assets.restore_cutoff(&mut commands, part, &mut materials);
+                },
+            )
+            .unwrap();
+        assert!(world.get::<FadeGroup>(part).is_none());
     }
 }

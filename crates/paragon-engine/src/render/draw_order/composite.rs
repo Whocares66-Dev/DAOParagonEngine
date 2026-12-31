@@ -473,8 +473,13 @@ impl Scene<'_> {
         match batch {
             Batch::World => Ok(()),
             Batch::Gui => world.resource::<ViewBinnedRenderPhases<GuiOpaque3d>>()[key].render(pass, world, entity),
-            Batch::Transparent { range, .. } => world.resource::<ViewSortedRenderPhases<Transparent3d>>()[key]
-                .render_range(pass, world, entity, range.clone()),
+            Batch::Transparent { range, .. } => super::fade_prepass::render_transparent_range(
+                &world.resource::<ViewSortedRenderPhases<Transparent3d>>()[key],
+                pass,
+                world,
+                entity,
+                range.clone(),
+            ),
             Batch::Figures | Batch::Opaque => {
                 if let Some(phase) = world.resource::<ViewBinnedRenderPhases<CharacterOpaque3d>>().get(key) {
                     phase.render(pass, world, entity)?;

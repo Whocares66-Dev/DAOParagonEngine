@@ -347,6 +347,7 @@ fn paperdoll_dress_strips_world_vfx_remote_material_fade_and_glow_overrides() {
         own: Vanilla::Character(faded_handle.clone()),
         fade: Some(ActiveFade {
             mode: FadeMode::Model,
+            group: None,
             snapshot_tint: None,
         }),
         tint: None,

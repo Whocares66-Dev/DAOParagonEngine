@@ -723,3 +723,27 @@ fn group_step_bias_preserves_millimeter_distance_precision_and_entity_tie_break(
         expected
     );
 }
+
+#[test]
+fn fade_groups_extract_and_remove_cleanly() {
+    let mut main = bevy::render::MainWorld::default();
+    let owner = main.spawn_empty().id();
+    let mesh = main.spawn(FadeGroup(owner)).id();
+    let main_mesh = MainEntity::from(mesh);
+
+    let mut render = World::new();
+    render.init_resource::<StageEntities>();
+    render.insert_resource(main);
+    render.run_system_once(extract_stages).unwrap();
+    assert_eq!(
+        render.resource::<StageEntities>().fade_groups.get(&main_mesh),
+        Some(&FadeGroup(owner))
+    );
+
+    render
+        .resource_mut::<bevy::render::MainWorld>()
+        .entity_mut(mesh)
+        .remove::<FadeGroup>();
+    render.run_system_once(extract_stages).unwrap();
+    assert!(!render.resource::<StageEntities>().fade_groups.contains_key(&main_mesh));
+}

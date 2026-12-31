@@ -202,7 +202,14 @@ pub(super) fn fade_roofs(
     let mut apply = |(entity, mut materials, mut visibility): (Entity, Mut<PathMaterials>, Mut<Visibility>)| {
         match cut {
             CutoffToMesh::Faded(alpha) => {
-                assets.set(&mut commands, entity, &mut materials, alpha, FadeMode::Cutoff);
+                assets.set_grouped(
+                    &mut commands,
+                    entity,
+                    Entity::PLACEHOLDER,
+                    &mut materials,
+                    alpha,
+                    FadeMode::Cutoff,
+                );
             }
             CutoffToMesh::Kept => {
                 assets.restore_cutoff(&mut commands, entity, &mut materials);

@@ -28,6 +28,7 @@ use bevy::render::render_phase::{AddRenderCommand, BinnedRenderPhasePlugin, Draw
 use bevy::render::sync_world::{MainEntity, MainEntityHashMap, MainEntityHashSet};
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 
+mod fade_prepass;
 mod opaque;
 mod transparent;
 pub(super) use opaque::prepare_stage_phases;
@@ -60,6 +61,13 @@ pub enum SortOrigin {
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SortSubOrder(pub u32);
 
+/// Groups meshes belonging to the same faded model or cutaway (`FadeMode::Model` / `FadeMode::Cutoff`)
+/// so `Transparent3d` runs a depth-only prepass across the group before its `Equal`-depth blended color
+/// pass (improvement over the exe, #693: eliminates self-double-blending on overlapping faded surfaces).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[component(storage = "SparseSet")]
+pub struct FadeGroup(pub Entity);
+
 /// Bit set in [`SortSubOrder`] for additive VFX sprite emitters so co-located alpha-blended smoke
 /// always draws before additive fire/glow.
 const ADDITIVE_SUB_ORDER_BIT: u32 = 1 << 16;
@@ -85,6 +93,7 @@ impl Plugin for DrawOrderPlugin {
             .init_resource::<DrawFunctions<GuiOpaque3d>>()
             .add_render_command::<GuiOpaque3d, DrawMaterial>()
             .init_resource::<StageEntities>()
+            .init_resource::<fade_prepass::FadePrepassPipelines>()
             .add_render_command::<CharacterOpaque3d, DrawMaterial>()
             .add_render_command::<Transparent3d, DrawBlended>()
             .add_render_command::<Transparent3d, DrawNextBlended>()
@@ -108,7 +117,11 @@ impl Plugin for DrawOrderPlugin {
                         ScheduleCleanupPolicy::RemoveSystemsOnly,
                     )
                     .expect("Core3d's transparent phase sort must be registered");
-                schedule.add_systems(order_transparent.in_set(RenderSystems::PhaseSort));
+                schedule.add_systems(
+                    (order_transparent, fade_prepass::prepare_fade_prepass_pipelines)
+                        .chain()
+                        .in_set(RenderSystems::PhaseSort),
+                );
             });
         }
     }
@@ -121,8 +134,10 @@ struct StageEntities {
     characters: MainEntityHashSet,
     bounds_origins: MainEntityHashMap<Vec3>,
     sub_orders: MainEntityHashMap<u32>,
+    fade_groups: MainEntityHashMap<FadeGroup>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn extract_stages(
     changed: Extract<Query<(Entity, &DrawStage), Changed<DrawStage>>>,
     mut removed: Extract<RemovedComponents<DrawStage>>,
@@ -141,6 +156,8 @@ fn extract_stages(
     mut removed_bounds: Extract<RemovedComponents<SortOrigin>>,
     changed_sub_orders: Extract<Query<(Entity, &SortSubOrder), Changed<SortSubOrder>>>,
     mut removed_sub_orders: Extract<RemovedComponents<SortSubOrder>>,
+    changed_fade_groups: Extract<Query<(Entity, &FadeGroup), Changed<FadeGroup>>>,
+    mut removed_fade_groups: Extract<RemovedComponents<FadeGroup>>,
     mut stages: ResMut<StageEntities>,
 ) {
     for entity in removed.read() {
@@ -190,6 +207,12 @@ fn extract_stages(
     }
     for (entity, order) in &changed_sub_orders {
         stages.sub_orders.insert(MainEntity::from(entity), order.0);
+    }
+    for entity in removed_fade_groups.read() {
+        stages.fade_groups.remove(&MainEntity::from(entity));
+    }
+    for (entity, &group) in &changed_fade_groups {
+        stages.fade_groups.insert(MainEntity::from(entity), group);
     }
 }
 

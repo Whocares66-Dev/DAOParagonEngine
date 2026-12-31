@@ -168,7 +168,7 @@ pub(super) fn fade_arrows(
             } else {
                 &mut *materials
             };
-            fade.set(&mut commands, part, materials, alpha, FadeMode::Model);
+            fade.set_grouped(&mut commands, part, entity, materials, alpha, FadeMode::Model);
         }
     }
 }

@@ -103,6 +103,7 @@ pub(in crate::scripting) fn fade_corpses(
             fade_part(
                 &mut commands,
                 part,
+                entity,
                 &mut materials,
                 Some(fading),
                 alpha.unwrap_or(ENDED_MULTIPLIER),
@@ -130,6 +131,7 @@ pub(in crate::scripting) fn fade_corpses(
 pub(crate) fn fade_part(
     commands: &mut Commands,
     part: Entity,
+    group: Entity,
     materials: &mut crate::render::render_path::PathMaterials,
     fading: Option<&Fading>,
     alpha: f32,
@@ -167,15 +169,19 @@ pub(crate) fn fade_part(
                 m.params.misc.x = alpha;
                 m.state = faded_state(own_state, Some(alpha), crate::render::state::FadeMode::Model);
                 m.order = own_orders.faded_order(own_order, crate::render::state::FadeMode::Model, true);
-                commands.entity(part).try_insert(crate::render::shadow::FadeoutObject);
+                commands.entity(part).try_insert((
+                    crate::render::shadow::FadeoutObject,
+                    crate::render::draw_order::FadeGroup(group),
+                ));
             }
             ModelOpacity::Ended => {
                 m.params.misc.x = ENDED_MULTIPLIER;
                 m.state = own_state;
                 m.order = own_order;
-                commands
-                    .entity(part)
-                    .try_remove::<crate::render::shadow::FadeoutObject>();
+                commands.entity(part).try_remove::<(
+                    crate::render::shadow::FadeoutObject,
+                    crate::render::draw_order::FadeGroup,
+                )>();
             }
         }
     }
@@ -219,7 +225,15 @@ mod tests {
                       mut meshes: Query<(&mut PathMaterials, Option<&Fading>)>,
                       mut characters: ResMut<Assets<DaoCharacter>>| {
                     let (mut materials, fading) = meshes.get_mut(part).unwrap();
-                    fade_part(&mut commands, part, &mut materials, fading, alpha, &mut characters);
+                    fade_part(
+                        &mut commands,
+                        part,
+                        part,
+                        &mut materials,
+                        fading,
+                        alpha,
+                        &mut characters,
+                    );
                 },
             )
             .unwrap();

@@ -49,7 +49,7 @@ pub(super) fn scene_model(
         }
         for part in children.iter_descendants(entity) {
             if let Ok(mut materials) = meshes.get_mut(part) {
-                assets.set(&mut commands, part, &mut materials, alpha, FadeMode::Model);
+                assets.set_grouped(&mut commands, part, entity, &mut materials, alpha, FadeMode::Model);
             }
         }
         if alpha >= 1.0 {

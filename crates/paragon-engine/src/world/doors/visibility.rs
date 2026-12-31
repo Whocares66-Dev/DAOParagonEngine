@@ -97,7 +97,7 @@ pub(crate) fn fade_placeables(
         }
         crate::world::rooms::for_each_descendant(&children, &mut descendants, entity, |part| {
             if let Ok(mut materials) = meshes.get_mut(part) {
-                assets.set(&mut commands, part, &mut materials, alpha, FadeMode::Model);
+                assets.set_grouped(&mut commands, part, entity, &mut materials, alpha, FadeMode::Model);
             }
         });
         applied.0 = alpha;
