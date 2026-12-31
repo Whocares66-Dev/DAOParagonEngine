@@ -17,12 +17,15 @@ use bevy::render::view::ExtractedView;
 pub(super) type DrawBlended = (SetWearers<WEARERS_GROUP>, DrawMaterial);
 pub(super) type DrawNextBlended = (DrawBlended,);
 
+type TransparentOrderKey = (i32, bool, FloatOrd, FloatOrd, u32, MainEntity);
+
 /// The game sorts its blended objects farthest first (`SODistanceSort::SortFarthestFirst` 0x00472060, `std::_Sort` by
 /// `CameraDistanceGreater`). The key is `SODistanceSort::DistanceSquaredToEye` (0x0046F470): the squared distance from
 /// the eye (`s_eyePosition`, 0x00C1F570) to the translation of the node's matrix (+0xc, +0x1c, +0x2c), i.e. its origin.
 /// Bevy uses planar depth of the mesh bounds instead. Use the mesh's translation, which is also the node's
-/// translation (the node owns the mesh or draws it through an identity child). Planar depth breaks exact radial ties
-/// just as it did when Bevy's stable sort ran before ours.
+/// translation (the node owns the mesh or draws it through an identity child). Planar depth of the same origin breaks
+/// radial ties for distinct origins, while `SortSubOrder` and `MainEntity` break co-origin ties deterministically so
+/// `SortedRenderPhase`'s `IndexMap::swap_remove` never scrambles equal-distance items.
 ///
 /// Within each `dadefaultsub.sub.xml` submission group (`GROUP_STEP` bucket), linear transparents
 /// (`!VFX_AUTHORED`, e.g. glass/translucent props) are grouped ahead of authored-space VFX
@@ -40,7 +43,7 @@ pub(super) fn order_transparent(
     stages: Res<super::StageEntities>,
     draws: Res<DrawFunctions<Transparent3d>>,
     cache: Res<PipelineCache>,
-    mut order: Local<Vec<((i32, bool, FloatOrd, FloatOrd, u32), usize)>>,
+    mut order: Local<Vec<(TransparentOrderKey, usize)>>,
 ) {
     let (draw_material, blended_draws) = {
         let draws = draws.read();
@@ -114,17 +117,14 @@ pub(super) fn eye_key(eye: Vec3, origin: Vec3, depth_bias: f32) -> f32 {
     depth_bias - eye.distance(origin)
 }
 
-/// The submission group bucket a transparent item belongs to (`order_bias` quantized by `GROUP_STEP`,
-/// with `AlwaysOnTop` placed last). Keeping this ahead of the `VFX_AUTHORED` domain key ensures
-/// authored emitters in `TransparentGeometry` (bucket 0) always draw before `FadeoutGeometry` (+1)
-/// and `FadeoutGeometry2` (+2), matching `dadefaultsub.sub.xml`.
-fn group_bucket(info: &TransparentSortingInfo3d) -> i32 {
-    match info {
-        TransparentSortingInfo3d::Sorted { depth_bias, .. } => {
-            (*depth_bias / paragon_core::rendering::material_instance::GROUP_STEP).round() as i32
-        }
-        TransparentSortingInfo3d::AlwaysOnTop => i32::MAX,
-    }
+/// Splits `depth_bias` into its integer `dadefaultsub.sub.xml` submission group bucket (`GROUP_STEP`
+/// steps) and its intra-group residual bias (e.g. hair multipass `+1/+2`, sky `-1`). Keeping the large
+/// `GROUP_STEP` offset in the integer bucket preserves full `f32` precision for distance comparisons
+/// within groups such as `WaterPlanes` (`-8e5`) and `FadeoutGeometry` (`+1e5`).
+fn split_group_bias(depth_bias: f32) -> (i32, f32) {
+    let step = paragon_core::rendering::material_instance::GROUP_STEP;
+    let bucket = (depth_bias / step).round() as i32;
+    (bucket, depth_bias - bucket as f32 * step)
 }
 
 /// The rekey and the sort themselves. `origin_of` gives a mesh's origin by its main entity; where it gives none (no
@@ -140,7 +140,7 @@ pub(super) fn order_by_eye_distance(
     let mut scratch = Vec::with_capacity(phase.items.len());
     order_by_eye_distance_with_domain(phase, eye, rangefinder, &mut scratch, origin_of, |_| 0, |_| false);
     order.clear();
-    order.extend(scratch.into_iter().map(|((_, _, d, p, _), i)| ((d, p), i)));
+    order.extend(scratch.into_iter().map(|((_, _, d, p, _, _), i)| ((d, p), i)));
 }
 
 #[cfg(test)]
@@ -157,36 +157,44 @@ pub(super) fn order_by_eye_distance_with_sub_order(
         false
     });
     order.clear();
-    order.extend(scratch.into_iter().map(|((_, _, d, p, s), i)| ((d, p, s), i)));
+    order.extend(scratch.into_iter().map(|((_, _, d, p, s, _), i)| ((d, p, s), i)));
 }
 
 pub(super) fn order_by_eye_distance_with_domain(
     phase: &mut SortedRenderPhase<Transparent3d>,
     eye: Vec3,
     rangefinder: &ViewRangefinder3d,
-    order: &mut Vec<((i32, bool, FloatOrd, FloatOrd, u32), usize)>,
+    order: &mut Vec<(TransparentOrderKey, usize)>,
     origin_of: impl Fn(MainEntity) -> Option<Vec3>,
     sub_order_of: impl Fn(MainEntity) -> u32,
     authored_of: impl Fn(&Transparent3d) -> bool,
 ) {
     order.clear();
     order.extend(phase.items.values_mut().enumerate().map(|(index, item)| {
-        let planar = item.sorting_info.sort_distance(rangefinder);
-        let bucket = group_bucket(&item.sorting_info);
-        item.distance = match item.sorting_info {
+        let entity = item.main_entity();
+        let (bucket, distance, planar) = match item.sorting_info {
             TransparentSortingInfo3d::Sorted {
                 mesh_center,
                 depth_bias,
             } => {
-                let origin = origin_of(item.main_entity()).unwrap_or(mesh_center);
-                eye_key(eye, origin, depth_bias)
+                let (bucket, local_bias) = split_group_bias(depth_bias);
+                let origin = origin_of(entity).unwrap_or(mesh_center);
+                (
+                    bucket,
+                    eye_key(eye, origin, local_bias),
+                    rangefinder.distance(&origin) + local_bias,
+                )
             }
-            TransparentSortingInfo3d::AlwaysOnTop => planar,
+            TransparentSortingInfo3d::AlwaysOnTop => {
+                let planar = item.sorting_info.sort_distance(rangefinder);
+                (i32::MAX, planar, planar)
+            }
         };
-        let sub = sub_order_of(item.main_entity());
+        item.distance = distance;
+        let sub = sub_order_of(entity);
         let authored = authored_of(item);
         (
-            (bucket, authored, FloatOrd(item.distance), FloatOrd(planar), sub),
+            (bucket, authored, FloatOrd(distance), FloatOrd(planar), sub, entity),
             index,
         )
     }));

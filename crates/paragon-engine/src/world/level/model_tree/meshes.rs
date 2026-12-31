@@ -30,6 +30,11 @@ pub(super) fn spawn_meshes(
     let lighting = flagged.as_ref().unwrap_or(lighting);
 
     let model_materials = ModelMaterials::new(assembly, file, nodes);
+    let multi_mesh = nodes
+        .iter()
+        .filter(|n| n.mesh.is_some() || n.kind == paragon_assets::NodeKind::Cloth)
+        .count()
+        > 1;
     let mut drawn = 0;
     let mut key = String::new();
     for (i, (node, &(mesh_entity, mesh_rest))) in nodes.iter().zip(spawned).enumerate() {
@@ -38,13 +43,11 @@ pub(super) fn spawn_meshes(
         {
             let shapes = crate::render::cloth::cloth_shapes_for_node(nodes, i, model.phy_shapes(loader.install, file));
             let shape_held = crate::render::cloth::shape_held_vertices(&cloth, &shapes);
-            if loader.spawn_cloth(
-                &mut commands.entity(mesh_entity),
-                &cloth,
-                lighting,
-                shape_held,
-                assembly.sky_dome,
-            ) {
+            let mut entity = commands.entity(mesh_entity);
+            if loader.spawn_cloth(&mut entity, &cloth, lighting, shape_held, assembly.sky_dome) {
+                if multi_mesh {
+                    entity.insert(crate::render::draw_order::SortSubOrder(i as u32));
+                }
                 drawn += 1;
             }
             continue;
@@ -155,6 +158,9 @@ pub(super) fn spawn_meshes(
             crate::render::render_path::insert_rendered_mesh(&mut entity, Mesh3d(handle), materials, casts_shadow);
         }
         source.attach(&mut entity, mesh_handle);
+        if multi_mesh {
+            entity.insert(crate::render::draw_order::SortSubOrder(i as u32));
+        }
         if mesh.cut_away {
             entity.insert(crate::camera::cutoff::CutAway);
         }

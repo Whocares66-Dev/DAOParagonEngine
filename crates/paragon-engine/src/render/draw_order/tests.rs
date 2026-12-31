@@ -557,3 +557,169 @@ fn missing_gpu_instance_transform_falls_back_to_mesh_center_instead_of_origin() 
     let drawn_without_buffers: Vec<MainEntity> = phase.items.values().map(PhaseItem::main_entity).collect();
     assert_eq!(drawn_without_buffers, [far, near]);
 }
+
+/// Co-origin submeshes of a faded multi-mesh model (such as Atredum Overhaul's portcullis uprights and
+/// recessed wooden boards in `FadeoutGeometry`) must keep deterministic `SortSubOrder` across camera
+/// distances, pitch angles crossing horizontal, and `IndexMap::swap_remove` of earlier phase items (#692).
+#[test]
+fn co_origin_faded_submeshes_keep_deterministic_order_across_pitch_distance_and_swap_remove() {
+    use super::transparent::order_by_eye_distance_with_sub_order;
+    use bevy::render::render_phase::{DrawFunctionId, PhaseItemExtraIndex};
+    use paragon_core::rendering::material_instance::GROUP_STEP;
+
+    let mut world = World::new();
+    // Spawn `boards` before `uprights` so `MainEntity` ordering opposes `SortSubOrder`, proving MMH
+    // node order (`SortSubOrder`) drives the tie-break.
+    let boards = MainEntity::from(world.spawn_empty().id());
+    let uprights = MainEntity::from(world.spawn_empty().id());
+    let transient = MainEntity::from(world.spawn_empty().id());
+
+    let origin = Vec3::new(99.5, 47.9, -51.2);
+    let uprights_center = origin + Vec3::new(0.0, 3.552, 0.0);
+    let boards_center = origin + Vec3::new(0.0, 3.591, 0.0);
+
+    let make_item = |entity: MainEntity, mesh_center: Vec3, depth_bias: f32| Transparent3d {
+        sorting_info: TransparentSortingInfo3d::Sorted {
+            mesh_center,
+            depth_bias,
+        },
+        distance: 0.0,
+        pipeline: CachedRenderPipelineId::new(0),
+        entity: (Entity::PLACEHOLDER, entity),
+        draw_function: DrawFunctionId(0),
+        batch_range: 0..1,
+        extra_index: PhaseItemExtraIndex::None,
+        indexed: true,
+    };
+
+    let mut phase = SortedRenderPhase::<Transparent3d>::default();
+    phase.add_retained(make_item(boards, boards_center, GROUP_STEP));
+    phase.add_retained(make_item(uprights, uprights_center, GROUP_STEP));
+
+    let mut scratch = Vec::new();
+    for pitch_deg in [-15.0_f32, -2.0, 0.0, 2.0, 15.0] {
+        for step in 0..20 {
+            let dist = 5.0 + step as f32 * 0.002; // 2 mm steps across old 7.8 mm ULP boundaries
+            let eye = origin + Vec3::new(0.0, 1.7, dist);
+            let view = Transform::from_translation(eye).with_rotation(Quat::from_rotation_x(pitch_deg.to_radians()));
+            let rangefinder =
+                bevy::render::render_phase::ViewRangefinder3d::from_world_from_view(&view.compute_affine());
+
+            // Simulate a transient earlier-bucket emitter added and swap-removed before sorting.
+            phase.add_retained(make_item(transient, origin + Vec3::new(0.0, 1.0, 2.0), 0.0));
+            order_by_eye_distance_with_sub_order(
+                &mut phase,
+                eye,
+                &rangefinder,
+                &mut scratch,
+                |e| Some(if e == transient { origin + Vec3::Z * 2.0 } else { origin }),
+                |e| {
+                    if e == uprights {
+                        1
+                    } else if e == boards {
+                        3
+                    } else {
+                        0
+                    }
+                },
+            );
+            assert_eq!(
+                phase.items.values().map(PhaseItem::main_entity).collect::<Vec<_>>(),
+                [transient, uprights, boards],
+                "failed with transient at pitch={pitch_deg} dist={dist}"
+            );
+
+            // `remove` uses `IndexMap::swap_remove`, pulling the last entry (`boards`) into slot 0.
+            phase.remove(Entity::PLACEHOLDER, transient);
+            order_by_eye_distance_with_sub_order(
+                &mut phase,
+                eye,
+                &rangefinder,
+                &mut scratch,
+                |_| Some(origin),
+                |e| if e == uprights { 1 } else { 3 },
+            );
+            assert_eq!(
+                phase.items.values().map(PhaseItem::main_entity).collect::<Vec<_>>(),
+                [uprights, boards],
+                "flipped after swap_remove at pitch={pitch_deg} dist={dist}"
+            );
+        }
+    }
+}
+
+/// Stripping the integer `GROUP_STEP` bucket from the `f32` sort key preserves sub-millimeter distance
+/// precision inside high-bias groups (`FadeoutGeometry`, `WaterPlanes`), and `MainEntity` breaks any
+/// remaining exact ties independently of prior `IndexMap` slot order.
+#[test]
+fn group_step_bias_preserves_millimeter_distance_precision_and_entity_tie_break() {
+    use bevy::render::render_phase::{DrawFunctionId, PhaseItemExtraIndex};
+    use paragon_core::rendering::material_instance::GROUP_STEP;
+
+    let mut world = World::new();
+    let far = MainEntity::from(world.spawn_empty().id());
+    let near = MainEntity::from(world.spawn_empty().id());
+    let tie_a = MainEntity::from(world.spawn_empty().id());
+    let tie_b = MainEntity::from(world.spawn_empty().id());
+
+    let eye = Vec3::ZERO;
+    let rangefinder =
+        bevy::render::render_phase::ViewRangefinder3d::from_world_from_view(&bevy::math::Affine3A::IDENTITY);
+    let far_pos = Vec3::new(0.0, 0.0, -10.002);
+    let near_pos = Vec3::new(0.0, 0.0, -10.000); // 2 mm closer (< 7.8 mm ULP of 1e5)
+
+    let mut phase = SortedRenderPhase::<Transparent3d>::default();
+    for (entity, pos) in [(near, near_pos), (far, far_pos)] {
+        phase.add_retained(Transparent3d {
+            sorting_info: TransparentSortingInfo3d::Sorted {
+                mesh_center: pos,
+                depth_bias: -8.0 * GROUP_STEP, // WaterPlanes (-8e5, old ULP = 62.5 mm)
+            },
+            distance: 0.0,
+            pipeline: CachedRenderPipelineId::new(0),
+            entity: (Entity::PLACEHOLDER, entity),
+            draw_function: DrawFunctionId(0),
+            batch_range: 0..1,
+            extra_index: PhaseItemExtraIndex::None,
+            indexed: true,
+        });
+    }
+    order_by_eye_distance(&mut phase, eye, &rangefinder, &mut Vec::new(), |e| {
+        Some(if e == far { far_pos } else { near_pos })
+    });
+    assert_eq!(
+        phase.items.values().map(PhaseItem::main_entity).collect::<Vec<_>>(),
+        [far, near]
+    );
+
+    // Exact origin + sub_order tie must not depend on input slice order.
+    let mut tied = SortedRenderPhase::<Transparent3d>::default();
+    let shared = Vec3::new(0.0, 0.0, -5.0);
+    for entity in [tie_b, tie_a] {
+        tied.add_retained(Transparent3d {
+            sorting_info: TransparentSortingInfo3d::Sorted {
+                mesh_center: shared,
+                depth_bias: GROUP_STEP,
+            },
+            distance: 0.0,
+            pipeline: CachedRenderPipelineId::new(0),
+            entity: (Entity::PLACEHOLDER, entity),
+            draw_function: DrawFunctionId(0),
+            batch_range: 0..1,
+            extra_index: PhaseItemExtraIndex::None,
+            indexed: true,
+        });
+    }
+    order_by_eye_distance(&mut tied, eye, &rangefinder, &mut Vec::new(), |_| Some(shared));
+    let expected = if tie_a < tie_b { [tie_a, tie_b] } else { [tie_b, tie_a] };
+    assert_eq!(
+        tied.items.values().map(PhaseItem::main_entity).collect::<Vec<_>>(),
+        expected
+    );
+    tied.items.reverse();
+    order_by_eye_distance(&mut tied, eye, &rangefinder, &mut Vec::new(), |_| Some(shared));
+    assert_eq!(
+        tied.items.values().map(PhaseItem::main_entity).collect::<Vec<_>>(),
+        expected
+    );
+}
