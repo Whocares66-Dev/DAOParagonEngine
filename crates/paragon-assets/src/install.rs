@@ -10,9 +10,11 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use paragon_formats::erf;
+
+use crate::pak;
 
 mod addins;
 mod archive;
@@ -26,7 +28,7 @@ mod paths;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use archive::{read_erf_directory_from_file, read_exact_at};
+pub(crate) use archive::{OpenArchiveCache, read_erf_directory_from_file, read_exact_at};
 pub(crate) use locales::settled_languages;
 
 use addins::OfferEntry;
@@ -35,7 +37,6 @@ pub use addins::{
     AddInFolder, CONTENT_ADD_IN, EXECUTABLE_VERSION, add_in_items, add_in_records, check_game_version,
     collect_enabled_add_in_names, find_add_in_folder, load_add_ins, resolve_content_image,
 };
-use archive::OpenArchive;
 use order::compare_copies;
 use paragon_formats::addins::AddInRecord;
 use paths::{campaign_file_name, find_ci, path_to_slash};
@@ -127,12 +128,21 @@ struct Source {
     unreadable: usize,
 }
 
+enum ArchiveKind {
+    Erf {
+        header: erf::Header,
+        copies: Option<PathBuf>,
+        copied: Vec<String>,
+    },
+    Pak {
+        entries: Vec<pak::EntryMeta>,
+    },
+}
+
 struct ArchiveRecord {
     source: u32,
     path: String,
-    header: erf::Header,
-    copies: Option<PathBuf>,
-    copied: Vec<String>,
+    kind: ArchiveKind,
 }
 
 /// Why a copy is not active under the current [`Options`].
@@ -184,9 +194,14 @@ struct KeptDirectory {
 }
 
 #[derive(Clone)]
-struct DirectoryData {
-    header: erf::Header,
-    files: Vec<(String, u32, u32, u32)>,
+enum DirectoryData {
+    Erf {
+        header: erf::Header,
+        files: Vec<(String, u32, u32, u32)>,
+    },
+    Pak {
+        files: Vec<(String, pak::EntryMeta)>,
+    },
 }
 
 /// Pure-Rust install index (`Send + Sync`).
@@ -204,7 +219,7 @@ pub(crate) struct InstallIndex {
     // Sorted by resource name for iteration and binary search. Copies retain their priority order.
     resources: Vec<(String, Vec<CopyRecord>)>,
     packages: Vec<String>,
-    open: Mutex<Vec<(u32, Arc<OpenArchive>)>>,
+    open: OpenArchiveCache<u32>,
 }
 
 const _: fn() = || {
@@ -213,6 +228,10 @@ const _: fn() = || {
 };
 
 impl InstallIndex {
+    pub(crate) fn keys(&self) -> &erf::KeyRing {
+        &self.keys
+    }
+
     /// Returns whether an archive with `header` can be read (either plain or decryptable with the loaded [`KeyRing`]).
     pub(super) fn can_read_header(&self, header: &erf::Header) -> bool {
         header.readable() || self.keys.cipher_for(header).is_some()

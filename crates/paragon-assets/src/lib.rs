@@ -45,6 +45,7 @@ pub use render_types::*;
 
 mod documents;
 mod index;
+pub mod pak;
 #[cfg(windows)]
 mod registry;
 mod settings;

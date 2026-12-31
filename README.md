@@ -18,7 +18,7 @@ Paragon reads directly from your existing installation of *Dragon Age: Origins* 
 - **4K, Ultrawide & High FPS:** Full ultrawide and high-DPI UI/cursor/portrait scaling with temporal upscaling (**MetalFX** on macOS, **AMD FSR 3.1** on Windows/Linux).
 - **Modern Graphics & PBR Textures:** Linear HDR rendering and HDR display output, real-time cascaded sun and point-light shadows, screen-space water reflections, XeGTAO ambient occlusion, sun shafts, optical lens flare, 16× anisotropic filtering, HDR bloom, SMAA, sharpening, extended LOD distance, and optional [PBR & parallax height maps](docs/PBR.md).
 - **Native Controller Support & Console UI:** Full [controller](docs/CONTROLLER.md) support with seamless keyboard/mouse hot-switching and console UI.
-- **WASM Modding & Bundled Mods:** Parallel [WebAssembly modding](docs/modding.md) runtime and in-game Mods UI, shipping **Turn-Based Combat** and **Photo Cam**.
+- **WASM Modding & Bundled Mods:** Parallel [WebAssembly modding](docs/MODDING.md) runtime and in-game Mods UI, shipping **Turn-Based Combat** and **Photo Cam**.
 - **Detailed Stats & Gameplay QoL:** Mod-aware ability/item formula breakdowns in tooltips, tap-to-highlight, skip intro movies, performance stats overlay, and multi-language UI support.
 - **Vanilla Save & Mod Compatibility:** Shares your standard `Documents/BioWare/Dragon Age/` saves and `override/` mods directly with *Dragon Age: Origins*.
 

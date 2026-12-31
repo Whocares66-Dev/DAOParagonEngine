@@ -6,6 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use paragon_formats::erf;
 
+use crate::pak;
+
 use super::{DirectoryData, DirectoryRead, KeptDirectory};
 
 /// Binary archive directory cache magic and format version.
@@ -14,8 +16,11 @@ use super::{DirectoryData, DirectoryRead, KeptDirectory};
 /// Version 3 additionally persisted ERF V2.2 `module_id` and `password_digest` on each archive header.
 /// Version 4 additionally stores `(name, offset, packed, size)` per archive entry so reopening an archive requires
 /// no directory re-parse (for both plain and encrypted V2.2 archives).
+/// Version 5 adds a format tag (`0` = ERF/RIM, `1` = ZIP64 `.pak`) to cache `.pak` central directories too.
 const CACHE_MAGIC: &[u8; 8] = b"DAOLIBAC";
-const CACHE_VERSION: u32 = 4;
+const CACHE_VERSION: u32 = 5;
+const KIND_ERF: u8 = 0;
+const KIND_PAK: u8 = 1;
 pub(super) const CACHE_FILE: &str = "archives.bin";
 
 pub(super) fn load_kept(folder: &Path) -> HashMap<String, KeptDirectory> {
@@ -51,22 +56,38 @@ pub(super) fn keep_directories(folder: &Path, reads: &[DirectoryRead], kept_befo
         write_str(&mut bytes, &read.key);
         bytes.extend_from_slice(&read.size.to_le_bytes());
         bytes.extend_from_slice(&read.written.to_le_bytes());
-        let header = directory.header;
-        let ver: u32 = match header.version {
-            erf::Version::V20 => 0,
-            erf::Version::V22 => 1,
-        };
-        bytes.extend_from_slice(&ver.to_le_bytes());
-        bytes.extend_from_slice(&header.count.to_le_bytes());
-        bytes.extend_from_slice(&header.flags.to_le_bytes());
-        bytes.extend_from_slice(&header.module_id.to_le_bytes());
-        bytes.extend_from_slice(&header.password_digest);
-        bytes.extend_from_slice(&(directory.files.len() as u32).to_le_bytes());
-        for (name, offset, packed, size) in &directory.files {
-            write_str(&mut bytes, name);
-            bytes.extend_from_slice(&offset.to_le_bytes());
-            bytes.extend_from_slice(&packed.to_le_bytes());
-            bytes.extend_from_slice(&size.to_le_bytes());
+        match directory.as_ref() {
+            DirectoryData::Erf { header, files } => {
+                bytes.push(KIND_ERF);
+                let ver: u32 = match header.version {
+                    erf::Version::V20 => 0,
+                    erf::Version::V22 => 1,
+                };
+                bytes.extend_from_slice(&ver.to_le_bytes());
+                bytes.extend_from_slice(&header.count.to_le_bytes());
+                bytes.extend_from_slice(&header.flags.to_le_bytes());
+                bytes.extend_from_slice(&header.module_id.to_le_bytes());
+                bytes.extend_from_slice(&header.password_digest);
+                bytes.extend_from_slice(&(files.len() as u32).to_le_bytes());
+                for (name, offset, packed, size) in files {
+                    write_str(&mut bytes, name);
+                    bytes.extend_from_slice(&offset.to_le_bytes());
+                    bytes.extend_from_slice(&packed.to_le_bytes());
+                    bytes.extend_from_slice(&size.to_le_bytes());
+                }
+            }
+            DirectoryData::Pak { files } => {
+                bytes.push(KIND_PAK);
+                bytes.extend_from_slice(&(files.len() as u32).to_le_bytes());
+                for (name, meta) in files {
+                    write_str(&mut bytes, name);
+                    bytes.extend_from_slice(&meta.local_header_offset.to_le_bytes());
+                    bytes.extend_from_slice(&meta.compressed_size.to_le_bytes());
+                    bytes.extend_from_slice(&meta.uncompressed_size.to_le_bytes());
+                    bytes.extend_from_slice(&meta.method.to_le_bytes());
+                    bytes.extend_from_slice(&meta.crc32.to_le_bytes());
+                }
+            }
         }
     }
 
@@ -95,7 +116,7 @@ fn read_kept(bytes: &[u8]) -> Option<HashMap<String, KeptDirectory>> {
     let mut at = 8usize;
     let version = read_u32(bytes, &mut at)?;
     let count = read_u32(bytes, &mut at)? as usize;
-    if version != CACHE_VERSION || count > (bytes.len() - at) / 56 {
+    if version != CACHE_VERSION || count > (bytes.len() - at) / 25 {
         return None;
     }
     let mut dirs = HashMap::with_capacity(count);
@@ -103,56 +124,99 @@ fn read_kept(bytes: &[u8]) -> Option<HashMap<String, KeptDirectory>> {
         let path = read_str(bytes, &mut at)?;
         let size = read_u64(bytes, &mut at)?;
         let written = read_i64(bytes, &mut at)?;
-        let ver = read_u32(bytes, &mut at)?;
-        let entry_count = read_u32(bytes, &mut at)?;
-        let flags = read_u32(bytes, &mut at)?;
-        let module_id = read_u32(bytes, &mut at)?;
-        let digest_slice = bytes.get(at..at + 16)?;
-        at += 16;
-        let mut password_digest = [0u8; 16];
-        password_digest.copy_from_slice(digest_slice);
-        let file_count = read_u32(bytes, &mut at)? as usize;
-        let version = match ver {
-            0 => erf::Version::V20,
-            1 => erf::Version::V22,
+        let kind = *bytes.get(at)?;
+        at += 1;
+        let directory = match kind {
+            KIND_ERF => {
+                let ver = read_u32(bytes, &mut at)?;
+                let entry_count = read_u32(bytes, &mut at)?;
+                let flags = read_u32(bytes, &mut at)?;
+                let module_id = read_u32(bytes, &mut at)?;
+                let digest_slice = bytes.get(at..at + 16)?;
+                at += 16;
+                let mut password_digest = [0u8; 16];
+                password_digest.copy_from_slice(digest_slice);
+                let file_count = read_u32(bytes, &mut at)? as usize;
+                let version = match ver {
+                    0 => erf::Version::V20,
+                    1 => erf::Version::V22,
+                    _ => return None,
+                };
+                if file_count > (bytes.len() - at) / 16 {
+                    return None;
+                }
+                let header = erf::Header {
+                    version,
+                    count: entry_count,
+                    flags,
+                    module_id,
+                    password_digest,
+                };
+                let readable = header.readable();
+                let mut files = Vec::with_capacity(file_count);
+                for _ in 0..file_count {
+                    let name = read_str(bytes, &mut at)?;
+                    let offset = read_u32(bytes, &mut at)?;
+                    let packed = read_u32(bytes, &mut at)?;
+                    let fsize = read_u32(bytes, &mut at)?;
+                    let stored_len = if readable { fsize } else { packed };
+                    if u64::from(offset)
+                        .checked_add(u64::from(stored_len))
+                        .is_none_or(|end| end > size)
+                    {
+                        return None;
+                    }
+                    files.push((name, offset, packed, fsize));
+                }
+                DirectoryData::Erf { header, files }
+            }
+            KIND_PAK => {
+                let file_count = read_u32(bytes, &mut at)? as usize;
+                if file_count > (bytes.len() - at) / 34 {
+                    return None;
+                }
+                let mut files = Vec::with_capacity(file_count);
+                for _ in 0..file_count {
+                    let name = read_str(bytes, &mut at)?;
+                    let local_header_offset = read_u64(bytes, &mut at)?;
+                    let compressed_size = read_u64(bytes, &mut at)?;
+                    let uncompressed_size = read_u64(bytes, &mut at)?;
+                    let method = read_u16(bytes, &mut at)?;
+                    let crc32 = read_u32(bytes, &mut at)?;
+                    if local_header_offset.checked_add(30).is_none_or(|end| end > size) || compressed_size > size {
+                        return None;
+                    }
+                    files.push((
+                        name,
+                        pak::EntryMeta {
+                            local_header_offset,
+                            compressed_size,
+                            uncompressed_size,
+                            method,
+                            crc32,
+                        },
+                    ));
+                }
+                DirectoryData::Pak { files }
+            }
             _ => return None,
         };
-        if file_count > (bytes.len() - at) / 16 {
-            return None;
-        }
-        let header = erf::Header {
-            version,
-            count: entry_count,
-            flags,
-            module_id,
-            password_digest,
-        };
-        let readable = header.readable();
-        let mut files = Vec::with_capacity(file_count);
-        for _ in 0..file_count {
-            let name = read_str(bytes, &mut at)?;
-            let offset = read_u32(bytes, &mut at)?;
-            let packed = read_u32(bytes, &mut at)?;
-            let fsize = read_u32(bytes, &mut at)?;
-            let stored_len = if readable { fsize } else { packed };
-            if u64::from(offset)
-                .checked_add(u64::from(stored_len))
-                .is_none_or(|end| end > size)
-            {
-                return None;
-            }
-            files.push((name, offset, packed, fsize));
-        }
         dirs.insert(
             path,
             KeptDirectory {
                 size,
                 written,
-                directory: Arc::new(DirectoryData { header, files }),
+                directory: Arc::new(directory),
             },
         );
     }
     (at == bytes.len()).then_some(dirs)
+}
+
+fn read_u16(bytes: &[u8], at: &mut usize) -> Option<u16> {
+    let slice = bytes.get(*at..*at + 2)?;
+    *at += 2;
+    Some(u16::from_le_bytes(slice.try_into().ok()?))
 }
 
 fn read_u32(bytes: &[u8], at: &mut usize) -> Option<u32> {

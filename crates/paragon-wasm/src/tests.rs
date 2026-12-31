@@ -1271,3 +1271,57 @@ fn batched_components_script_state_plot_flag_step_timing_and_effect_gate_cleanup
     cleanup_mod_resources(app.world_mut(), "bad_mod", &owned);
     assert!(!app.world().resource::<ModHooks>().has_effect_gates());
 }
+
+#[test]
+fn single_file_pak_asset_mod_loads_and_toggles_cleanly() {
+    let dir = std::env::temp_dir().join(format!("paragon_wasm_pak_mod_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let game = dir.join("game");
+    let mods_dir = dir.join("mods");
+    let state_file = dir.join("mods.json");
+    std::fs::create_dir_all(game.join("packages/core/data")).unwrap();
+    std::fs::create_dir_all(&mods_dir).unwrap();
+
+    let pak_bytes = paragon_assets::pak::build_test_pak(
+        &[
+            (
+                "modinfo.json",
+                br#"{ "name": "Packed PBR", "version": "1.0.0" }"#,
+                paragon_assets::pak::METHOD_DEFLATE,
+            ),
+            (
+                "override/textures/armor_pbr_base.dds",
+                b"zstd_bc7_payload",
+                paragon_assets::pak::METHOD_ZSTD,
+            ),
+        ],
+        true,
+    );
+    std::fs::write(mods_dir.join("packed_pbr.pak"), pak_bytes).unwrap();
+
+    let index = Arc::new(paragon_assets::Index::build(&game, None, None).unwrap());
+    let mut app = App::new();
+    app.add_plugins(WasmModsPlugin::with_config(WasmModConfig {
+        search_dirs: vec![mods_dir],
+        state_file: Some(state_file),
+        fuel_per_call: crate::DEFAULT_CALL_FUEL,
+    }));
+    app.insert_resource(paragon_plugin::gui::Install(Arc::clone(&index)));
+
+    assert_eq!(load_discovered_mods(app.world_mut()), 1);
+    assert_eq!(index.read("armor_pbr_base.dds").unwrap(), b"zstd_bc7_payload");
+
+    assert_eq!(
+        set_discovered_mod_enabled(app.world_mut(), "packed_pbr", false).unwrap(),
+        WasmModStatus::Disabled
+    );
+    assert!(index.read("armor_pbr_base.dds").is_err());
+
+    assert_eq!(
+        set_discovered_mod_enabled(app.world_mut(), "packed_pbr", true).unwrap(),
+        WasmModStatus::AssetOnly
+    );
+    assert_eq!(index.read("armor_pbr_base.dds").unwrap(), b"zstd_bc7_payload");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

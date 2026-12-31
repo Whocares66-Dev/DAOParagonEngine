@@ -2,23 +2,86 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use paragon_formats::erf;
 
+use crate::pak;
+
+use super::paths::extension;
 use super::{
-    CopyRecord, DirectoryData, DirectoryRead, InstallIndex, KeptDirectory, LOOSE, PendingArchive, ReadFailure,
-    SourceKind, Unused, path_to_slash,
+    ArchiveKind, CopyRecord, DirectoryData, DirectoryRead, InstallIndex, KeptDirectory, LOOSE, PendingArchive,
+    ReadFailure, SourceKind, Unused, path_to_slash,
 };
 
 /// Number of archive file handles kept open in the LRU read cache.
 const OPEN_KEPT: usize = 32;
 
-/// An open ERF/RIM archive kept in the LRU cache along with its metadata file length.
+/// An open ERF/RIM/PAK archive kept in the LRU cache along with its metadata file length.
 /// Positioned reads (`read_at` / `seek_read`) on `file` require no lock once the `Arc<OpenArchive>` is cloned out.
-pub(super) struct OpenArchive {
-    pub(super) file: File,
-    pub(super) len: u64,
+pub(crate) struct OpenArchive {
+    pub(crate) file: File,
+    pub(crate) len: u64,
+}
+
+/// Lock-free positioned-read LRU cache shared by [`InstallIndex`] and runtime mod overlays.
+pub(crate) struct OpenArchiveCache<K>(Mutex<Vec<(K, Arc<OpenArchive>)>>);
+
+impl<K> Default for OpenArchiveCache<K> {
+    fn default() -> Self {
+        Self(Mutex::new(Vec::new()))
+    }
+}
+
+impl<K: PartialEq> OpenArchiveCache<K> {
+    pub(crate) fn evict(&self, key: &K) {
+        let mut open = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        open.retain(|(k, _)| k != key);
+    }
+
+    pub(crate) fn clear(&self) {
+        let mut open = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        open.clear();
+    }
+
+    pub(crate) fn get_or_open(
+        &self,
+        key: K,
+        path: impl FnOnce() -> PathBuf,
+    ) -> Result<Option<Arc<OpenArchive>>, String> {
+        {
+            let mut open = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(pos) = open.iter().position(|(k, _)| *k == key) {
+                let entry = open.remove(pos);
+                let arc = Arc::clone(&entry.1);
+                open.insert(0, entry);
+                return Ok(Some(arc));
+            }
+        }
+
+        // Open outside the lock so concurrent reads of different archives overlap.
+        let path = path();
+        let Some(file) = optional_file(&path, File::open(&path))? else {
+            return Ok(None);
+        };
+        let len = file.metadata().map_err(|e| read_failed(&path, e))?.len();
+        let opened = OpenArchive { file, len };
+        {
+            let mut open = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(pos) = open.iter().position(|(k, _)| *k == key) {
+                let entry = open.remove(pos);
+                let existing = Arc::clone(&entry.1);
+                open.insert(0, entry);
+                return Ok(Some(existing));
+            }
+            let arc = Arc::new(opened);
+            open.insert(0, (key, Arc::clone(&arc)));
+            if open.len() > OPEN_KEPT {
+                open.pop();
+            }
+            Ok(Some(arc))
+        }
+    }
 }
 
 pub(super) fn read_directory(pending: &PendingArchive, kept: &HashMap<String, KeptDirectory>) -> DirectoryRead {
@@ -46,6 +109,28 @@ pub(super) fn read_directory(pending: &PendingArchive, kept: &HashMap<String, Ke
         }
     }
 
+    if extension(&pending.relative).eq_ignore_ascii_case("pak") {
+        let Ok(mut dir) = pak::read_directory(&pending.path) else {
+            return out;
+        };
+        dir.entries.sort_by(|a, b| {
+            a.path
+                .to_ascii_lowercase()
+                .cmp(&b.path.to_ascii_lowercase())
+                .then_with(|| a.path.cmp(&b.path))
+        });
+        let files = dir
+            .entries
+            .into_iter()
+            .filter(|entry| {
+                entry.name != "manifest.xml" && paragon_formats::resources::is_valid_resource_name(&entry.name)
+            })
+            .map(|entry| (entry.name, entry.meta))
+            .collect();
+        out.directory = Some(Arc::new(DirectoryData::Pak { files }));
+        return out;
+    }
+
     let Some(dir) = read_erf_directory(&pending.path) else {
         return out;
     };
@@ -57,7 +142,7 @@ pub(super) fn read_directory(pending: &PendingArchive, kept: &HashMap<String, Ke
             (entry.name, entry.offset, entry.packed, entry.size)
         })
         .collect();
-    out.directory = Some(Arc::new(DirectoryData {
+    out.directory = Some(Arc::new(DirectoryData::Erf {
         header: dir.header,
         files,
     }));
@@ -201,15 +286,15 @@ impl InstallIndex {
         if copy.archive == LOOSE {
             return true;
         }
-        if copy.size == 0 {
-            return false;
+        match &self.archives[copy.archive as usize].kind {
+            ArchiveKind::Pak { .. } => true,
+            ArchiveKind::Erf { header, copied, .. } => {
+                if copy.size == 0 {
+                    return false;
+                }
+                self.can_read_header(header) || copied.get(copy.entry as usize).is_some_and(|name| !name.is_empty())
+            }
         }
-        let archive = &self.archives[copy.archive as usize];
-        self.can_read_header(&archive.header)
-            || archive
-                .copied
-                .get(copy.entry as usize)
-                .is_some_and(|name| !name.is_empty())
     }
 
     fn read_inner(&self, name: &str, shipped: bool, campaign_fallback: bool) -> Result<Vec<u8>, ReadFailure> {
@@ -248,104 +333,78 @@ impl InstallIndex {
         }
 
         let record = &self.archives[copy.archive as usize];
-        if let Some(plain_name) = record.copied.get(copy.entry as usize).filter(|s| !s.is_empty())
-            && let Some(copies_dir) = &record.copies
-        {
-            let path = copies_dir.join(plain_name);
-            return optional_file(&path, fs::read(&path));
-        }
-
         let archive_path = || {
             self.base_folder(self.sources[copy.source as usize].base)
                 .join(&record.path)
         };
-        let opened = self.get_or_open_archive(copy.archive, archive_path)?;
-        let Some(opened) = opened else {
-            return Ok(None);
-        };
-        let read_entry = |stored_len: u32| {
-            let end = u64::from(copy.offset).checked_add(u64::from(stored_len));
-            if end.is_none_or(|e| e > opened.len) {
-                self.evict_open_archive(copy.archive);
-                return Err(read_failed(
-                    &archive_path(),
-                    format_args!(
-                        "archive entry {} ({}..+{}) exceeds file size {}",
-                        copy.entry, copy.offset, stored_len, opened.len
-                    ),
-                ));
+        match &record.kind {
+            ArchiveKind::Pak { entries } => {
+                let Some(meta) = entries.get(copy.entry as usize) else {
+                    return Ok(None);
+                };
+                let Some(opened) = self.open.get_or_open(copy.archive, archive_path)? else {
+                    return Ok(None);
+                };
+                match pak::read_entry_meta_from_file(&opened.file, opened.len, meta) {
+                    Ok(bytes) => Ok(Some(bytes)),
+                    Err(e) => {
+                        self.open.evict(&copy.archive);
+                        Err(read_failed(&archive_path(), e))
+                    }
+                }
             }
-            let mut buf = vec![0u8; stored_len as usize];
-            if let Err(e) = read_exact_at(&opened.file, u64::from(copy.offset), &mut buf) {
-                self.evict_open_archive(copy.archive);
-                return Err(read_failed(&archive_path(), e));
-            }
-            Ok(buf)
-        };
-        if record.header.readable() {
-            return read_entry(copy.size).map(Some);
-        }
-        let Some(cipher) = self.keys.cipher_for(&record.header) else {
-            return Ok(None);
-        };
-        if !copy.packed.is_multiple_of(8) || copy.size > copy.packed {
-            return Err(read_failed(
-                &archive_path(),
-                format_args!(
-                    "invalid encrypted entry sizes: size={}, packed={}",
-                    copy.size, copy.packed
-                ),
-            ));
-        }
-        let mut buf = read_entry(copy.packed)?;
-        cipher
-            .decrypt_in_place(&mut buf)
-            .map_err(|e| read_failed(&archive_path(), e))?;
-        buf.truncate(copy.size as usize);
-        Ok(Some(buf))
-    }
+            ArchiveKind::Erf { header, copies, copied } => {
+                if let Some(plain_name) = copied.get(copy.entry as usize).filter(|s| !s.is_empty())
+                    && let Some(copies_dir) = copies
+                {
+                    let path = copies_dir.join(plain_name);
+                    return optional_file(&path, fs::read(&path));
+                }
 
-    fn evict_open_archive(&self, archive_idx: u32) {
-        let mut open = self.open.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        open.retain(|(idx, _)| *idx != archive_idx);
-    }
-
-    fn get_or_open_archive(
-        &self,
-        archive_idx: u32,
-        path: impl FnOnce() -> PathBuf,
-    ) -> Result<Option<Arc<OpenArchive>>, String> {
-        {
-            let mut open = self.open.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(pos) = open.iter().position(|(idx, _)| *idx == archive_idx) {
-                let entry = open.remove(pos);
-                let arc = Arc::clone(&entry.1);
-                open.insert(0, entry);
-                return Ok(Some(arc));
+                let Some(opened) = self.open.get_or_open(copy.archive, archive_path)? else {
+                    return Ok(None);
+                };
+                let read_entry = |stored_len: u32| {
+                    let end = u64::from(copy.offset).checked_add(u64::from(stored_len));
+                    if end.is_none_or(|e| e > opened.len) {
+                        self.open.evict(&copy.archive);
+                        return Err(read_failed(
+                            &archive_path(),
+                            format_args!(
+                                "archive entry {} ({}..+{}) exceeds file size {}",
+                                copy.entry, copy.offset, stored_len, opened.len
+                            ),
+                        ));
+                    }
+                    let mut buf = vec![0u8; stored_len as usize];
+                    if let Err(e) = read_exact_at(&opened.file, u64::from(copy.offset), &mut buf) {
+                        self.open.evict(&copy.archive);
+                        return Err(read_failed(&archive_path(), e));
+                    }
+                    Ok(buf)
+                };
+                if header.readable() {
+                    return read_entry(copy.size).map(Some);
+                }
+                let Some(cipher) = self.keys.cipher_for(header) else {
+                    return Ok(None);
+                };
+                if !copy.packed.is_multiple_of(8) || copy.size > copy.packed {
+                    return Err(read_failed(
+                        &archive_path(),
+                        format_args!(
+                            "invalid encrypted entry sizes: size={}, packed={}",
+                            copy.size, copy.packed
+                        ),
+                    ));
+                }
+                let mut buf = read_entry(copy.packed)?;
+                cipher
+                    .decrypt_in_place(&mut buf)
+                    .map_err(|e| read_failed(&archive_path(), e))?;
+                buf.truncate(copy.size as usize);
+                Ok(Some(buf))
             }
-        }
-
-        // Open outside the lock so concurrent reads of different archives overlap.
-        let path = path();
-        let Some(file) = optional_file(&path, File::open(&path))? else {
-            return Ok(None);
-        };
-        let len = file.metadata().map_err(|e| read_failed(&path, e))?.len();
-        let opened = OpenArchive { file, len };
-        {
-            let mut open = self.open.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(pos) = open.iter().position(|(idx, _)| *idx == archive_idx) {
-                let entry = open.remove(pos);
-                let existing = Arc::clone(&entry.1);
-                open.insert(0, entry);
-                return Ok(Some(existing));
-            }
-            let arc = Arc::new(opened);
-            open.insert(0, (archive_idx, Arc::clone(&arc)));
-            if open.len() > OPEN_KEPT {
-                open.pop();
-            }
-            Ok(Some(arc))
         }
     }
 }

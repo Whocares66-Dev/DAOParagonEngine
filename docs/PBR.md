@@ -70,4 +70,4 @@ Documents/BioWare/Dragon Age/Paragon/Mods/my_textures/
     └── (the .dds files)
 ```
 
-[`modding.md`](modding.md) describes `modinfo.json`. Files can also go straight into `packages/core/override/`, which takes priority over mods.
+[`MODDING.md`](MODDING.md) describes `modinfo.json` and single-file ZIP64 `.pak` archives (`STORE`, `DEFLATE`, or `ZSTD`), which work in both `Paragon/Mods/` and `packages/core/override/`. Loose files and `.pak` archives placed directly in `packages/core/override/` take priority over mods.

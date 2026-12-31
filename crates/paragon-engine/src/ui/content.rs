@@ -54,9 +54,13 @@ pub(crate) fn refresh_module_info_list(tree: &mut Tree, game: &Path, profile: Op
 }
 
 fn decode_mod_preview_image(mod_root: &Path, rel_path: &str) -> Option<paragon_assets::atlas::Image> {
-    let resolved = paragon_wasm::resolve_sandboxed_mod_file(mod_root, rel_path).ok()?;
-    let bytes = std::fs::read(&resolved).ok()?;
-    if resolved
+    let bytes = if mod_root.is_file() {
+        paragon_assets::pak::read_entry_by_path(mod_root, rel_path).ok()??
+    } else {
+        let resolved = paragon_wasm::resolve_sandboxed_mod_file(mod_root, rel_path).ok()?;
+        std::fs::read(&resolved).ok()?
+    };
+    if Path::new(rel_path)
         .extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("dds"))

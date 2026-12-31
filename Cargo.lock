@@ -5818,10 +5818,13 @@ dependencies = [
 name = "paragon-assets"
 version = "0.2.0"
 dependencies = [
+ "crc32fast",
+ "flate2",
  "paragon-formats",
  "paragon-math",
  "paragon-native",
  "paragon-types",
+ "ruzstd",
  "serde",
 ]
 

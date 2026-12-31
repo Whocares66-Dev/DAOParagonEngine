@@ -1,16 +1,36 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
-use crate::{Error, Result, campaign, install, language, profile, texture_folder, voice};
+use paragon_formats::erf;
 
-/// One mounted runtime mod override folder (`DAOLib` `AddFolder`/`RemoveFolder` parity).
+use crate::{Error, Result, campaign, install, language, pak, profile, texture_folder, voice};
+
+/// One file entry inside a mounted runtime mod override folder or `.pak` mod archive.
+#[derive(Clone, Debug)]
+enum OverlayEntry {
+    Loose(PathBuf),
+    Erf {
+        archive: Arc<PathBuf>,
+        header: erf::Header,
+        offset: u32,
+        packed: u32,
+        size: u32,
+    },
+    Pak {
+        archive: Arc<PathBuf>,
+        meta: pak::EntryMeta,
+    },
+}
+
+/// One mounted runtime mod override directory or packaged `.pak` mod (`DAOLib` `AddFolder`/`RemoveFolder` parity).
 #[derive(Clone, Debug)]
 struct ModOverlayFolder {
     mod_id: String,
     root: PathBuf,
-    files: HashMap<String, PathBuf>,
+    files: HashMap<String, OverlayEntry>,
 }
 
 /// One in-memory virtual file overlaid by a mod.
@@ -26,6 +46,12 @@ struct ModVirtualFile {
 struct ModOverlays {
     folders: Vec<ModOverlayFolder>,
     virtual_files: Vec<ModVirtualFile>,
+    open: Arc<install::OpenArchiveCache<PathBuf>>,
+}
+
+enum OverlayHit {
+    Virtual(Arc<[u8]>),
+    Entry(OverlayEntry, Arc<install::OpenArchiveCache<PathBuf>>),
 }
 
 impl ModOverlays {
@@ -33,18 +59,15 @@ impl ModOverlays {
         self.folders.is_empty() && self.virtual_files.is_empty()
     }
 
-    fn read(&self, lower_name: &str) -> Option<std::result::Result<Vec<u8>, install::ReadFailure>> {
+    fn lookup(&self, lower_name: &str) -> Option<OverlayHit> {
         for vf in self.virtual_files.iter().rev() {
             if vf.name == lower_name {
-                return Some(Ok(vf.bytes.to_vec()));
+                return Some(OverlayHit::Virtual(Arc::clone(&vf.bytes)));
             }
         }
         for folder in self.folders.iter().rev() {
-            if let Some(path) = folder.files.get(lower_name) {
-                return Some(
-                    std::fs::read(path)
-                        .map_err(|e| install::ReadFailure::ReadError(format!("{}: {e}", path.display()))),
-                );
+            if let Some(entry) = folder.files.get(lower_name) {
+                return Some(OverlayHit::Entry(entry.clone(), Arc::clone(&self.open)));
             }
         }
         None
@@ -57,7 +80,7 @@ impl ModOverlays {
 
     fn file(&self, lower_name: &str) -> Option<PathBuf> {
         for folder in self.folders.iter().rev() {
-            if let Some(path) = folder.files.get(lower_name) {
+            if let Some(OverlayEntry::Loose(path)) = folder.files.get(lower_name) {
                 return Some(path.clone());
             }
         }
@@ -76,18 +99,98 @@ impl ModOverlays {
     }
 }
 
-fn collect_folder_files(root: &Path, dir: &Path, out: &mut Vec<(String, String, String, PathBuf)>) {
+fn read_overlay_entry(
+    entry: &OverlayEntry,
+    open: &install::OpenArchiveCache<PathBuf>,
+    keys: &erf::KeyRing,
+) -> std::result::Result<Vec<u8>, install::ReadFailure> {
+    match entry {
+        OverlayEntry::Loose(path) => {
+            std::fs::read(path).map_err(|e| install::ReadFailure::ReadError(format!("{}: {e}", path.display())))
+        }
+        OverlayEntry::Pak { archive, meta } => {
+            let opened = open
+                .get_or_open(archive.as_ref().clone(), || archive.as_ref().clone())
+                .map_err(install::ReadFailure::ReadError)?
+                .ok_or_else(|| install::ReadFailure::NotFound(format!("archive {} vanished", archive.display())))?;
+            match pak::read_entry_meta_from_file(&opened.file, opened.len, meta) {
+                Ok(bytes) => Ok(bytes),
+                Err(e) => {
+                    open.evict(archive.as_ref());
+                    Err(install::ReadFailure::ReadError(format!("{}: {e}", archive.display())))
+                }
+            }
+        }
+        OverlayEntry::Erf {
+            archive,
+            header,
+            offset,
+            packed,
+            size,
+        } => {
+            let opened = open
+                .get_or_open(archive.as_ref().clone(), || archive.as_ref().clone())
+                .map_err(install::ReadFailure::ReadError)?
+                .ok_or_else(|| install::ReadFailure::NotFound(format!("archive {} vanished", archive.display())))?;
+            let read_raw = |stored_len: u32| -> std::result::Result<Vec<u8>, install::ReadFailure> {
+                let end = u64::from(*offset).checked_add(u64::from(stored_len));
+                if end.is_none_or(|e| e > opened.len) {
+                    open.evict(archive.as_ref());
+                    return Err(install::ReadFailure::ReadError(format!(
+                        "{}: archive entry ({offset}..+{stored_len}) exceeds file size {}",
+                        archive.display(),
+                        opened.len
+                    )));
+                }
+                let mut buf = vec![0u8; stored_len as usize];
+                if let Err(e) = install::read_exact_at(&opened.file, u64::from(*offset), &mut buf) {
+                    open.evict(archive.as_ref());
+                    return Err(install::ReadFailure::ReadError(format!("{}: {e}", archive.display())));
+                }
+                Ok(buf)
+            };
+            if header.readable() {
+                return read_raw(*size);
+            }
+            let Some(cipher) = keys.cipher_for(header) else {
+                return Err(install::ReadFailure::NotFound(format!(
+                    "{}: encrypted ERF entry has no key",
+                    archive.display()
+                )));
+            };
+            if !packed.is_multiple_of(8) || *size > *packed {
+                return Err(install::ReadFailure::ReadError(format!(
+                    "{}: invalid encrypted entry sizes: size={size}, packed={packed}",
+                    archive.display()
+                )));
+            }
+            let mut buf = read_raw(*packed)?;
+            cipher
+                .decrypt_in_place(&mut buf)
+                .map_err(|e| install::ReadFailure::ReadError(format!("{}: {e}", archive.display())))?;
+            buf.truncate(*size as usize);
+            Ok(buf)
+        }
+    }
+}
+
+fn collect_folder_entries(
+    root: &Path,
+    dir: &Path,
+    loose: &mut Vec<(String, String, String, PathBuf)>,
+    archives: &mut Vec<(String, String, PathBuf)>,
+) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            collect_folder_files(root, &path, out);
+            collect_folder_entries(root, &path, loose, archives);
         } else if path.is_file()
             && let Some(file_name) = path.file_name().and_then(|n| n.to_str())
-            && paragon_formats::resources::is_valid_resource_name(file_name)
         {
+            let lower_name = file_name.to_ascii_lowercase();
             let rel = path
                 .strip_prefix(root)
                 .unwrap_or(&path)
@@ -95,17 +198,111 @@ fn collect_folder_files(root: &Path, dir: &Path, out: &mut Vec<(String, String, 
                 .map(|c| c.as_os_str().to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
                 .join("/");
-            out.push((rel.to_ascii_lowercase(), rel, file_name.to_ascii_lowercase(), path));
+            let ext = lower_name.rsplit_once('.').map_or("", |(_, e)| e);
+            if ext == "erf" || ext == "pak" {
+                archives.push((rel.to_ascii_lowercase(), rel, path));
+            } else if lower_name != "manifest.xml" && paragon_formats::resources::is_valid_resource_name(file_name) {
+                loose.push((rel.to_ascii_lowercase(), rel, lower_name, path));
+            }
         }
     }
 }
 
-fn scan_folder_files(dir: &Path, out: &mut HashMap<String, PathBuf>) {
-    let mut found = Vec::new();
-    collect_folder_files(dir, dir, &mut found);
-    found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    for (_, _, name, path) in found {
-        out.insert(name, path);
+fn index_pak_archive(archive_path: &Path, override_prefix_only: bool, out: &mut HashMap<String, OverlayEntry>) {
+    let Ok(mut dir) = pak::read_directory(archive_path) else {
+        return;
+    };
+    dir.entries.sort_by(|a, b| {
+        a.path
+            .to_ascii_lowercase()
+            .cmp(&b.path.to_ascii_lowercase())
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    let archive = Arc::new(archive_path.to_path_buf());
+    for entry in dir.entries {
+        if override_prefix_only {
+            let under_override = entry
+                .path
+                .get(..9)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("override/"));
+            if !under_override {
+                continue;
+            }
+        }
+        if entry.name == "manifest.xml" || !paragon_formats::resources::is_valid_resource_name(&entry.name) {
+            continue;
+        }
+        out.insert(
+            entry.name,
+            OverlayEntry::Pak {
+                archive: Arc::clone(&archive),
+                meta: entry.meta,
+            },
+        );
+    }
+}
+
+fn index_erf_archive(archive_path: &Path, keys: &erf::KeyRing, out: &mut HashMap<String, OverlayEntry>) {
+    let Ok(file) = File::open(archive_path) else {
+        return;
+    };
+    let Ok(dir) = install::read_erf_directory_from_file(&file) else {
+        return;
+    };
+    if !dir.header.readable() && keys.cipher_for(&dir.header).is_none() {
+        return;
+    }
+    let archive = Arc::new(archive_path.to_path_buf());
+    for entry in dir.entries {
+        if entry.name.is_empty() || entry.size == 0 {
+            continue;
+        }
+        let lower = entry.name.to_ascii_lowercase();
+        out.insert(
+            lower,
+            OverlayEntry::Erf {
+                archive: Arc::clone(&archive),
+                header: dir.header,
+                offset: entry.offset,
+                packed: entry.packed,
+                size: entry.size,
+            },
+        );
+    }
+}
+
+fn scan_override_source(root: &Path, keys: &erf::KeyRing, out: &mut HashMap<String, OverlayEntry>) {
+    if root.is_file() {
+        let is_pak = root
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("pak"));
+        if is_pak {
+            index_pak_archive(root, true, out);
+        }
+        return;
+    }
+    let mut loose = Vec::new();
+    let mut archives = Vec::new();
+    collect_folder_entries(root, root, &mut loose, &mut archives);
+    // Archives mount first in ascending relative path order (later alphabetical archive overrides earlier),
+    // then loose files mount on top so loose files always take precedence over archives in the same folder.
+    archives.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    for (_, _, path) in archives {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if ext == "pak" {
+            index_pak_archive(&path, false, out);
+        } else if ext == "erf" {
+            index_erf_archive(&path, keys, out);
+        }
+    }
+    loose.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    for (_, _, name, path) in loose {
+        out.insert(name, OverlayEntry::Loose(path));
     }
 }
 
@@ -172,12 +369,13 @@ impl Index {
         self.3.fetch_add(1, Ordering::Release);
     }
 
-    /// Mounts a mod's override directory dynamically (`DAOLib` `AddFolder` parity), searched behind the user's
-    /// `override/` folder and ahead of add-ins, packages, and ERF/RIM archives. Returns the number of files indexed.
+    /// Mounts a mod's override directory (loose files, `.erf`, and `.pak` archives) or a single-file `.pak` mod
+    /// archive (`override/` entries) dynamically (`DAOLib` `AddFolder` parity), searched behind the user's
+    /// `override/` folder and ahead of add-ins, packages, and base archives. Returns the number of files indexed.
     pub fn add_override_folder(&self, mod_id: &str, folder: impl AsRef<Path>) -> usize {
         let root = folder.as_ref().to_path_buf();
         let mut files = HashMap::new();
-        scan_folder_files(&root, &mut files);
+        scan_override_source(&root, self.0.keys(), &mut files);
         let count = files.len();
         {
             let mut overlays = self.2.write().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -187,19 +385,24 @@ impl Index {
                 root,
                 files,
             });
+            overlays.open.clear();
         }
         self.clear_kept();
         count
     }
 
-    /// Unmounts a previously added mod override directory (`DAOLib` `RemoveFolder` parity).
+    /// Unmounts a previously added mod override directory or `.pak` archive (`DAOLib` `RemoveFolder` parity).
     pub fn remove_override_folder(&self, mod_id: &str, folder: impl AsRef<Path>) -> bool {
         let root = folder.as_ref();
         let removed = {
             let mut overlays = self.2.write().unwrap_or_else(std::sync::PoisonError::into_inner);
             let before = overlays.folders.len();
             overlays.folders.retain(|f| !(f.mod_id == mod_id && f.root == root));
-            overlays.folders.len() != before
+            let changed = overlays.folders.len() != before;
+            if changed {
+                overlays.open.clear();
+            }
+            changed
         };
         if removed {
             self.clear_kept();
@@ -207,14 +410,15 @@ impl Index {
         removed
     }
 
-    /// Rescans all currently mounted mod override directories on disk (for live-reload workflows).
+    /// Rescans all currently mounted mod override directories and `.pak` archives on disk (for live-reload workflows).
     pub fn reload_override_folders(&self) {
         {
             let mut overlays = self.2.write().unwrap_or_else(std::sync::PoisonError::into_inner);
             for folder in &mut overlays.folders {
                 folder.files.clear();
-                scan_folder_files(&folder.root, &mut folder.files);
+                scan_override_source(&folder.root, self.0.keys(), &mut folder.files);
             }
+            overlays.open.clear();
         }
         self.clear_kept();
     }
@@ -261,7 +465,11 @@ impl Index {
             let before = overlays.folders.len() + overlays.virtual_files.len();
             overlays.folders.retain(|f| f.mod_id != mod_id);
             overlays.virtual_files.retain(|v| v.mod_id != mod_id);
-            overlays.folders.len() + overlays.virtual_files.len() != before
+            let removed = overlays.folders.len() + overlays.virtual_files.len() != before;
+            if removed {
+                overlays.open.clear();
+            }
+            removed
         };
         if changed {
             self.clear_kept();
@@ -495,15 +703,28 @@ impl Index {
         }
     }
 
+    fn read_overlay(&self, name: &str) -> Option<std::result::Result<Vec<u8>, install::ReadFailure>> {
+        let hit = {
+            let overlays = self.2.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if overlays.is_empty() {
+                None
+            } else {
+                overlays.lookup(&name.to_ascii_lowercase())
+            }
+        };
+        match hit {
+            Some(OverlayHit::Virtual(bytes)) => Some(Ok(bytes.to_vec())),
+            Some(OverlayHit::Entry(entry, open)) => Some(read_overlay_entry(&entry, &open, self.0.keys())),
+            None => None,
+        }
+    }
+
     fn read_resource(&self, name: &str) -> std::result::Result<Vec<u8>, install::ReadFailure> {
         let _phase = profile::phase("core Index::read");
-        if !self.0.has_user_override(name) {
-            let overlays = self.2.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if !overlays.is_empty()
-                && let Some(res) = overlays.read(&name.to_ascii_lowercase())
-            {
-                return res;
-            }
+        if !self.0.has_user_override(name)
+            && let Some(res) = self.read_overlay(name)
+        {
+            return res;
         }
         self.0.read(name)
     }
@@ -609,13 +830,10 @@ impl Index {
     }
 
     pub(crate) fn read_text_copy(&self, name: &str) -> Result<Vec<u8>> {
-        if !self.0.has_user_text_override(name) {
-            let overlays = self.2.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if !overlays.is_empty()
-                && let Some(res) = overlays.read(&name.to_ascii_lowercase())
-            {
-                return res.map_err(|e| Error(e.to_string()));
-            }
+        if !self.0.has_user_text_override(name)
+            && let Some(res) = self.read_overlay(name)
+        {
+            return res.map_err(|e| Error(e.to_string()));
         }
         self.0.read_text_copy(name).map_err(|e| Error(e.to_string()))
     }
@@ -846,6 +1064,136 @@ mod overlay_tests {
         );
         let fallback_stems = index.fallback_talk_table_stems();
         assert_eq!(fallback_stems, vec!["singleplayer", "custom_camp", "custom_pkg"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn build_erf_v20(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let count = entries.len() as u32;
+        let mut out = Vec::new();
+        // UTF-16LE "ERF V2.0" (16 bytes)
+        for ch in "ERF V2.0".encode_utf16() {
+            out.extend_from_slice(&ch.to_le_bytes());
+        }
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes()); // year
+        out.extend_from_slice(&0u32.to_le_bytes()); // day
+        out.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes()); // unknown
+        assert_eq!(out.len(), 32);
+
+        let mut data_offset = 32 + (entries.len() * 72) as u32;
+        for &(name, data) in entries {
+            let mut utf16 = [0u16; 32];
+            for (slot, ch) in utf16.iter_mut().zip(name.encode_utf16()) {
+                *slot = ch;
+            }
+            for unit in utf16 {
+                out.extend_from_slice(&unit.to_le_bytes());
+            }
+            out.extend_from_slice(&data_offset.to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            data_offset += data.len() as u32;
+        }
+        for &(_, data) in entries {
+            out.extend_from_slice(data);
+        }
+        out
+    }
+
+    #[test]
+    fn pak_and_erf_mount_uniformly_in_user_override_and_mod_override_and_cache() {
+        let dir = std::env::temp_dir().join(format!("paragon_pak_unified_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let game = dir.join("game");
+        let docs = dir.join("docs");
+        let cache = dir.join("cache");
+        let mod_ovr = dir.join("mod_override");
+        std::fs::create_dir_all(game.join("packages/core/data")).unwrap();
+        std::fs::create_dir_all(docs.join("packages/core/override")).unwrap();
+        std::fs::create_dir_all(&mod_ovr).unwrap();
+
+        // Base file
+        std::fs::write(game.join("packages/core/data/base_only.dds"), b"base").unwrap();
+
+        // User override/: two .pak archives (ZIP64 + ZSTD/DEFLATE/STORE) and a loose file.
+        let user_pak_a = pak::build_test_pak(
+            &[
+                ("override/from_user_pak.dds", b"user_pak_a_old", pak::METHOD_DEFLATE),
+                ("override/loose_wins.dds", b"from_user_pak", pak::METHOD_ZSTD),
+                ("sub/pak_only.dds", b"user_pak_zstd", pak::METHOD_ZSTD),
+                ("modinfo.json", b"ignored_non_resource", pak::METHOD_STORE),
+            ],
+            true,
+        );
+        let user_pak_z = pak::build_test_pak(&[("from_user_pak.dds", b"user_pak_z_wins", pak::METHOD_STORE)], false);
+        std::fs::write(docs.join("packages/core/override/a_pack.pak"), &user_pak_a).unwrap();
+        std::fs::write(docs.join("packages/core/override/z_pack.pak"), &user_pak_z).unwrap();
+        std::fs::write(docs.join("packages/core/override/loose_wins.dds"), b"user_loose_wins").unwrap();
+
+        // Mod override/: .erf + .pak + loose file, matching the same precedence rules.
+        let mod_erf = build_erf_v20(&[
+            ("from_mod_erf.dds", b"mod_erf"),
+            ("mod_archive_tie.dds", b"mod_erf_loses"),
+            ("mod_loose_wins.dds", b"mod_erf_loses"),
+        ]);
+        let mod_pak = pak::build_test_pak(
+            &[
+                ("textures/from_mod_pak.dds", b"mod_pak_zstd", pak::METHOD_ZSTD),
+                ("textures/mod_archive_tie.dds", b"mod_pak_wins", pak::METHOD_DEFLATE),
+                ("textures/mod_loose_wins.dds", b"mod_pak_loses", pak::METHOD_STORE),
+                (
+                    "textures/from_user_pak.dds",
+                    b"mod_loses_to_user_pak",
+                    pak::METHOD_STORE,
+                ),
+            ],
+            true,
+        );
+        std::fs::write(mod_ovr.join("a_old.erf"), &mod_erf).unwrap();
+        std::fs::write(mod_ovr.join("z_new.pak"), &mod_pak).unwrap();
+        std::fs::write(mod_ovr.join("mod_loose_wins.dds"), b"mod_loose_wins").unwrap();
+
+        // Single-file packaged mod (.pak containing modinfo.json + override/...).
+        let single_pak_path = dir.join("single_mod.pak");
+        let single_pak = pak::build_test_pak(
+            &[
+                ("modinfo.json", br#"{"name":"Single"}"#, pak::METHOD_STORE),
+                ("icon.png", b"not_an_override_resource", pak::METHOD_STORE),
+                ("override/from_single_pak.dds", b"single_pak_payload", pak::METHOD_ZSTD),
+                (
+                    "override/sub/from_mod_pak.dds",
+                    b"single_pak_overrides_earlier",
+                    pak::METHOD_DEFLATE,
+                ),
+            ],
+            true,
+        );
+        std::fs::write(&single_pak_path, &single_pak).unwrap();
+
+        // Build twice with cache to verify v5 archives.bin round-trip for .pak directories.
+        for _ in 0..2 {
+            let index = Index::build(&game, Some(&docs), Some(&cache)).unwrap();
+            assert_eq!(index.add_override_folder("mod_dir", &mod_ovr), 5);
+            assert_eq!(index.add_override_folder("mod_single", &single_pak_path), 2);
+
+            // User override/: loose > z_pack.pak > a_pack.pak > mods
+            assert_eq!(index.read("loose_wins.dds").unwrap(), b"user_loose_wins");
+            assert_eq!(index.read("from_user_pak.dds").unwrap(), b"user_pak_z_wins");
+            assert_eq!(index.read("pak_only.dds").unwrap(), b"user_pak_zstd");
+            assert!(index.read("modinfo.json").is_err());
+
+            // Mod override/: loose > z_new.pak > a_old.erf
+            assert_eq!(index.read("from_mod_erf.dds").unwrap(), b"mod_erf");
+            assert_eq!(index.read("mod_archive_tie.dds").unwrap(), b"mod_pak_wins");
+            assert_eq!(index.read("mod_loose_wins.dds").unwrap(), b"mod_loose_wins");
+
+            // Single-file .pak mod: only override/ entries mount; root icon.png does not leak.
+            assert_eq!(index.read("from_single_pak.dds").unwrap(), b"single_pak_payload");
+            assert_eq!(index.read("from_mod_pak.dds").unwrap(), b"single_pak_overrides_earlier");
+            assert!(index.read("icon.png").is_err());
+            assert!(index.file("from_mod_pak.dds").is_none());
+            assert!(index.file("mod_loose_wins.dds").is_some());
+        }
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

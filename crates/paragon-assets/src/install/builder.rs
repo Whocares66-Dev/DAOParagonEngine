@@ -11,8 +11,8 @@ use super::archive::read_directory;
 use super::cache::{keep_directories, load_kept, system_time_to_i64};
 use super::paths::{EntryInfo, enter_symlink_dir, extension, folders_sorted, path_to_slash, relative_slash};
 use super::{
-    ArchiveRecord, Base, CopyRecord, DirectoryData, DirectoryRead, InstallIndex, KeptDirectory, LOOSE, Options,
-    PendingArchive, Source, SourceKind, Unused, campaign_file_name, find_ci,
+    ArchiveKind, ArchiveRecord, Base, CopyRecord, DirectoryData, DirectoryRead, InstallIndex, KeptDirectory, LOOSE,
+    OpenArchiveCache, Options, PendingArchive, Source, SourceKind, Unused, campaign_file_name, find_ci,
 };
 
 /// Maximum worker threads used when scanning archive directories in parallel.
@@ -128,7 +128,7 @@ impl InstallIndex {
             loose: builder.loose,
             resources,
             packages: Vec::new(),
-            open: Mutex::new(Vec::new()),
+            open: OpenArchiveCache::default(),
         };
 
         index.read_packages()?;
@@ -407,7 +407,7 @@ impl IndexBuilder {
                 }
                 let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
                 let ext = extension(&name);
-                if ext == "erf" || ext == "rim" {
+                if ext == "erf" || ext == "rim" || ext == "pak" {
                     let meta = info.metadata(&entry);
                     let (stamped, size, written) = meta
                         .and_then(|m| {
@@ -490,76 +490,109 @@ impl IndexBuilder {
     }
 
     fn add_archive(&mut self, pending: PendingArchive, directory: DirectoryData) {
-        let DirectoryData { header, files } = directory;
-        let source = &mut self.sources[pending.source as usize];
-        let readable = header.readable() || self.keys.cipher_for(&header).is_some();
         let archive_idx = self.archives.len() as u32;
+        match directory {
+            DirectoryData::Erf { header, files } => {
+                let source = &mut self.sources[pending.source as usize];
+                let readable = header.readable() || self.keys.cipher_for(&header).is_some();
 
-        let mut plain: HashMap<String, String> = HashMap::new();
-        let mut copies_dir: Option<PathBuf> = None;
-        let mut copied: Vec<String> = Vec::new();
+                let mut plain: HashMap<String, String> = HashMap::new();
+                let mut copies_dir: Option<PathBuf> = None;
+                let mut copied: Vec<String> = Vec::new();
 
-        if !readable && let Some(ref root_copies) = self.options.archive_copies {
-            let prefix = format!("{}/", source.folder);
-            let inside = pending.relative.strip_prefix(&prefix).unwrap_or(&pending.relative);
-            let dir = root_copies.join(&source.uid).join(inside);
-            if let Ok(entries) = fs::read_dir(&dir) {
-                for entry in entries.flatten() {
-                    let own = entry.file_name().to_string_lossy().into_owned();
-                    plain.insert(own.to_ascii_lowercase(), own);
+                if !readable && let Some(ref root_copies) = self.options.archive_copies {
+                    let prefix = format!("{}/", source.folder);
+                    let inside = pending.relative.strip_prefix(&prefix).unwrap_or(&pending.relative);
+                    let dir = root_copies.join(&source.uid).join(inside);
+                    if let Ok(entries) = fs::read_dir(&dir) {
+                        for entry in entries.flatten() {
+                            let own = entry.file_name().to_string_lossy().into_owned();
+                            plain.insert(own.to_ascii_lowercase(), own);
+                        }
+                    }
+                    if !plain.is_empty() {
+                        copies_dir = Some(dir);
+                        copied.resize(files.len(), String::new());
+                    }
                 }
-            }
-            if !plain.is_empty() {
-                copies_dir = Some(dir);
-                copied.resize(files.len(), String::new());
-            }
-        }
 
-        let mut lower = String::new();
-        for (e, (name, offset, packed, size)) in files.into_iter().enumerate() {
-            if name.is_empty() {
-                continue;
-            }
-            let mut covered = false;
-            if !plain.is_empty() {
-                let key = if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
-                    lower.clear();
-                    lower.push_str(&name);
-                    lower.make_ascii_lowercase();
-                    lower.as_str()
-                } else {
-                    name.as_str()
-                };
-                if let Some(found) = plain.get(key) {
-                    copied[e].clone_from(found);
-                    covered = true;
+                let mut lower = String::new();
+                for (e, (name, offset, packed, size)) in files.into_iter().enumerate() {
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let mut covered = false;
+                    if !plain.is_empty() {
+                        let key = if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
+                            lower.clear();
+                            lower.push_str(&name);
+                            lower.make_ascii_lowercase();
+                            lower.as_str()
+                        } else {
+                            name.as_str()
+                        };
+                        if let Some(found) = plain.get(key) {
+                            copied[e].clone_from(found);
+                            covered = true;
+                        }
+                    }
+                    self.gathered.push((
+                        name,
+                        CopyRecord {
+                            source: pending.source,
+                            archive: archive_idx,
+                            entry: e as u32,
+                            offset,
+                            packed,
+                            size: size.min(LARGEST_RESOURCE),
+                            priority: 0,
+                            unused: Unused::No,
+                        },
+                    ));
+                    if !readable && !covered {
+                        source.unreadable += 1;
+                    }
                 }
-            }
-            self.gathered.push((
-                name,
-                CopyRecord {
+
+                self.archives.push(ArchiveRecord {
                     source: pending.source,
-                    archive: archive_idx,
-                    entry: e as u32,
-                    offset,
-                    packed,
-                    size: size.min(LARGEST_RESOURCE),
-                    priority: 0,
-                    unused: Unused::No,
-                },
-            ));
-            if !readable && !covered {
-                source.unreadable += 1;
+                    path: pending.relative,
+                    kind: ArchiveKind::Erf {
+                        header,
+                        copies: copies_dir,
+                        copied,
+                    },
+                });
+            }
+            DirectoryData::Pak { files } => {
+                let mut entries = Vec::with_capacity(files.len());
+                for (name, meta) in files {
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let entry_idx = entries.len() as u32;
+                    entries.push(meta);
+                    self.gathered.push((
+                        name,
+                        CopyRecord {
+                            source: pending.source,
+                            archive: archive_idx,
+                            entry: entry_idx,
+                            offset: 0,
+                            packed: meta.compressed_size.min(u64::from(LARGEST_RESOURCE)) as u32,
+                            size: meta.uncompressed_size.min(u64::from(LARGEST_RESOURCE)) as u32,
+                            priority: 0,
+                            unused: Unused::No,
+                        },
+                    ));
+                }
+                self.archives.push(ArchiveRecord {
+                    source: pending.source,
+                    path: pending.relative,
+                    kind: ArchiveKind::Pak { entries },
+                });
             }
         }
-
-        self.archives.push(ArchiveRecord {
-            source: pending.source,
-            path: pending.relative,
-            header,
-            copies: copies_dir,
-            copied,
-        });
     }
 }
 
@@ -593,7 +626,7 @@ fn directory_source_opens_inner(folder: &Path, subfolders: bool, visited_links: 
         }
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
         match extension(&name) {
-            "erf" | "rim" => subfolders,
+            "erf" | "rim" | "pak" => subfolders,
             _ => paragon_formats::resources::is_valid_resource_name(&name),
         }
     })

@@ -26,12 +26,12 @@ Set `PARAGON_NO_MODS=1` to disable all external and built-in mods for clean vani
 ├── ui/                       # Mod-local assets read via `assets::read_mod_file`
 │   ├── photocam.swf
 │   └── photocam_navbar.swf
-└── override/                 # Optional DAO overrides (.gda, .ncs, .dds, .erf) auto-mounted on Install
+└── override/                 # Optional DAO overrides (.gda, .ncs, .dds, .erf, .pak) auto-mounted on Install
 ```
 
-### Asset-only mods
+### Asset-only mods and `.pak` archives
 
-Textures, models, tables and scripts need no code: put `modinfo.json` beside an `override/` folder that holds the files. [`PBR.md`](PBR.md) lists the names of PBR textures.
+Textures, models, tables and scripts need no code: put `modinfo.json` beside an `override/` folder that holds loose files, `.erf` archives, or `.pak` archives. [`PBR.md`](PBR.md) lists the names of PBR textures.
 
 ```text
 <mods_dir>/dark_ice_blade/
@@ -41,6 +41,11 @@ Textures, models, tables and scripts need no code: put `modinfo.json` beside an 
     ├── gen_im_wep_mel_lsw_rev_pbr_orm.dds
     └── gen_im_wep_mel_lsw_rev_pbr_normal.dds
 ```
+
+For large asset packs (such as multi-gigabyte BC7 PBR overhauls), you can package files into a **`.pak` archive**—a standard ZIP or ZIP64 archive using `STORE` (0), `DEFLATE` (8), or `ZSTD` (93) compression. Paragon reads `.pak` archives directly on Windows, macOS, and Linux with no extraction step:
+
+- **Single-file asset mod:** drop `<mods_dir>/dark_ice_blade.pak` directly into `Paragon/Mods/` containing `modinfo.json`, an optional preview `icon.png`/`icon.dds`, and `override/...` inside the archive. Its filename stem (`dark_ice_blade`) is its mod ID; an unpacked folder with the same ID takes precedence over the `.pak`.
+- **Archive inside `override/`:** place one or more `*.pak` (or `*.erf`) archives inside `packages/core/override/` or `<mods_dir>/<mod>/override/`. Loose files in a folder always take precedence over `.pak`/`.erf` archives in that same folder, and later alphabetical archives override earlier ones.
 
 Paragon takes each file from the first place that has it: the player's own `packages/core/override/`, then the enabled mods, then add-ins and the game's files.
 

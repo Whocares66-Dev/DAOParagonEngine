@@ -172,24 +172,40 @@ pub fn discover_mod_manifests(mods_root: &Path) -> Result<Vec<DiscoveredMod>, Ma
     Ok(report.mods)
 }
 
-/// Scans immediate subdirectories of `mods_root` for `modinfo.json` files, returning both the alphabetically
-/// ordered valid mods and any individual manifests skipped due to I/O, parse, or entry-point errors.
+/// Scans immediate subdirectories and single-file `.pak` archives of `mods_root` for `modinfo.json` files, returning
+/// both the alphabetically ordered valid mods and any individual manifests skipped due to I/O, parse, or entry-point
+/// errors. Where an unpacked folder and a `.pak` share the same case-insensitive ID in `mods_root`, the unpacked
+/// folder takes precedence.
 pub fn discover_mod_manifests_with_errors(mods_root: &Path) -> Result<ManifestDiscovery, ManifestError> {
     if !mods_root.is_dir() {
         return Ok(ManifestDiscovery::default());
     }
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(mods_root)
+    let mut dirs = Vec::new();
+    let mut paks = Vec::new();
+    for entry in std::fs::read_dir(mods_root)
         .map_err(|e| ManifestError::Io {
             path: mods_root.to_path_buf(),
             message: e.to_string(),
         })?
         .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
-        .collect();
+    {
+        let path = entry.path();
+        if path.is_dir() {
+            dirs.push(path);
+        } else if path.is_file()
+            && path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("pak"))
+        {
+            paks.push(path);
+        }
+    }
     dirs.sort();
+    paks.sort();
 
     let mut discovered = Vec::new();
+    let mut dir_ids = std::collections::HashSet::new();
     let mut skipped = Vec::new();
     for dir in dirs {
         let json_path = dir.join(MOD_MANIFEST_FILENAME);
@@ -228,11 +244,88 @@ pub fn discover_mod_manifests_with_errors(mods_root: &Path) -> Result<ManifestDi
         };
         let override_candidate = dir.join("override");
         let override_path = override_candidate.is_dir().then_some(override_candidate);
+        dir_ids.insert(manifest.id.to_ascii_lowercase());
         discovered.push(DiscoveredMod {
             manifest,
             root: dir,
             wasm_path,
             override_path,
+        });
+    }
+    for pak_path in paks {
+        let Some(stem) = pak_path.file_stem().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if dir_ids.contains(&stem.to_ascii_lowercase()) {
+            continue;
+        }
+        let dir = match paragon_assets::pak::read_directory(&pak_path) {
+            Ok(dir) => dir,
+            Err(e) => {
+                skipped.push((
+                    pak_path.clone(),
+                    ManifestError::Io {
+                        path: pak_path,
+                        message: e.to_string(),
+                    },
+                ));
+                continue;
+            }
+        };
+        let Some(manifest_entry) = dir
+            .entries
+            .iter()
+            .find(|entry| entry.path.eq_ignore_ascii_case(MOD_MANIFEST_FILENAME))
+        else {
+            continue;
+        };
+        let raw_bytes = match std::fs::File::open(&pak_path).and_then(|file| {
+            let len = file.metadata()?.len();
+            paragon_assets::pak::read_entry_meta_from_file(&file, len, &manifest_entry.meta)
+        }) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                skipped.push((
+                    pak_path.clone(),
+                    ManifestError::Io {
+                        path: pak_path,
+                        message: e.to_string(),
+                    },
+                ));
+                continue;
+            }
+        };
+        let text = match String::from_utf8(raw_bytes) {
+            Ok(text) => text,
+            Err(e) => {
+                skipped.push((
+                    pak_path.clone(),
+                    ManifestError::Io {
+                        path: pak_path,
+                        message: e.to_string(),
+                    },
+                ));
+                continue;
+            }
+        };
+        let manifest = match ModManifest::parse(stem, &text) {
+            Ok(manifest) => manifest,
+            Err(err) => {
+                skipped.push((pak_path, err));
+                continue;
+            }
+        };
+        let has_override = dir.entries.iter().any(|entry| {
+            entry
+                .path
+                .get(..9)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("override/"))
+        });
+        discovered.push(DiscoveredMod {
+            manifest,
+            override_path: has_override.then(|| pak_path.clone()),
+            root: pak_path,
+            wasm_path: None,
         });
     }
     let mods = sort_discovered_mods(discovered);
@@ -356,6 +449,75 @@ mod tests {
         assert_eq!(report.mods[1].manifest.id, "ddd_assets");
         assert_eq!(report.mods[1].wasm_path, None);
         assert_eq!(report.mods[1].override_path, None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn discovery_finds_single_file_pak_mods_and_prefers_unpacked_folder_on_id_collision() {
+        let dir = std::env::temp_dir().join(format!("paragon_manifest_pak_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Single-file .pak asset mod with modinfo.json + override/.
+        let pak_path = dir.join("aaa_pbr_pack.pak");
+        let pak_bytes = paragon_assets::pak::build_test_pak(
+            &[
+                (
+                    "modinfo.json",
+                    br#"{ "name": "PBR Pack", "version": "1.0.0", "image": "icon.png" }"#,
+                    paragon_assets::pak::METHOD_DEFLATE,
+                ),
+                ("icon.png", b"png", paragon_assets::pak::METHOD_STORE),
+                ("override/test_pbr_base.dds", b"dds", paragon_assets::pak::METHOD_ZSTD),
+            ],
+            true,
+        );
+        std::fs::write(&pak_path, pak_bytes).unwrap();
+
+        // Both a folder and a .pak with the same ID: unpacked folder must win.
+        let dup_dir = dir.join("bbb_shared");
+        std::fs::create_dir_all(dup_dir.join("override")).unwrap();
+        std::fs::write(dup_dir.join("modinfo.json"), r#"{ "name": "From Folder" }"#).unwrap();
+        let dup_pak = dir.join("BBB_SHARED.pak");
+        std::fs::write(
+            &dup_pak,
+            paragon_assets::pak::build_test_pak(
+                &[(
+                    "modinfo.json",
+                    br#"{ "name": "From Pak" }"#,
+                    paragon_assets::pak::METHOD_STORE,
+                )],
+                false,
+            ),
+        )
+        .unwrap();
+
+        // A .pak without modinfo.json is silently ignored (not flagged as broken).
+        let bare_pak = dir.join("ccc_not_a_mod.pak");
+        std::fs::write(
+            &bare_pak,
+            paragon_assets::pak::build_test_pak(
+                &[("override/orphan.dds", b"x", paragon_assets::pak::METHOD_STORE)],
+                false,
+            ),
+        )
+        .unwrap();
+
+        let report = discover_mod_manifests_with_errors(&dir).unwrap();
+        assert!(report.skipped.is_empty(), "unexpected skipped: {:?}", report.skipped);
+        assert_eq!(report.mods.len(), 2);
+
+        assert_eq!(report.mods[0].manifest.id, "aaa_pbr_pack");
+        assert_eq!(report.mods[0].manifest.name, "PBR Pack");
+        assert_eq!(report.mods[0].manifest.image.as_deref(), Some("icon.png"));
+        assert_eq!(report.mods[0].root, pak_path);
+        assert_eq!(report.mods[0].override_path, Some(pak_path));
+        assert_eq!(report.mods[0].wasm_path, None);
+
+        assert_eq!(report.mods[1].manifest.id, "bbb_shared");
+        assert_eq!(report.mods[1].manifest.name, "From Folder");
+        assert_eq!(report.mods[1].root, dup_dir);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
