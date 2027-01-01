@@ -229,6 +229,23 @@ const DIGITAL_MOVIE_BUTTONS: [(GamepadButton, u8); 10] = [
     (GamepadButton::North, button_id::TOP_ACTION),
 ];
 
+/// Linux's `xpad` driver reports the physical X button as `BTN_NORTH` (0x133) and Y as `BTN_WEST`
+/// (0x134); gilrs's default mapping (used when a pad has no SDL mapping) names them the other way
+/// round, so a Microsoft X-Box 360 pad without a mapping delivers X as [`GamepadButton::North`] and
+/// Y as [`GamepadButton::West`]. Swap the two back so the interface shows X for X and Y for Y.
+fn swap_linux_xpad_face_buttons(pad: &Gamepad, button: GamepadButton) -> GamepadButton {
+    #[cfg(target_os = "linux")]
+    if pad.vendor_id() == Some(0x045e) && pad.product_id() == Some(0x028e) {
+        return match button {
+            GamepadButton::North => GamepadButton::West,
+            GamepadButton::West => GamepadButton::North,
+            other => other,
+        };
+    }
+    let _ = pad;
+    button
+}
+
 const DPAD_BUTTONS: [u8; 4] = [
     button_id::DPAD_UP,
     button_id::DPAD_DOWN,
@@ -533,6 +550,7 @@ pub fn poll_controller(
             } else {
                 let mut events = Vec::new();
                 for (button, id) in DIGITAL_MOVIE_BUTTONS {
+                    let button = swap_linux_xpad_face_buttons(pad, button);
                     if pad.just_pressed(button) {
                         state.suppressed_release_buttons.retain(|&b| b != id);
                         events.push(GamepadMovieEvent::pressed(id));
