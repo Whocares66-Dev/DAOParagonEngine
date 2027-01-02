@@ -15,6 +15,7 @@ impl crate::gui::tree::Tree {
             // (HeroInfo +0x98, 0x006D086F), which the list here is keyed by.
             ["CurrentHero"] => Some(s.current_hero().to_owned()),
             ["CurrentHeroDir"] => Some(s.hero.clone()),
+            ["SaveName"] => Some(s.save_name.clone()),
             ["SavingEnabled"] => Some(flag(self.saving_enabled)),
             ["LoadingEnabled"] => Some(flag(self.game_mode != crate::gui::GameMode::Loading)),
             ["ImportItemIssues"] => Some(flag(s.import_item_issues)),

@@ -48,19 +48,23 @@ pub struct Profile {
 }
 
 impl Profile {
-    pub fn set(&mut self, path: &str, value: &str) {
+    pub fn set(&mut self, path: &str, value: &str) -> bool {
+        if path == "AchievementRefresh" {
+            return true;
+        }
         let Some((i, field)) = path.strip_prefix("ScreenshotInfo.").and_then(|p| p.split_once('.')) else {
-            return;
+            return false;
         };
         let Some(shot) = i.parse::<usize>().ok().and_then(|i| self.screenshots.get_mut(i)) else {
-            return;
+            return false;
         };
         match field {
             "Title" => value.clone_into(&mut shot.title),
             "Description" => value.clone_into(&mut shot.description),
             "InfoChanged" => shot.info_changed = matches!(value, "1" | "true"),
-            _ => {}
+            _ => return false,
         }
+        true
     }
 
     pub fn filter(&mut self, i: usize) -> bool {

@@ -101,32 +101,57 @@ pub fn handle_message_start_dragging_message(at: (f32, f32)) -> [StartDraggingCa
 /// by the CRC of its name): the eight strings empty, the rest 0 or false. The movies fill them for the drag they begin;
 /// this is what a field holds before that. None for a name the object has no attribute under.
 pub fn drag_data_default(field: &str) -> Option<&'static str> {
-    // The string attributes `DragData::DragData` 0x0060DD80 makes, each from an empty wstring (0x0060DD80).
-    const STRINGS: [&str; 8] = [
-        "DragImage",
-        "ItemTag",
-        "RefTemplate",
-        "DragSource",
-        "OnPickupCallback",
-        "OnValidDropCallback",
-        "OnInvalidDropCallback",
-        "DragAbortAttribute",
-    ];
-    // The uint, int and bool attributes the same constructor 0x0060DD80 makes, from 0 or false.
-    const NUMBERS: [&str; 9] = [
-        "AbilityID",
-        "ObjectID",
-        "StackSize",
-        "InfiniteStock",
-        "OwnedByStore",
-        "OwnedByBook",
-        "OwnedByInventory",
-        "OwnedByQuickbar",
-        "Indestructible",
-    ];
-    if STRINGS.contains(&field) {
-        Some("")
-    } else {
-        NUMBERS.contains(&field).then_some("0")
+    DRAG_DATA_DEFAULTS
+        .iter()
+        .find(|(name, _)| *name == field)
+        .map(|(_, default)| *default)
+}
+
+const DRAG_DATA_DEFAULTS: [(&str, &str); 17] = [
+    ("DragImage", ""),
+    ("ItemTag", ""),
+    ("RefTemplate", ""),
+    ("DragSource", ""),
+    ("OnPickupCallback", ""),
+    ("OnValidDropCallback", ""),
+    ("OnInvalidDropCallback", ""),
+    ("DragAbortAttribute", ""),
+    ("AbilityID", "0"),
+    ("ObjectID", "0"),
+    ("StackSize", "0"),
+    ("InfiniteStock", "0"),
+    ("OwnedByStore", "0"),
+    ("OwnedByBook", "0"),
+    ("OwnedByInventory", "0"),
+    ("OwnedByQuickbar", "0"),
+    ("Indestructible", "0"),
+];
+
+/// Typed storage for `GUI.DragData.*` (`DragData::DragData` 0x0060DD80).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DragData {
+    values: [String; DRAG_DATA_DEFAULTS.len()],
+}
+
+impl Default for DragData {
+    fn default() -> Self {
+        Self {
+            values: DRAG_DATA_DEFAULTS.map(|(_, default)| default.to_owned()),
+        }
+    }
+}
+
+impl DragData {
+    pub fn get(&self, field: &str) -> Option<String> {
+        let idx = DRAG_DATA_DEFAULTS.iter().position(|(name, _)| *name == field)?;
+        Some(self.values[idx].clone())
+    }
+
+    pub fn set(&mut self, field: &str, value: &str) -> bool {
+        let Some(idx) = DRAG_DATA_DEFAULTS.iter().position(|(name, _)| *name == field) else {
+            return false;
+        };
+        value.clone_into(&mut self.values[idx]);
+        true
     }
 }

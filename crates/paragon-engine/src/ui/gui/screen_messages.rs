@@ -134,7 +134,7 @@ pub(super) fn screen_message_parts(
         "PopGUIScreen" | "GameModeController.PopGUIScreen" | "PopGUIScreenMessage" => {
             tree.lock().handle_message_pop_gui_screen_message(world);
         }
-        "HideFullScreenGUI" | "HideFullScreenGUIMessage" => {
+        "HideFullScreenGUI" | "HideFullScreenGUIMessage" if tree.lock().front_end != 1 => {
             tree.lock().handle_message_hide_full_screen_gui_message(world, true);
         }
         "ShowInventoryGUI" => {
@@ -173,9 +173,12 @@ pub(super) fn screen_message_parts(
             }
         }
         // The Escape menu's Quit (MainMenu.as:170): back to the start menu, the game let go (gui_saves::run_jobs).
+        // Character creation (`front_end == 1`) handles its own exit in `chargen_messages.rs` to release `paper_voice`.
         "GameModeController.ExitToStartMenu"
         | "GameModeController.ExitToStartMenuMessage"
-        | "GameModeController.ShutDownToStartMenuMessage" => {
+        | "GameModeController.ShutDownToStartMenuMessage"
+            if tree.lock().front_end != 1 =>
+        {
             tree.lock().to_start_menu = true;
         }
 
@@ -204,56 +207,6 @@ pub(super) fn screen_message_parts(
         // `HideMainInterface` (V, Alt+Z; keymap.rs): the HUD's scenes down, or back (0x00606720 flips +0x1F8).
         "ToggleMainInterfaceMessage" => {
             tree.lock().toggle_main_interface();
-        }
-        // The portraits' HoldPositionToggle_mc writes HoldPositions, as H does (0x0062F1F0).
-        "Party.HoldPositions" => {
-            let hold = matches!(args.trim(), "true" | "1");
-            if world.party_state().hold != hold {
-                world.party_state_mut().hold = hold;
-            }
-        }
-        // The party's AutoLevelDefault (`CCParty` +0x84, `CCParty::CCParty` 0x0063A3C0, saved as 16291).
-        "Party.AutoLevelDefault" => {
-            let auto_level = matches!(args.trim(), "true" | "1");
-            if world.party_state().auto_level_default != auto_level {
-                world.party_state_mut().auto_level_default = auto_level;
-            }
-        }
-        // The quickbar movie's lock and expansion (Quickbar.as: SetValue after a click on the lock, after a drag of the
-        // handle): the party's attributes, which the save keeps (`CCParty::WriteToSave` 0x006343A0).
-        "Party.QuickbarLocked" => {
-            let locked = matches!(args.trim(), "true" | "1");
-            if world.party_state().quickbar_locked != locked {
-                world.party_state_mut().quickbar_locked = locked;
-            }
-        }
-        "Party.QuickbarExpandValue" => {
-            let expand: f32 = args.trim().parse().unwrap_or(0.0);
-            if world.party_state().quickbar_expand.to_bits() != expand.to_bits() {
-                world.party_state_mut().quickbar_expand = expand;
-            }
-        }
-        // The map movie's zoom and legend (Map.as: SetValue as the map closes): the player's attributes, which the save
-        // keeps with the player (16295, 16296).
-        "Player.MapZoom" => {
-            if let Ok(zoom) = args.trim().parse::<f32>()
-                && world.interface().map_zoom.to_bits() != zoom.to_bits()
-            {
-                world.interface_mut().map_zoom = zoom;
-            }
-        }
-        "Player.LegendVisible" => {
-            let visible = matches!(args.trim(), "true" | "1");
-            if world.interface().legend_visible != visible {
-                world.interface_mut().legend_visible = visible;
-            }
-        }
-        // The appearance page's Background slider set (`GUIPaperdoll::SetPortraitBackground` 0x007FF450): the party
-        // hero's record takes the value the paper creature's took.
-        paragon_core::gui::portrait::BACKGROUND_SET => {
-            if let Ok(value) = args.trim().parse() {
-                paragon_core::game_modes::chargen::gui_paperdoll::set_portrait_background(world, value);
-            }
         }
         // `SelectAdjacentCharacter` (0x0060EE60; next 0x0060F3B0, previous 0x0060F3C0): the screens' creature steps
         // from the one selected (`paragon_core::gui::adjacent_character::select_adjacent_character`), and the
@@ -456,22 +409,18 @@ mod tests {
         crate::test_support::empty_install()
     }
 
-    /// `Party.AutoLevelDefault` (`CCParty::CCParty` 0x0063A3C0, +0x84) writes back to `PartyData::auto_level_default`.
+    /// `Party.AutoLevelDefault` (`CCParty::CCParty` 0x0063A3C0, +0x84) writes back synchronously to `PartyData`.
     #[test]
-    fn party_auto_level_default_message_writes_party_state() {
-        let install = empty_install();
+    fn party_auto_level_default_set_attribute_writes_party_state_synchronously() {
         let tree = SharedTree::default();
         let mut world = paragon_core::world::World::default();
-        let cache = crate::scripting::ScriptCache::default();
-        let talks = Talks::default();
 
         assert!(!world.party_state().auto_level_default);
         for (value, expected) in [("1", true), ("0", false), ("true", true), ("false", false)] {
-            let msg = tree
-                .lock()
-                .set_attribute("Party.AutoLevelDefault", value)
-                .expect("Party.AutoLevelDefault emits a world sync message");
-            assert!(screen_message(&msg, &tree, &mut world, &install, &cache, &talks));
+            assert!(
+                tree.lock()
+                    .set_attribute_in_world(Some(&mut world), "Party.AutoLevelDefault", value)
+            );
             assert_eq!(world.party_state().auto_level_default, expected, "{value}");
             assert_eq!(
                 tree.lock().get("Party.AutoLevelDefault").as_deref(),

@@ -850,12 +850,7 @@ fn dispatch_world_actions(
             |t| {
                 let guard = t.lock();
                 let popup_open = guard.popup;
-                let examine_open = guard.controller.examine.open
-                    || !guard.controller.examine.text.is_empty()
-                    || guard
-                        .written
-                        .get("GUIPopupLayer.ExamineText")
-                        .is_some_and(|s| !s.is_empty());
+                let examine_open = guard.controller.examine.open || !guard.controller.examine.text.is_empty();
                 let tutorial_open = guard.tutorials.enabled
                     && !guard.tutorials.entries.is_empty()
                     && !popup_open

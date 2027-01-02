@@ -79,7 +79,7 @@ pub(crate) fn show(
     let message_id = p.message;
     let kind = p.kind;
     let data = build_popup_data(p, &install.0, &talks);
-    show_popup_layer(&mut t.written, &data);
+    show_popup_layer(&mut t.popup_layer, &data);
     info!("gui: popup {message_id} (row {kind}): {:?}", data.message);
     // `ShowDialogBoxMessage` sent to the GUI system (0x0060BB2A): the popup layer shown where it is not, then told to
     // show the box.
@@ -255,7 +255,7 @@ pub(crate) fn handle_message_script_dialog_result_message(
     info!("gui: popup row {kind}: button {button} (owner {owner})");
     let result = {
         let tree = tree.lock();
-        let input = tree.written.get("GUIPopupLayer.InputText").map_or("", String::as_str);
+        let input = tree.popup_layer.input_text();
         paragon_core::game_modes::screens::popup_result(world, owner, kind as i32, button as i32, input)
     };
     let Some((module, e)) = result else {
@@ -293,7 +293,7 @@ mod tests {
             t.popup = true;
             t.full_screens
                 .show_only(paragon_core::gui::full_screen::Screen::PopupLayer);
-            t.written.insert("GUIPopupLayer.InputText".into(), input.into());
+            t.popup_layer.set_input_text(input);
         }
         let mut w = World::default();
         w.interface_mut().popup_up = true;
@@ -437,11 +437,7 @@ mod tests {
         let (tree, mut world, _) = boxed("first");
         let mut seen = None;
         handle_message_script_dialog_result_message(&tree, &mut world, 1, 1, None, |_, _, e| {
-            tree.0
-                .lock()
-                .unwrap()
-                .written
-                .insert("GUIPopupLayer.InputText".into(), "second".into());
+            tree.0.lock().unwrap().popup_layer.set_input_text("second");
             seen = e.data.strings().first().cloned();
         });
         assert_eq!(seen.as_deref(), Some("first"));

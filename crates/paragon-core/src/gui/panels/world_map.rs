@@ -24,8 +24,6 @@ use crate::world::worldmap::journey::world_map_closed;
 use crate::world::worldmap::journey::world_map_pre_transition;
 use crate::world::worldmap::journey::world_map_travel;
 use crate::world::worldmap::{Pin, WorldMap};
-use std::fmt::Write as _;
-use std::io::Write as _;
 
 /// The world map as the movie reads it (`WorldMap.PrimaryMap.*`).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -127,13 +125,8 @@ const AREA_LOAD_EVENTS: std::ops::RangeInclusive<i32> =
 /// The tooltip is cleared at the travel click and at the route's start instead (no exe handler writes it there:
 /// `WorldMap.cpp`'s travel and pre-transition handlers).
 fn clear_active_tooltips(t: &mut Tree) {
-    for key in ["GUITooltips.TooltipText", "GUI.TooltipText"] {
-        if let Some(value) = t.written.get_mut(key)
-            && !value.is_empty()
-        {
-            value.clear();
-        }
-    }
+    t.tooltips.tooltip_text.clear();
+    t.gui_state.tooltip_text.clear();
 }
 
 /// The world map's messages. True where it was one; what the host's log is told goes to `log`.
@@ -270,60 +263,6 @@ fn run_leg_without_movie(t: &mut Tree, game: &mut Game<'_>, poll: &mut TravelPol
     t.full_screens.pop_all();
 }
 
-/// The movie's writes of the primary map's pins' `RecentlyActivated` kept on the pins: the movie writes a pin's back
-/// once it has shown the flash, so the pin flashes once (the attribute is the pin's own, `MapLocation` +0x1A8, which a
-/// save keeps). `WorldMap.PrimaryMap.Locations.<n>.RecentlyActivated` is the primary map's n-th pin; "true" or "1" sets
-/// it, any other text clears it. Each write is taken out of the tree. True where a pin took one.
-pub fn take_recently_activated(tree: &mut Tree, wm: &mut WorldMap) -> bool {
-    let Some((map, primary)) = wm.primary() else {
-        return false;
-    };
-    take_indexed_pin_writes(
-        tree,
-        primary.pins().len(),
-        "WorldMap.PrimaryMap",
-        "RecentlyActivated",
-        |n, v| {
-            let pin = wm.map(map).expect("the primary map is still present").pins()[n];
-            wm.set_pin_recently_activated(pin, matches!(v, "true" | "1"));
-            true
-        },
-    )
-}
-
-/// Take each write to `<map>.Locations.<n>.<field>` in pin order. True if any index and value were accepted.
-pub(super) fn take_indexed_pin_writes(
-    tree: &mut Tree,
-    count: usize,
-    map: &str,
-    field: &str,
-    mut apply: impl FnMut(usize, &str) -> bool,
-) -> bool {
-    const PATH_CAPACITY: usize = 128;
-    if tree.written.is_empty() {
-        return false;
-    }
-    // Keep the WorldMap and FadeMap paths on the stack. Reuse one buffer for longer paths.
-    let mut path = [0; PATH_CAPACITY];
-    let mut long_path = String::new();
-    let mut taken = false;
-    for n in 0..count {
-        let mut spare = path.as_mut_slice();
-        let key = if write!(spare, "{map}.Locations.{n}.{field}").is_ok() {
-            let len = PATH_CAPACITY - spare.len();
-            str::from_utf8(&path[..len]).expect("formatted path is UTF-8")
-        } else {
-            long_path.clear();
-            write!(long_path, "{map}.Locations.{n}.{field}").expect("writing to a String succeeds");
-            long_path.as_str()
-        };
-        if let Some(v) = tree.written.remove(key) {
-            taken |= apply(n, &v);
-        }
-    }
-    taken
-}
-
 /// The common fields of a pin (`Name`, `State`, `AreaTag`, `Tag`, `X`, `Y`) shared with the Fade map.
 pub(super) fn pin_field(p: &PinView, field: &str) -> Option<String> {
     match field {
@@ -410,15 +349,11 @@ mod tests {
                 .is_some_and(|(_, p)| p.recently_activated())
         };
         let mut tree = Tree::default();
-        tree.written.insert(other.clone(), "1".into());
-        assert!(!take_recently_activated(&mut tree, w.world_map_mut()));
-        tree.written.insert(path.clone(), "1".into());
-        assert!(take_recently_activated(&mut tree, w.world_map_mut()));
+        assert!(!tree.set_attribute_in_world(Some(&mut w), &other, "1"));
+        assert!(tree.set_attribute_in_world(Some(&mut w), &path, "1"));
         assert!(flashed(w.world_map()));
-        tree.written.insert(path, "false".into());
-        assert!(take_recently_activated(&mut tree, w.world_map_mut()));
+        assert!(tree.set_attribute_in_world(Some(&mut w), &path, "false"));
         assert!(!flashed(w.world_map()));
-        assert_eq!(tree.written, [(other, "1".into())].into());
     }
 
     /// Pins the improvement over the exe of [`clear_active_tooltips`]: the travel click clears a hovered pin's
@@ -427,10 +362,9 @@ mod tests {
     fn world_map_travel_clears_active_hover_tooltip_text() {
         let (mut w, _) = campaign();
         let mut tree = Tree::default();
-        tree.written
-            .insert("GUITooltips.TooltipText".into(), "Bann Loren's Lands".into());
-        tree.written.insert("GUI.TooltipText".into(), "Fixed tip".into());
-        tree.written.insert("GUI.Other".into(), "keep".into());
+        assert!(tree.set_attribute("GUITooltips.TooltipText", "Bann Loren's Lands"));
+        assert!(tree.set_attribute("GUI.TooltipText", "Fixed tip"));
+        assert!(tree.set_attribute("GUI.TestString", "keep"));
 
         let mut log = Vec::new();
         assert!(message_with(
@@ -441,7 +375,7 @@ mod tests {
         ));
         assert_eq!(tree.get("GUITooltips.TooltipText").as_deref(), Some(""));
         assert_eq!(tree.get("GUI.TooltipText").as_deref(), Some(""));
-        assert_eq!(tree.get("GUI.Other").as_deref(), Some("keep"));
+        assert_eq!(tree.get("GUI.TestString").as_deref(), Some("keep"));
     }
 
     /// `WorldMapClosedMessage::Read` (0x007749C0) parses a full 32-bit integer via `ReadUInt32` (0x004EAC40) and

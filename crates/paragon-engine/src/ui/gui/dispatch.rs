@@ -231,8 +231,6 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
             let value = parts.next().and_then(|s| s.parse::<i32>().ok()).unwrap_or(0);
             tree.lock().show_item_examine(id, compare, value);
         }
-    } else if message == "GUI.HideFullScreenGUI" {
-        tree.lock().handle_message_hide_full_screen_gui_message(world, true);
     } else if message == "GUI.NextRadialPageMessage" {
         tree.lock().controller.next_page();
     } else if message == "GUI.PrevRadialPageMessage" {
@@ -356,14 +354,13 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         t.controller.radial_slots = slots;
     } else if message == "GUI.ConsoleEnterStringMessage" {
         let mut t = tree.lock();
-        let default_str = t
-            .written
-            .get("GUI.ConsoleDefaultString")
-            .cloned()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "Warden".into());
-        t.written.insert("GUI.KeyboardCanceled".into(), "0".into());
-        t.written.insert("GUI.ConsoleString".into(), default_str);
+        let default_str = if t.gui_state.console_default_string.is_empty() {
+            "Warden".into()
+        } else {
+            t.gui_state.console_default_string.clone()
+        };
+        t.gui_state.keyboard_canceled = false;
+        t.gui_state.console_string = default_str;
     } else if message == "GameModeExplore.ToggleRadialTargetingMessage" {
         // Sent by `radialquickbar.gfx` (`DidAction`) after activating a radial action.
         // Close the radial wheel only in Toggle mode (`GameOptions.RadialToggle != 0`) or when the

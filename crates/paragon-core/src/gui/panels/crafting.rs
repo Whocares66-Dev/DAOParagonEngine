@@ -52,9 +52,6 @@ pub struct CraftingView {
 
 const RECIPES: &str = "GUICrafting.Recipes";
 
-/// The scene's Skill, which the movie writes as its tab changes.
-pub const SKILL: &str = "GUICrafting.Skill";
-
 /// A path below `GUICrafting`.
 pub fn get(view: &CraftingView, rest: &[&str]) -> Option<String> {
     use super::openers::{flag, index};

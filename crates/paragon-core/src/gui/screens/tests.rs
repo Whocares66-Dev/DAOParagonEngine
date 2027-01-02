@@ -265,6 +265,7 @@ fn set_show_book_back_0x0060b1a0_false_hides_only_the_contents() {
         BookBack {
             show_contents: false,
             show_black: true,
+            disable_triggers: false,
             front_up: true,
             back_up: true,
         }
@@ -345,9 +346,9 @@ fn leaving_dialogue_closes_both_dialogue_movies() {
 #[test]
 fn set_value_0x0051bd40_sets_the_attribute_from_the_value() {
     let mut t = Tree::default();
-    assert_eq!(t.set_value("GUI.X Two Words"), None);
-    assert_eq!(t.get("GUI.X").as_deref(), Some("Two Words"));
-    assert_eq!(t.set_value("GUIJournal.LastSelectedQuest q1"), None);
+    assert!(t.set_value("GUI.TestString Two Words"));
+    assert_eq!(t.get("GUI.TestString").as_deref(), Some("Two Words"));
+    assert!(t.set_value("GUIJournal.LastSelectedQuest q1"));
     assert_eq!(t.get("GUIJournal.LastSelectedQuest").as_deref(), Some("q1"));
 }
 
@@ -355,8 +356,8 @@ fn set_value_0x0051bd40_sets_the_attribute_from_the_value() {
 #[test]
 fn set_value_0x0051bd40_with_no_space_sets_the_whole_argument_on_itself() {
     let mut t = Tree::default();
-    assert_eq!(t.set_value("GUI.X"), None);
-    assert_eq!(t.get("GUI.X").as_deref(), Some("GUI.X"));
+    assert!(t.set_value("GUI.TestString"));
+    assert_eq!(t.get("GUI.TestString").as_deref(), Some("GUI.TestString"));
 }
 
 /// A path naming no attribute (`Find` null or `g_nullAttribute`, 0x0051BDD6 to 0x0051BDDF; for `SetValueUnicode`
@@ -366,17 +367,30 @@ fn set_value_0x0051bd40_a_missing_attribute_takes_nothing() {
     for unicode in [false, true] {
         let mut t = Tree::default();
         let before = t.journal_scene.clone();
-        assert_eq!(
-            if unicode {
-                t.set_value_unicode("GUIJournal.NoSuch Ça")
+        for missing in [
+            "GUIJournal.NoSuch",
+            "GUI.NoSuchAttribute",
+            "NoSuchRoot.Field",
+            "ClientOptions.GameOptions.NoSuchOption",
+            "Journal.LastSelectedQuest",
+            "WorldMap.NoSuchField",
+        ] {
+            let args = if unicode {
+                format!("{missing} Ça")
             } else {
-                t.set_value("GUIJournal.NoSuch 1")
-            },
-            None
-        );
+                format!("{missing} 1")
+            };
+            assert!(
+                !if unicode {
+                    t.set_value_unicode(&args)
+                } else {
+                    t.set_value(&args)
+                },
+                "{missing} unicode {unicode}"
+            );
+            assert_eq!(t.get(missing), None, "{missing} unicode {unicode}");
+        }
         assert_eq!(t.journal_scene, before, "unicode {unicode}");
-        assert_eq!(t.get("GUIJournal.NoSuch"), None, "unicode {unicode}");
-        assert!(t.written.is_empty(), "unicode {unicode}");
     }
 }
 
@@ -387,12 +401,12 @@ fn set_value_0x0051bd40_a_missing_attribute_takes_nothing() {
 #[test]
 fn set_value_unicode_0x0051f6e0_sets_the_attribute_from_the_decoded_value() {
     let mut t = Tree::default();
-    assert_eq!(t.set_value_unicode("GUI.Name Ça ß Two"), None);
-    assert_eq!(t.get("GUI.Name").as_deref(), Some("Ça ß Two"));
-    assert_eq!(t.set_value_unicode("GUI.Y a\u{1F600}b"), None);
-    assert_eq!(t.get("GUI.Y").as_deref(), Some("a\u{FFFD}b"));
-    assert_eq!(t.set_value_unicode("GUI.X"), None);
-    assert_eq!(t.get("GUI.X").as_deref(), Some("GUI.X"));
+    assert!(t.set_value_unicode("SaveLoad.SaveName Ça ß Two"));
+    assert_eq!(t.get("SaveLoad.SaveName").as_deref(), Some("Ça ß Two"));
+    assert!(t.set_value_unicode("GUI.TooltipText a\u{1F600}b"));
+    assert_eq!(t.get("GUI.TooltipText").as_deref(), Some("a\u{FFFD}b"));
+    assert!(t.set_value_unicode("GUI.TestString"));
+    assert_eq!(t.get("GUI.TestString").as_deref(), Some("GUI.TestString"));
 }
 
 /// 0x0051F6E0 sets what `SetValue` 0x0051BD40 sets where the value holds nothing to replace: the same slot +0x28
@@ -400,33 +414,33 @@ fn set_value_unicode_0x0051f6e0_sets_the_attribute_from_the_decoded_value() {
 #[test]
 fn set_value_unicode_0x0051f6e0_sets_as_set_value_does() {
     let (mut a, mut b) = (Tree::default(), Tree::default());
-    for args in ["GUI.X Two Words", "GUIJournal.LastSelectedQuest q1"] {
+    for args in ["GUI.TestString Two Words", "GUIJournal.LastSelectedQuest q1"] {
         assert_eq!(a.set_value_unicode(args), b.set_value(args));
     }
-    assert_eq!(a.get("GUI.X").as_deref(), Some("Two Words"));
+    assert_eq!(a.get("GUI.TestString").as_deref(), Some("Two Words"));
     assert_eq!(a.get("GUIJournal.LastSelectedQuest").as_deref(), Some("q1"));
-    for path in ["GUI.X", "GUIJournal.LastSelectedQuest"] {
+    for path in ["GUI.TestString", "GUIJournal.LastSelectedQuest"] {
         assert_eq!(a.get(path), b.get(path));
     }
 }
 
-/// SetValue and 0x0051F6E0 (`SetValueUnicode`) answer nothing and touch only the attribute named: no other
-/// attribute changes.
+/// SetValue and 0x0051F6E0 (`SetValueUnicode`) touch only the attribute named: no other attribute changes.
 #[test]
 fn set_value_0x0051bd40_answers_nothing_and_touches_nothing_else() {
     for unicode in [false, true] {
         let mut t = Tree::default();
-        t.written.insert("GUI.Y".into(), "2".into());
+        assert!(t.set_attribute("GUI.TooltipText", "2"));
+        assert!(if unicode {
+            t.set_value_unicode("GUI.TestString é")
+        } else {
+            t.set_value("GUI.TestString 1")
+        });
+        assert_eq!(t.get("GUI.TooltipText").as_deref(), Some("2"), "unicode {unicode}");
         assert_eq!(
-            if unicode {
-                t.set_value_unicode("GUI.X é")
-            } else {
-                t.set_value("GUI.X 1")
-            },
-            None
+            t.get("GUI.TestString").as_deref(),
+            Some(if unicode { "é" } else { "1" }),
+            "unicode {unicode}"
         );
-        assert_eq!(t.written.len(), 2, "unicode {unicode}");
-        assert_eq!(t.get("GUI.Y").as_deref(), Some("2"), "unicode {unicode}");
         assert!(!t.quit, "unicode {unicode}");
     }
 }
@@ -1193,14 +1207,13 @@ fn handle_message_select_hero_message_0x006d1790_leaves_the_hero_list() {
 #[test]
 fn handle_message_save_game_message_0x006d1c60_begun_empties_the_name_and_sets_mode_0() {
     let mut t = Tree::default();
-    t.written
-        .insert(Tree::SAVE_NAME.to_owned(), "Before the Landsmeet".to_owned());
+    assert!(t.set_attribute(Tree::SAVE_NAME, "Before the Landsmeet"));
     t.saves.mode = crate::gui::panels::saves::MODE_SAVE;
     t.saves.open_slot = 4;
     t.saves.hero = "Surana".to_owned();
     t.saves.files.push(crate::gui::views::SaveEntry::default());
     t.save_game_begun();
-    assert_eq!(t.written.get(Tree::SAVE_NAME).map(String::as_str), Some(""));
+    assert_eq!(t.get(Tree::SAVE_NAME).as_deref(), Some(""));
     assert_eq!(t.saves.mode, crate::gui::panels::saves::MODE_NONE);
     assert!(t.saves.files.is_empty());
     assert_eq!(t.saves.open_slot, crate::gui::views::SaveView::CLEARED_SLOT);
@@ -1408,8 +1421,7 @@ fn set_value_gui_selected_char_updates_selection_and_equipment_immediately() {
     assert_eq!(name_obs.told(), Some("Hero"));
 
     // Active party member via `SetValue`.
-    assert_eq!(t.set_value("GUI.SelectedChar 5"), None);
-    assert!(!t.written.contains_key("GUI.SelectedChar"));
+    assert!(t.set_value("GUI.SelectedChar 5"));
     assert_eq!(t.selected_char, Some(5));
     assert_eq!(t.get("GUI.SelectedChar").as_deref(), Some("5"));
     assert_eq!(t.get("GUI.SelectedChar.Name").as_deref(), Some("Alistair"));
@@ -1422,8 +1434,7 @@ fn set_value_gui_selected_char_updates_selection_and_equipment_immediately() {
     assert_eq!(name_obs.told(), Some("Alistair"));
 
     // Inactive pool member (outside `members`): immediately readable before any refresh.
-    assert_eq!(t.set_value("GUI.SelectedChar 8"), None);
-    assert!(!t.written.contains_key("GUI.SelectedChar"));
+    assert!(t.set_value("GUI.SelectedChar 8"));
     assert_eq!(t.selected_char, Some(8));
     assert_eq!(t.get("GUI.SelectedChar").as_deref(), Some("8"));
     assert_eq!(t.get("GUI.SelectedChar.Name").as_deref(), Some("Sten"));
@@ -1433,21 +1444,193 @@ fn set_value_gui_selected_char_updates_selection_and_equipment_immediately() {
     assert_eq!(name_obs.told(), Some("Sten"));
 
     // Switching to another inactive pool member via `SetValueUnicode` and normalized token path.
-    assert_eq!(t.set_value_unicode(".GUI..SelectedChar 9"), None);
+    assert!(t.set_value_unicode(".GUI..SelectedChar 9"));
     assert_eq!(t.get("GUI.SelectedChar.Name").as_deref(), Some("Wynne"));
     assert_eq!(t.get("GUI.SelectedChar.Equipment.0.ID").as_deref(), Some("104"));
     assert!(name_obs.update(t.walk("GUI.SelectedChar.Name"), 0.0));
     assert_eq!(name_obs.told(), Some("Wynne"));
 
-    // Extraction failure leaves the current selection intact and writes nothing to `written`.
+    // Extraction failure leaves the current selection intact.
     for bad in [
         "GUI.SelectedChar NaN",
         "GUI.SelectedChar",
         "GUI.SelectedChar 99999999999999999999",
     ] {
-        assert_eq!(t.set_value(bad), None, "{bad}");
+        assert!(t.set_value(bad), "{bad}");
         assert_eq!(t.selected_char, Some(9), "{bad}");
         assert_eq!(t.get("GUI.SelectedChar.Name").as_deref(), Some("Wynne"), "{bad}");
-        assert!(!t.written.contains_key("GUI.SelectedChar"), "{bad}");
     }
+}
+
+/// World-backed `SetValue` paths (`ClientOptions.*`, `Journal.*`, `WorldMap.*`, `ArmyControl.*`, `Player.*`,
+/// `Party.*`) update both `Tree` and `World` synchronously without caching anything in `Tree::written` (issue #697).
+#[test]
+fn set_attribute_in_world_mutates_real_state_synchronously_without_written_shadowing() {
+    use crate::gui::panels::army::{ArmySlot, ArmyView};
+    use crate::gui::panels::fademap::FadeMapView;
+    use crate::gui::tree::{CodexGroupView, CodexView, GroupView, PinView, QuestView};
+    use crate::world::codex::{CodexEntry, CodexGroup};
+    use crate::world::objects::plot_actions::ArmyInfo;
+    use crate::world::plots::journal::{JournalEntry, PlotGroup};
+    use crate::world::worldmap::maps::MapDef;
+    use crate::world::worldmap::test_support::{map, pin};
+
+    let mut w = World::default();
+    w.plots_mut().journal.in_progress.push(JournalEntry {
+        resref: "q_active".into(),
+        updated: true,
+        ..Default::default()
+    });
+    w.plots_mut().journal.completed.push(JournalEntry {
+        resref: "q_done".into(),
+        completed: true,
+        updated: true,
+        ..Default::default()
+    });
+    w.plots_mut().journal.groups.push(PlotGroup {
+        resref: "grp_main".into(),
+        name: u32::MAX,
+        priority: 0,
+        open_in_current: true,
+        open_in_completed: false,
+    });
+    w.plots_mut().journal.codex.groups.push(CodexGroup {
+        id: 1,
+        updated: true,
+        entries: vec![CodexEntry {
+            resref: "cod_1".into(),
+            name: u32::MAX,
+            index: 1,
+            locked: false,
+            updated: true,
+            descriptions: Vec::new(),
+        }],
+        ..Default::default()
+    });
+    w.plots_mut().journal.codex.updated = true;
+
+    w.add_world_maps(vec![
+        MapDef {
+            name: "world_map.map".into(),
+            ..map("wm_primary", vec![pin("redcliffe", "red_ar"), pin("denerim", "den_ar")])
+        },
+        MapDef {
+            name: "fade_map.map".into(),
+            ..map("wm_fade", vec![pin("raw", "raw_ar"), pin("sloth", "sloth_ar")])
+        },
+    ]);
+    let primary_id = w.by_tag("wm_primary", 0).unwrap();
+    w.set_world_map_primary(primary_id);
+    let p0 = w.world_map().map(primary_id).unwrap().pins()[0];
+    w.world_map_mut().set_pin_recently_activated(p0, true);
+
+    w.plots_mut().actions.new_set = true;
+    w.plots_mut().actions.table.push(ArmyInfo {
+        id: 9,
+        set: 2,
+        state: 1,
+        count: -1,
+        updated: true,
+        cooldown: None,
+    });
+    w.plots_mut().actions.shown = vec![Some(0)];
+
+    let mut t = Tree::default();
+    t.journal.plots.push(QuestView {
+        resref: "q_active".into(),
+        updated: true,
+        ..Default::default()
+    });
+    t.journal.completed.push(QuestView {
+        resref: "q_done".into(),
+        completed: true,
+        updated: true,
+        ..Default::default()
+    });
+    t.journal.groups.push(GroupView {
+        resref: "grp_main".into(),
+        expanded_in_current: true,
+        expanded_in_completed: false,
+        ..Default::default()
+    });
+    t.journal.codex.push(CodexGroupView {
+        group: 1,
+        entries: vec![CodexView {
+            resref: "cod_1".into(),
+            updated: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    t.worldmap.pins.push(PinView {
+        tag: "redcliffe".into(),
+        recently_activated: true,
+        ..Default::default()
+    });
+    t.fademap = Some(FadeMapView {
+        pins: vec![PinView::default(), PinView::default()],
+        last_states: vec![0, 0],
+        player_area: String::new(),
+    });
+    t.army = Some(ArmyView {
+        action_set: 2,
+        new_action_set: true,
+        enabled: true,
+        slots: vec![ArmySlot {
+            id: 9,
+            updated: true,
+            ..Default::default()
+        }],
+    });
+
+    // 1. ClientOptions.GameOptions.ShowTutorials (from popuplayer.gfx checkbox)
+    assert!(t.set_attribute_in_world(Some(&mut w), "ClientOptions.GameOptions.ShowTutorials", "false"));
+    assert_eq!(t.get("ClientOptions.GameOptions.ShowTutorials").as_deref(), Some("0"));
+    assert!(!w.interface().tutorials.show);
+    // Later Options Menu edits are never shadowed by `Tree::written`.
+    t.options.set("GameOptions.ShowTutorials", "1");
+    assert_eq!(t.get("ClientOptions.GameOptions.ShowTutorials").as_deref(), Some("1"));
+
+    // 2. Journal quest Updated, PlotGroups Expanded, Codex Updated
+    assert!(t.set_attribute_in_world(Some(&mut w), "Journal.PlotList.0.Updated", "false"));
+    assert!(!w.plots().journal.in_progress[0].updated);
+    assert_eq!(t.get("Journal.PlotList.0.Updated").as_deref(), Some("0"));
+    assert!(t.set_attribute_in_world(Some(&mut w), "Journal.CompletedPlots.0.Updated", "0"));
+    assert!(!w.plots().journal.completed[0].updated);
+    assert!(t.set_attribute_in_world(Some(&mut w), "Journal.PlotGroups.0.ExpandedInCurrentQuests", "0"));
+    assert!(t.set_attribute_in_world(Some(&mut w), "Journal.PlotGroups.0.ExpandedInCompletedQuests", "true"));
+    assert!(!w.plots().journal.groups[0].open_in_current);
+    assert!(w.plots().journal.groups[0].open_in_completed);
+    assert!(t.set_attribute_in_world(Some(&mut w), "Journal.CodexGroups.0.CodexList.0.Updated", "false"));
+    assert!(!w.plots().journal.codex.updated);
+    assert!(!w.plots().journal.codex.groups[0].entries[0].updated);
+
+    // 3. WorldMap LastClickedPinIndex, RecentlyActivated, FadeMap LastState
+    assert!(t.set_attribute_in_world(Some(&mut w), "WorldMap.LastClickedPinIndex", "1"));
+    assert_eq!(w.world_map().last_clicked_pin(), 1);
+    assert_eq!(t.get("WorldMap.LastClickedPinIndex").as_deref(), Some("1"));
+    // Extraction failure keeps previous pin index.
+    assert!(t.set_attribute_in_world(Some(&mut w), "WorldMap.LastClickedPinIndex", "NaN"));
+    assert_eq!(w.world_map().last_clicked_pin(), 1);
+
+    assert!(t.set_attribute_in_world(Some(&mut w), "WorldMap.PrimaryMap.Locations.0.RecentlyActivated", "0"));
+    assert!(!w.world_map().pin(p0).unwrap().recently_activated());
+    assert!(t.set_attribute_in_world(Some(&mut w), "WorldMap.FadeMap.Locations.1.LastState", "3"));
+    let (fade_id, _) = w.world_map().fade_map().unwrap();
+    let f1 = w.world_map().map(fade_id).unwrap().pins()[1];
+    assert_eq!(w.world_map().pin(f1).unwrap().last_state().0, 3);
+
+    // 4. ArmyControl NewActionSet and Armies.<n>.Updated
+    assert!(t.set_attribute_in_world(Some(&mut w), "ArmyControl.NewActionSet", "0"));
+    assert!(t.set_attribute_in_world(Some(&mut w), "ArmyControl.Armies.0.Updated", "false"));
+    assert!(!w.plots().actions.new_set);
+    assert!(!w.plots().actions.table[0].updated);
+
+    // 5. Player & Party attributes updated synchronously
+    assert!(t.set_attribute_in_world(Some(&mut w), "Player.MapZoom", "2.5"));
+    assert!(t.set_attribute_in_world(Some(&mut w), "Player.LegendVisible", "1"));
+    assert!(t.set_attribute_in_world(Some(&mut w), "Party.HoldPositions", "true"));
+    assert_eq!(w.interface().map_zoom, 2.5);
+    assert!(w.interface().legend_visible);
+    assert!(w.party_state().hold);
 }

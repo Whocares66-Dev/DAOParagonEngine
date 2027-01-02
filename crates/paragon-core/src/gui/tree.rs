@@ -27,7 +27,7 @@ mod selected_char;
 pub(crate) mod tests_support;
 
 pub use super::views::{
-    BookBack, ChainView, CodexGroupView, CodexView, ContainerView, ConversationView, ExternalDrag, GroupView,
+    BookBack, ChainView, CodexGroupView, CodexView, ContainerView, ConversationView, DragData, ExternalDrag, GroupView,
     HeroEntry, Hud, Invoke, ItemView, JournalView, Member, PaperdollView, PinView, QuestView, SaveEntry, SaveView,
     Slot, StoreView, number, refresh_effect_icons,
 };
@@ -81,6 +81,125 @@ pub struct ModuleInfo {
     pub name: String,
     pub display_name: String,
     pub description: String,
+}
+
+/// Typed storage for `GUI`'s own writable system attributes (`DragonAgeGUISystem` 0x00613B40 and `GUISystem` 0x00524240).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuiSystemState {
+    pub selected_book_page: i32,
+    pub minimap_open: bool,
+    pub tooltip_text: String,
+    pub show_raw_formatting_tags: bool,
+    pub quickbar_x_max: i32,
+    pub debug_dirty_token_observers: bool,
+    pub debug_movies_under_mouse: bool,
+    pub test_string: String,
+    pub test_int: i32,
+    pub test_int2: i32,
+    pub test_bool: bool,
+    pub console_string: String,
+    pub console_default_string: String,
+    pub keyboard_canceled: bool,
+    pub drag_data: DragData,
+}
+
+impl Default for GuiSystemState {
+    fn default() -> Self {
+        Self {
+            selected_book_page: NO_BOOK_PAGE,
+            minimap_open: true,
+            tooltip_text: String::new(),
+            show_raw_formatting_tags: false,
+            quickbar_x_max: 0,
+            debug_dirty_token_observers: false,
+            debug_movies_under_mouse: false,
+            test_string: "Default".into(),
+            test_int: 0,
+            test_int2: 0,
+            test_bool: false,
+            console_string: String::new(),
+            console_default_string: String::new(),
+            keyboard_canceled: false,
+            drag_data: DragData::default(),
+        }
+    }
+}
+
+/// Typed storage for `GUITooltips.*` (`DisplayTooltip.as` / `Tooltips.as`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TooltipsState {
+    pub tooltip_type: String,
+    pub host_anchor: String,
+    pub tooltip_anchor: String,
+    pub min_tooltip_width: String,
+    pub max_tooltip_width: String,
+    pub host_x: String,
+    pub host_y: String,
+    pub host_width: String,
+    pub host_height: String,
+    pub tooltip_compare0: String,
+    pub tooltip_compare1: String,
+    pub tooltip_text: String,
+}
+
+impl Default for TooltipsState {
+    fn default() -> Self {
+        Self {
+            tooltip_type: "0".into(),
+            host_anchor: "0".into(),
+            tooltip_anchor: "0".into(),
+            min_tooltip_width: "0".into(),
+            max_tooltip_width: "0".into(),
+            host_x: "0".into(),
+            host_y: "0".into(),
+            host_width: "0".into(),
+            host_height: "0".into(),
+            tooltip_compare0: String::new(),
+            tooltip_compare1: String::new(),
+            tooltip_text: String::new(),
+        }
+    }
+}
+
+impl TooltipsState {
+    pub fn get(&self, field: &str) -> Option<String> {
+        let value = match field {
+            "TooltipType" => &self.tooltip_type,
+            "HostAnchor" => &self.host_anchor,
+            "TooltipAnchor" => &self.tooltip_anchor,
+            "MinTooltipWidth" => &self.min_tooltip_width,
+            "MaxTooltipWidth" => &self.max_tooltip_width,
+            "HostX" => &self.host_x,
+            "HostY" => &self.host_y,
+            "HostWidth" => &self.host_width,
+            "HostHeight" => &self.host_height,
+            "TooltipCompare0" => &self.tooltip_compare0,
+            "TooltipCompare1" => &self.tooltip_compare1,
+            "TooltipText" => &self.tooltip_text,
+            _ => return None,
+        };
+        Some(value.clone())
+    }
+
+    pub fn set(&mut self, field: &str, value: &str) -> bool {
+        let slot = match field {
+            "TooltipType" => &mut self.tooltip_type,
+            "HostAnchor" => &mut self.host_anchor,
+            "TooltipAnchor" => &mut self.tooltip_anchor,
+            "MinTooltipWidth" => &mut self.min_tooltip_width,
+            "MaxTooltipWidth" => &mut self.max_tooltip_width,
+            "HostX" => &mut self.host_x,
+            "HostY" => &mut self.host_y,
+            "HostWidth" => &mut self.host_width,
+            "HostHeight" => &mut self.host_height,
+            "TooltipCompare0" => &mut self.tooltip_compare0,
+            "TooltipCompare1" => &mut self.tooltip_compare1,
+            "TooltipText" => &mut self.tooltip_text,
+            _ => return false,
+        };
+        value.clone_into(slot);
+        true
+    }
 }
 
 #[derive(Default)]
@@ -339,8 +458,16 @@ pub struct Tree {
     /// The area's name, for the minimap.
     pub area: String,
     pub slots: Vec<Slot>,
-    /// What the interface itself wrote (`SetValue`), by path.
-    pub written: HashMap<String, String>,
+    /// `GUI.*` writable system attributes (`SelectedBookPage`, `MinimapOpen`, `TooltipText`, `DragData`, etc.).
+    pub gui_state: GuiSystemState,
+    /// `GUITooltips.*` floating tooltip state.
+    pub tooltips: TooltipsState,
+    /// `GUIPopupLayer.*` dialog and item-split attributes (`ResetPopup` 0x00708C70).
+    pub popup_layer: super::panels::popup::PopupLayer,
+    /// `GUIItemExamine.*` attributes (`GUIItemExamine` 0x00720460).
+    pub item_examine: super::panels::examine::ItemExamineState,
+    /// Whether `inventory.gfx` explicitly hid the container pane (`SetValue("GUIInventory.ShowContainer", "0")`).
+    pub container_hidden: bool,
     /// Each movie's cursor, as its `SetCursor` fscommand last wrote it (`GuiFSCommand::SetCursor` 0x0051C420: the
     /// movie's +0xE4); a movie not yet heard from has the constructor's "standard" (0x0051A040).
     pub cursors: HashMap<String, String>,

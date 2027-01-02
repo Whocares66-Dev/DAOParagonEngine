@@ -16,7 +16,8 @@ mod text;
 pub use abilities::{ChainView, Slot};
 pub use book::BookBack;
 pub use drag::{
-    ExternalDrag, START_DRAGGING_BUTTON, StartDraggingCall, drag_data_default, handle_message_start_dragging_message,
+    DragData, ExternalDrag, START_DRAGGING_BUTTON, StartDraggingCall, drag_data_default,
+    handle_message_start_dragging_message,
 };
 pub use hud::{Hud, LOADING_KIND_HUD_KEPT, fill_of, hud_closed_on_mode, hud_on_mode};
 pub use items::{ContainerView, ItemView, PaperdollView, StoreView};

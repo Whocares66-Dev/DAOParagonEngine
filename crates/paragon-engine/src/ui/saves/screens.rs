@@ -90,7 +90,7 @@ mod tests {
             t.crafting.recipes.push(Default::default());
             t.saves.mode = 1;
             show_popup_layer(
-                &mut t.written,
+                &mut t.popup_layer,
                 &PopupData {
                     message: "Please enter a name for the dog:".into(),
                     labels: ["Confirm".into(), String::new(), String::new(), String::new()],
@@ -111,13 +111,10 @@ mod tests {
         assert!(t.crafting.recipes.is_empty());
         assert_eq!(t.saves.mode, 0);
         assert!(crate::scripting::rules::rules(&world).mode_finished());
-        assert_eq!(
-            t.written.get("GUIPopupLayer.DialogBoxText").map(String::as_str),
-            Some("")
-        );
-        assert_eq!(t.written.get("GUIPopupLayer.NumButtons").map(String::as_str), Some("0"));
-        assert_eq!(t.written.get("GUIPopupLayer.InputBox").map(String::as_str), Some("0"));
-        assert_eq!(t.written.get("GUIPopupLayer.InputText").map(String::as_str), Some(""));
+        assert_eq!(t.get("GUIPopupLayer.DialogBoxText").as_deref(), Some(""));
+        assert_eq!(t.get("GUIPopupLayer.NumButtons").as_deref(), Some("0"));
+        assert_eq!(t.get("GUIPopupLayer.InputBox").as_deref(), Some("0"));
+        assert_eq!(t.get("GUIPopupLayer.InputText").as_deref(), Some(""));
         assert!(t.invokes.iter().all(|c| c.method != "ShowDialogBoxFromGame"));
         assert!(
             t.invokes

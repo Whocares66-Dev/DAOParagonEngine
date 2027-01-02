@@ -34,6 +34,7 @@ fn tattoo_slider(value: f32) -> crate::gui::panels::appearance::Slider {
         name: String::new(),
         group: 1,
         value,
+        edited: None,
         stored: value,
         min: 0.0,
         max: 4.0,
@@ -82,11 +83,9 @@ fn register_tokens_0x007bd030_has_tattoo_is_the_tattoo_value_not_zero() {
     assert_eq!(t.get("Paperdoll.HasTattoo").as_deref(), Some("0"));
     t.appearance.sliders = vec![tattoo_slider(2.0)];
     assert_eq!(t.get("Paperdoll.HasTattoo").as_deref(), Some("1"));
-    t.written
-        .insert("GUICharGen.AppearanceSliders.0.Value".into(), "0".into());
+    assert!(t.set_attribute("GUICharGen.AppearanceSliders.0.Value", "0"));
     assert_eq!(t.get("Paperdoll.HasTattoo").as_deref(), Some("0"));
-    t.written
-        .insert("GUICharGen.AppearanceSliders.0.Value".into(), "1".into());
+    assert!(t.set_attribute("GUICharGen.AppearanceSliders.0.Value", "1"));
     assert_eq!(t.get("Paperdoll.HasTattoo").as_deref(), Some("1"));
 }
 

@@ -62,7 +62,7 @@ pub(super) fn message(message: &str, cx: &mut Cx) -> bool {
                 popup.callbacks[0] = "GUICommunityFeatures.GUICanDeleteSS 1".into();
                 popup.callbacks[1] = "GUICommunityFeatures.GUICanDeleteSS 0".into();
             }
-            show_popup_layer(&mut tree.written, &popup);
+            show_popup_layer(&mut tree.popup_layer, &popup);
             tree.handle_message_show_dialog_box_message();
         }
         "GUICanDeleteSS 0" | "GUICanDeleteSS 1" => {

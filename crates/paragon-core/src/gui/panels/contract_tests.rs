@@ -190,7 +190,7 @@ fn crafting_shows_the_last_skill_and_a_shown_screen_only_changes_its_tab() {
         "the second call opens nothing"
     );
     assert_eq!(t.get("GUICrafting.Skill").as_deref(), Some("9"));
-    t.written.insert("GUICrafting.Skill".into(), "100061".into());
+    assert!(t.set_attribute("GUICrafting.Skill", "100061"));
     assert_eq!(
         t.handle_screen_ask(&mut w, ScreenAsk::Crafting { skill: 7 }),
         None,

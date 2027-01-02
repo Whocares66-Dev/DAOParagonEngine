@@ -49,10 +49,6 @@ impl Tree {
                 .map_or(super::NO_BOOK_PAGE, |s| s.id());
             return Some(page.to_string());
         }
-        // What the interface itself wrote (`SetValue`) is the attribute's value from then on.
-        if let Some(v) = self.written.get(path) {
-            return Some(v.clone());
-        }
         let (root, tail) = path
             .split_once('.')
             .map_or((path, None), |(root, tail)| (root, Some(tail)));

@@ -306,6 +306,11 @@ impl WorldMap {
         self.last_clicked_pin
     }
 
+    /// Sets `LastClickedPinIndex` (`WorldMap` +0xB8, unsigned), written by `worldmap.gfx`, `fademap.gfx`, and `map.gfx`.
+    pub fn set_last_clicked_pin(&mut self, index: u32) {
+        self.last_clicked_pin = index;
+    }
+
     /// Whether a script or a journey has asked for the world map's screen.
     pub fn screen_asked(&self) -> bool {
         self.screen_asked

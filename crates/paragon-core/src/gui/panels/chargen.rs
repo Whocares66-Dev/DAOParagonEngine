@@ -5,7 +5,7 @@
 //! `FindAbilityChains` made last; making them tells every observer of a member (lists.rs).
 
 use super::abilities::chain_field;
-use super::appearance::{self, slider_value_path};
+use super::appearance;
 use super::openers::{flag, with_parts};
 use crate::gui::full_screen::Screen;
 use crate::gui::tree::Tree;
@@ -75,14 +75,14 @@ impl Tree {
             expression: portrait.expression,
             ..crate::gui::portrait::Pose::DEFAULT
         };
-        for (at, slider) in self.appearance.sliders.iter().enumerate() {
+        for slider in &mut self.appearance.sliders {
             if let Some(value) = pose.slider_value(slider.id) {
                 let value = if slider.id == crate::gui::portrait::BACKGROUND_SLIDER {
                     portrait.background
                 } else {
                     value
                 };
-                self.written.insert(slider_value_path(at), value.to_string());
+                slider.edited = Some(value);
             }
         }
     }
@@ -109,16 +109,12 @@ impl Tree {
             // +0x2C4, 0x008039B0) is the slider's first value, the place 0x00805F20 reads back for the entry the head
             // wears.
             ["HasTattoo"] => {
-                let at = self
+                let slider = self
                     .appearance
                     .sliders
                     .iter()
-                    .position(|s| s.id == appearance::TATTOO_SLIDER)?;
-                let value = self
-                    .written
-                    .get(&slider_value_path(at))
-                    .and_then(|v| v.parse::<f32>().ok());
-                Some(flag(value.unwrap_or(self.appearance.sliders[at].value) != 0.0))
+                    .find(|s| s.id == appearance::TATTOO_SLIDER)?;
+                Some(flag(slider.current_value() != 0.0))
             }
             _ => None,
         }

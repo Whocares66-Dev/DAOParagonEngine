@@ -81,7 +81,7 @@ impl Tree {
                 self.handle_message_show_crafting_gui_message(skill, world_map_status, mode)
             }
             ScreenAsk::Container => {
-                self.written.remove(super::inventory::SHOW_CONTAINER);
+                self.container_hidden = false;
                 return self.handle_message_set_full_screen_gui_message(
                     Screen::Inventory.name(),
                     world_map_status,
@@ -120,7 +120,6 @@ impl Tree {
         mode: GameMode,
     ) -> Option<Screen> {
         self.crafting.skill = skill;
-        self.written.remove(super::crafting::SKILL);
         if self.up(Screen::Crafting) {
             return None;
         }

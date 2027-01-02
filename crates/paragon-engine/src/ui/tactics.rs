@@ -49,17 +49,6 @@ pub(crate) fn message(cx: &mut Cx, message: &str) -> bool {
     handled
 }
 
-/// Write a path below the tactics token to the screens' creature.
-pub(crate) fn set_value(tree: &mut Tree, world: &mut paragon_core::world::World, rest: &str, value: &str) {
-    let Some(creature) = tree.screens_creature() else {
-        return;
-    };
-    let fields: Vec<_> = rest.split('.').collect();
-    if screen::set_attribute(world, creature, &fields, value) {
-        refresh_view(tree, world, creature);
-    }
-}
-
 /// One of the screen's seven questions (`ListTactic*`) answered from the world: `_root.fsc_retval`'s ints and, for
 /// targets and conditions, `_root.fsc_retval2`'s.
 pub(crate) fn question(

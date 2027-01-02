@@ -112,12 +112,7 @@ pub fn message(
         "SaveLoad.SaveGame" => {
             let slot = n[0].unwrap_or(-1);
             let t = tree.lock();
-            let text = t
-                .written
-                .get(paragon_core::gui::tree::Tree::SAVE_NAME)
-                .cloned()
-                .unwrap_or_default();
-            job.save = Some((slot, t.saves.open_slot, text));
+            job.save = Some((slot, t.saves.open_slot, t.saves.save_name.clone()));
         }
         "SaveLoad.DeleteSaveGame" => {
             let (slot, kind) = (n[0].unwrap_or(-1), n[1].unwrap_or(0));

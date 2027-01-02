@@ -9,19 +9,29 @@ pub const GROUPS: [u32; 10] = [
 ];
 
 /// One slider as the movie reads it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Slider {
     /// The engine's slider id (0x28 the head preset, 0x29 the hair, ...; DAOLib dev/CHARGEN.md's tables).
     pub id: u8,
     pub name: String,
     pub group: u8,
-    /// Its value as the movie reads it.
+    /// Its value as built from the preset/recipe.
     pub value: f32,
+    /// Value last written by the movie (`SetValue("GUICharGen.AppearanceSliders.<n>.Value", ...)`), or `None` if
+    /// unmodified since the slider was built.
+    pub edited: Option<f32>,
     /// Its value as the editor keeps it (+0x1F8 + 4 * id): a morph slider's target weight, else the value.
     pub stored: f32,
     pub min: f32,
     pub max: f32,
     pub integral: bool,
+}
+
+impl Slider {
+    /// Current movie-visible value: the movie's edited value when present, else the preset/built value.
+    pub fn current_value(&self) -> f32 {
+        self.edited.unwrap_or(self.value)
+    }
 }
 
 /// What the page reads: the groups' names and the sliders for the hero's race and gender.
@@ -32,11 +42,14 @@ pub struct AppearanceView {
     /// The head has a beard: the Mouth and Jaw / Cheeks groups are off (seen in the game: their `.Enabled` 0 with a
     /// beard, 1 again with none).
     pub beard: bool,
+    /// `GUICharGen.TempCharName`: character name entered in the Name scene.
+    pub temp_char_name: String,
 }
 
 /// A path below `GUICharGen`.
 pub fn get(view: &AppearanceView, rest: &[&str]) -> Option<String> {
     match rest {
+        ["TempCharName"] => Some(view.temp_char_name.clone()),
         ["AppearanceSliderGroups", n, field] => {
             let at = index(n)?;
             let name = view.groups.get(at)?;
@@ -51,7 +64,7 @@ pub fn get(view: &AppearanceView, rest: &[&str]) -> Option<String> {
             match *field {
                 "Name" => Some(s.name.clone()),
                 "Group" => Some(s.group.to_string()),
-                "Value" => Some(s.value.to_string()),
+                "Value" => Some(s.current_value().to_string()),
                 "Min" => Some(s.min.to_string()),
                 "Max" => Some(s.max.to_string()),
                 "Integral" => Some(flag(s.integral)),

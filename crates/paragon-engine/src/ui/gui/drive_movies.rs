@@ -866,11 +866,7 @@ fn drive_movies(
                 t.controller.platform_name(),
                 t.top(),
                 t.popup,
-                t.controller.examine.open
-                    || !t.controller.examine.text.is_empty()
-                    || t.written
-                        .get("GUIPopupLayer.ExamineText")
-                        .is_some_and(|s| !s.is_empty()),
+                t.controller.examine.open || !t.controller.examine.text.is_empty(),
             )
         };
         let overlay_generation = install_index.overlay_generation();

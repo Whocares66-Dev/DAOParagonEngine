@@ -10,10 +10,6 @@ use paragon_core::game_modes::chargen::sound_set_messages;
 use paragon_core::gui::tree::Tree;
 use std::sync::MutexGuard;
 
-/// The creation screen's name (`TempCharName`, +0xE8, filed by `GUICharGen`'s constructor 0x0073B460), which the movie
-/// writes before it sends `CharGenSelectName`.
-const TEMP_CHAR_NAME: &str = "GUICharGen.TempCharName";
-
 pub(super) fn select(
     select: Select,
     state: &mut CharGenState,
@@ -86,10 +82,7 @@ fn load_head_preset(
         .ecs()
         .get_resource::<crate::creature::character::HeroMorphs>()
         .is_some_and(|m| m.made_head().is_some());
-    let no_slider_writes = !tree
-        .written
-        .keys()
-        .any(|path| path.starts_with("GUICharGen.AppearanceSliders."));
+    let no_slider_writes = tree.appearance.sliders.iter().all(|s| s.edited.is_none());
     let same_head = state
         .head_made
         .as_ref()
@@ -302,14 +295,14 @@ pub(super) fn event_message(
             use paragon_core::game_modes::chargen::gui_char_gen::SelectNameStep;
 
             let creature = tokens.first().and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
-            let temp = tree.written.get(TEMP_CHAR_NAME).cloned().unwrap_or_default();
+            let temp = tree.appearance.temp_char_name.clone();
             drop(tree);
             for step in paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_select_name_message(
                 world, creature, &temp,
             ) {
                 match step {
                     SelectNameStep::WriteTempCharName(name) => {
-                        shared.lock().written.insert(TEMP_CHAR_NAME.to_owned(), name);
+                        shared.lock().appearance.temp_char_name = name;
                     }
                     SelectNameStep::DeliverNow(event) => {
                         let module = event.creator;
@@ -551,6 +544,7 @@ mod tests {
                 name: String::new(),
                 stored: value,
                 value,
+                edited: None,
                 min: -100.0,
                 max: 100.0,
                 integral: false,
@@ -562,8 +556,7 @@ mod tests {
     /// The movie's sets of the seven portrait sliders of [`portrait_page`] to `record`.
     fn move_sliders(tree: &mut Tree, record: PortraitRecord) {
         for (at, value) in record.to_list().into_iter().enumerate() {
-            tree.written
-                .insert(format!("GUICharGen.AppearanceSliders.{at}.Value"), value.to_string());
+            assert!(tree.set_attribute(&format!("GUICharGen.AppearanceSliders.{at}.Value"), &value.to_string()));
         }
     }
 
@@ -667,6 +660,7 @@ mod tests {
             name: "Sentinel".to_owned(),
             stored: 0.0,
             value: 0.0,
+            edited: None,
             min: -1.0,
             max: 1.0,
             integral: false,
@@ -693,12 +687,11 @@ mod tests {
         );
 
         // 2. If a slider write exists, LoadHeadPreset MUST rebuild sliders and clear head_made.
-        tree.written
-            .insert("GUICharGen.AppearanceSliders.0.Value".to_owned(), "0.5".to_owned());
+        assert!(tree.set_attribute("GUICharGen.AppearanceSliders.0.Value", "0.5"));
         load_head_preset(&mut state, &world, &mut tree, &install, &talks);
         assert_eq!(state.head_made, None);
         assert_eq!(state.sliders_for, Some((looks, 0.0)));
-        assert!(tree.written.is_empty());
+        assert!(tree.appearance.sliders.iter().all(|s| s.edited.is_none()));
 
         // 3. If gender changes, LoadHeadPreset MUST rebuild for the new looks.
         state.head_made = Some((looks, 0.0, Vec::new()));

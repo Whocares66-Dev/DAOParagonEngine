@@ -24,7 +24,7 @@ impl Tree {
     }
 
     /// The Character Record checkbox changes only a live creature's existing party data.
-    pub fn set_auto_level(&mut self, world: &mut crate::world::World, value: &str) {
+    pub(crate) fn set_auto_level(&mut self, world: &mut crate::world::World, value: &str) {
         let Some(id) = self.screens_creature() else { return };
         let Ok(setting @ (0 | 1)) = value.trim().parse::<i32>() else {
             return;

@@ -571,7 +571,7 @@ fn gp_inventory_sends_initial_category_filter_after_list_loads() {
         tree.controller.console_movies_available = true;
         tree.controller.active = true;
         if let Some(cat) = written_category {
-            tree.written.insert("GUIInventory.Category".into(), cat.into());
+            tree.set_attribute("GUIInventory.Category", cat);
         }
         let tree = std::sync::Arc::new(std::sync::Mutex::new(tree));
         let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));

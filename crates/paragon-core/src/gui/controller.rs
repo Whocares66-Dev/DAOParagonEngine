@@ -750,13 +750,7 @@ pub fn gp_radial_path(tree: &Tree, rest: &[&str]) -> Option<String> {
 pub fn examine_popup_path(tree: &crate::gui::tree::Tree, field: &str) -> Option<String> {
     let state = &tree.controller.examine;
     Some(match field {
-        "ExamineWindowOpen" => {
-            let generic_open = tree
-                .written
-                .get("GUIPopupLayer.ExamineText")
-                .is_some_and(|s| !s.is_empty());
-            u8::from(state.open || !state.text.is_empty() || generic_open).to_string()
-        }
+        "ExamineWindowOpen" => u8::from(state.open || !state.text.is_empty()).to_string(),
         "ExamineHeader" => state.header.clone(),
         "ExamineIcon" => state.icon.clone(),
         "ExamineText" => state.text.clone(),
@@ -770,13 +764,38 @@ pub fn examine_popup_path(tree: &crate::gui::tree::Tree, field: &str) -> Option<
     })
 }
 
+impl ExaminePopupState {
+    pub fn set(&mut self, field: &str, value: &str) -> bool {
+        match field {
+            "ExamineWindowOpen" => {
+                let s = value.trim();
+                self.open = s.eq_ignore_ascii_case("true") || s.parse::<f64>().is_ok_and(|n| n != 0.0);
+            }
+            "ExamineHeader" => value.clone_into(&mut self.header),
+            "ExamineIcon" => value.clone_into(&mut self.icon),
+            "ExamineText" => value.clone_into(&mut self.text),
+            "ExamineValue" => value.clone_into(&mut self.value),
+            "ExamineItem" => value.clone_into(&mut self.item_id),
+            "ExamineToken" => value.clone_into(&mut self.token),
+            "ExamineCompare" => value.clone_into(&mut self.compare),
+            "ExamineActionLabel" => value.clone_into(&mut self.action_label),
+            "ExamineActionState" => {
+                let mut rest = value;
+                if let Some(n) = crate::game::combat::read_int(&mut rest) {
+                    self.action_state = n;
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
 impl crate::gui::tree::Tree {
-    /// Handles `GUIPopupLayer.ClearExamine` (`DAUtils.HideExamineWindow`): clears both structured examine state
-    /// and any `GUIPopupLayer.Examine*` strings written via `SetValue`/`SetValueUnicode` so `gp_popuplayer.gfx`'s
-    /// token observers close the examine/talent-details window cleanly.
+    /// Handles `GUIPopupLayer.ClearExamine` (`DAUtils.HideExamineWindow`): resets structured examine state
+    /// so `gp_popuplayer.gfx`'s token observers close the examine/talent-details window cleanly.
     pub fn clear_examine_popup(&mut self) {
         self.controller.examine = ExaminePopupState::default();
-        self.written.retain(|k, _| !k.starts_with("GUIPopupLayer.Examine"));
     }
 
     /// Handles `GUIPopupLayer.ShowItemExamine <itemId> [<compare> [<value>]]`: opens `gp_popuplayer.gfx`'s
@@ -961,10 +980,8 @@ mod tests {
 
         // Generic examine popup opens when `ExamineText` is written and closes cleanly on `clear_examine_popup`.
         assert_eq!(tree.get("GUIPopupLayer.ExamineItem").as_deref(), Some("4294967295"));
-        tree.written
-            .insert("GUIPopupLayer.ExamineHeader".into(), "Shield Bash".into());
-        tree.written
-            .insert("GUIPopupLayer.ExamineText".into(), "Knocks target down.".into());
+        assert!(tree.set_attribute("GUIPopupLayer.ExamineHeader", "Shield Bash"));
+        assert!(tree.set_attribute("GUIPopupLayer.ExamineText", "Knocks target down."));
         assert_eq!(tree.get("GUIPopupLayer.ExamineWindowOpen").as_deref(), Some("1"));
         tree.clear_examine_popup();
         assert_eq!(tree.get("GUIPopupLayer.ExamineWindowOpen").as_deref(), Some("0"));

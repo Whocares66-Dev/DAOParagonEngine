@@ -126,11 +126,13 @@ pub(crate) fn create_hero(world: &mut World, c: &Chargen, preset: u32) -> Result
             Step::Send(message) => Some(message),
             Step::SetValue(args) => {
                 made.push(format!("SetValue {args}"));
-                tree.lock().set_value(&args)
+                tree.lock().set_value_in_world(rules::rules_mut(world), &args);
+                None
             }
             Step::SetValueUnicode(args) => {
                 made.push(format!("SetValueUnicode {args}"));
-                tree.lock().set_value_unicode(&args)
+                tree.lock().set_value_unicode_in_world(rules::rules_mut(world), &args);
+                None
             }
             Step::CloseBox => {
                 if popup_up(world) {

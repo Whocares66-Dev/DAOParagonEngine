@@ -19,16 +19,16 @@
 //!   = the action's id to the area at once (`AIMaster::DeliverNow`). The target is the area of the controlled creature
 //!   (`GetControlledCreature` 0x005D5CC0 gives the controlled creature, whose area, creature+0x254, is the delivery's
 //!   receiver, 0x006FC480); the event's creator is the controlled creature and its target is left invalid (0x006FC535).
-//! - The movie clears `NewActionSet` (after its intro) and an action's `Updated` (a rollover) by writing them; the
-//!   writes are taken back into the script world by core's `take_movie_writes`, and the view is core's `ArmyView::of`.
+//! - The movie clears `NewActionSet` (after its intro) and an action's `Updated` (a rollover) by writing them
+//!   synchronously via `SetValue`, and the view is core's `ArmyView::of`.
 
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 
-use paragon_core::gui::panels::army::{ArmyView, take_movie_writes};
+use paragon_core::gui::panels::army::ArmyView;
 
-/// The bar's data from the script world each frame: the action table read where it is not yet, the movie's writes
-/// taken back, the view for the tokens.
+/// The bar's data from the script world each frame: the action table read where it is not yet, and the view for the
+/// tokens.
 pub(crate) fn sync(
     tree: Res<SharedTree>,
     mut plots: ResMut<paragon_core::world::plots::Plots>,
@@ -39,8 +39,6 @@ pub(crate) fn sync(
         plots.actions.load_army_infos_from_gda(&data);
     }
     let mut t = tree.lock();
-    // What the movie wrote: NewActionSet once its intro has played, an action's Updated at a rollover.
-    take_movie_writes(&mut t, &mut plots.actions);
     let view = ArmyView::of(&plots.actions);
     if t.army.as_ref() != Some(&view) {
         t.army = Some(view);

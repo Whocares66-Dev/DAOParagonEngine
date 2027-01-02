@@ -3,7 +3,7 @@
 
 mod tree;
 
-pub use tree::{quest_view, story_text, take_group_writes};
+pub use tree::{quest_view, story_text};
 
 use super::openers::flag;
 use crate::gui::views::CodexGroupView;

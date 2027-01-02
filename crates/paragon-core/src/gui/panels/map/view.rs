@@ -33,7 +33,7 @@ pub struct PendingTarget {
 }
 
 /// What the map movies read of the area.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MapView {
     pub map: AreaMap,
     pub north: i32,
@@ -56,6 +56,30 @@ pub struct MapView {
     /// The mask the movie loads is the picture through the explored ground, to be shown as it is (gui.rs sets the clips
     /// so).
     pub fogged: bool,
+    /// `GUIMain.MinimapDistance` (`GUIMain::GUIMain` 0x00733320: float default 36.0).
+    pub minimap_distance: f32,
+    /// `GameModeExplore.GUITargetedPlayer` (0x00C35FF0): hovered portrait object id (-1 for none).
+    pub targeted_player: i64,
+}
+
+impl Default for MapView {
+    fn default() -> Self {
+        Self {
+            map: AreaMap::default(),
+            north: 0,
+            pivot: (0.0, 0.0),
+            minimap_batch: Built::default(),
+            map_batch: Built::default(),
+            creatures: HashMap::new(),
+            pending_target: None,
+            givers: Vec::new(),
+            destinations: Vec::new(),
+            notes: Vec::new(),
+            fogged: false,
+            minimap_distance: 36.0,
+            targeted_player: -1,
+        }
+    }
 }
 
 /// An object the map marks: what the movie reads of it (`Name`, `WorldPositionX`, `WorldPositionY`, `MapNoteVisible`).
@@ -106,7 +130,7 @@ pub struct NoteView {
 impl Tree {
     /// MiniMap.ShowMinimap and HideMinimap write 1 and 0 through SetValue. The GUI starts with the map open.
     pub fn minimap_open(&self) -> bool {
-        self.written.get("GUI.MinimapOpen").is_none_or(|value| value != "0")
+        self.gui_state.minimap_open
     }
 
     /// A path below one of the maps' roots, none for another root.
@@ -126,9 +150,10 @@ impl Tree {
             ("Area", ["ResRef"]) => Some(v.map.resref.clone()),
             // `GUIMain::GUIMain` 0x00733320: the scene's one attribute, MinimapDistance, a float whose default is 36.0
             // (0x00B1A72C).
-            ("GUIMain", ["MinimapDistance"]) => Some("36".into()),
+            ("GUIMain", ["MinimapDistance"]) => Some(v.minimap_distance.to_string()),
             ("Player", ["MapZoom"]) => Some(self.map_zoom.to_string()),
             ("Player", ["LegendVisible"]) => Some(flag(self.legend_visible)),
+            ("GameModeExplore", ["GUITargetedPlayer"]) => Some(v.targeted_player.to_string()),
             ("GameModeExplore", ["CameraPivotPositionX"]) => Some(v.pivot.0.to_string()),
             ("GameModeExplore", ["CameraPivotPositionY"]) => Some(v.pivot.1.to_string()),
             ("GameModeExplore", ["PendingTargetID"]) => Some(

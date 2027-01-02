@@ -146,10 +146,9 @@ pub(super) fn build_sliders(
             &name,
         ),
         beard: false,
+        temp_char_name: std::mem::take(&mut tree.appearance.temp_char_name),
     };
     reset_portrait_sliders(&mut tree.appearance.sliders, install);
-    tree.written
-        .retain(|path, _| !path.starts_with("GUICharGen.AppearanceSliders."));
     state.sliders_for = Some((looks, state.preset_at));
     state.head_made = None;
     state.last_head_error = None;
@@ -228,7 +227,7 @@ fn make_appearance_head_with(
         return false;
     }
     // The sliders the movie has moved, with their values.
-    let moved = |t: &Tree| paragon_core::gui::panels::appearance::moved(&t.appearance.sliders, &t.written);
+    let moved = |t: &Tree| paragon_core::gui::panels::appearance::moved(&t.appearance.sliders);
     let mut now = moved(t);
     if let Some(&(_, at)) = now.iter().find(|(id, _)| *id == 0x28) {
         // `SetHeadPreset` (0x0080AD80) gives the value as the movie sets it to `LoadHeadPreset`, which keeps it
@@ -287,15 +286,8 @@ fn make_appearance_head_with(
     // own setters ask for no other head (`CommandCreateMorph::Execute` 0x007C11D0's building byte): the head stands
     // made from the sliders as they are left.
     let rg = paragon_core::gui::panels::appearance::race_gender(race, gender);
-    let Tree {
-        appearance, written, ..
-    } = t;
-    let left = paragon_core::gui::panels::appearance::command_create_morph_execute(
-        &mut appearance.sliders,
-        written,
-        rg,
-        beard,
-    );
+    let left =
+        paragon_core::gui::panels::appearance::command_create_morph_execute(&mut t.appearance.sliders, rg, beard);
     state.head_made = Some((looks, key.1, left));
     true
 }
@@ -332,7 +324,7 @@ pub(super) fn appearance_message(
             let target_moved = if will_begin_over {
                 Vec::new()
             } else {
-                paragon_core::gui::panels::appearance::moved(&tree.appearance.sliders, &tree.written)
+                paragon_core::gui::panels::appearance::moved(&tree.appearance.sliders)
             };
             let has_head = world
                 .ecs()
@@ -381,8 +373,9 @@ pub(super) fn appearance_message(
                     AppearanceSceneStep::MakeSliders => {
                         if keep_existing {
                             if begun_over {
-                                tree.written
-                                    .retain(|path, _| !path.starts_with("GUICharGen.AppearanceSliders."));
+                                for s in &mut tree.appearance.sliders {
+                                    s.edited = None;
+                                }
                                 reset_portrait_sliders(&mut tree.appearance.sliders, install);
                             }
                         } else if begun_over || !state.seeded_head || state.sliders_for != Some((looks, target_preset))
@@ -391,17 +384,15 @@ pub(super) fn appearance_message(
                             // Not begun over, the editor and the portrait record stay as the page left them: the values
                             // the movie moved the sliders to are kept, read back as the sliders are made again, and the
                             // head is made from them again.
-                            let kept: Vec<(String, String)> = if begun_over {
+                            let kept: Vec<Option<f32>> = if begun_over {
                                 Vec::new()
                             } else {
-                                tree.written
-                                    .iter()
-                                    .filter(|(path, _)| path.starts_with("GUICharGen.AppearanceSliders."))
-                                    .map(|(p, v)| (p.clone(), v.clone()))
-                                    .collect()
+                                tree.appearance.sliders.iter().map(|s| s.edited).collect()
                             };
                             appearance_sliders(state, looks, tree, install, talks);
-                            tree.written.extend(kept);
+                            for (s, edited) in tree.appearance.sliders.iter_mut().zip(kept) {
+                                s.edited = edited;
+                            }
                         }
                     }
                 }
@@ -545,8 +536,7 @@ mod tests {
                 .iter()
                 .position(|s| s.id == slider)
                 .expect("a portrait slider");
-            tree.written
-                .insert(format!("GUICharGen.AppearanceSliders.{at}.Value"), value.to_string());
+            assert!(tree.set_attribute(&format!("GUICharGen.AppearanceSliders.{at}.Value"), &value.to_string()));
         }
         assert!(set_portrait_background(&mut world, BACKDROP));
         assert_eq!(
@@ -607,6 +597,7 @@ mod tests {
             name: "Eye Size".to_owned(),
             stored: 0.0,
             value: 0.0,
+            edited: None,
             min: -1.0,
             max: 1.0,
             integral: false,
@@ -638,8 +629,7 @@ mod tests {
 
         // 2. Move a slider while the preset data is unreadable: compose fails, keeps previous head, and does NOT
         //    record the new slider key in `head_made`.
-        tree.written
-            .insert("GUICharGen.AppearanceSliders.0.Value".to_owned(), "0.5".to_owned());
+        assert!(tree.set_attribute("GUICharGen.AppearanceSliders.0.Value", "0.5"));
         state.preset = b"not a valid mop preset".to_vec();
         make_appearance_head_with(
             &mut state,
@@ -704,6 +694,7 @@ mod tests {
             name: "Eye Size".to_owned(),
             stored: 0.0,
             value: 0.0,
+            edited: None,
             min: -1.0,
             max: 1.0,
             integral: false,
@@ -714,6 +705,7 @@ mod tests {
             name: "Zoom".to_owned(),
             stored: 0.9,
             value: 0.9,
+            edited: None,
             min: 0.0,
             max: 1.0,
             integral: false,
@@ -748,8 +740,7 @@ mod tests {
         assert_eq!(morphs.hero_morph_bytes(), b"saved");
         world.ecs_mut().insert_resource(morphs);
         // Record a stray slider write before BeginOver to verify BeginOver still clears it.
-        tree.written
-            .insert("GUICharGen.AppearanceSliders.1.Value".to_owned(), "0.8".to_owned());
+        assert!(tree.set_attribute("GUICharGen.AppearanceSliders.1.Value", "0.8"));
 
         // 1. No-op `CharGenStartAppearanceScene 1 0` (Next into Appearance with identical preset 0):
         //    preserves `made_head` without recomposing, clears `morph_name`, clears embedded morph, clears slider
@@ -774,12 +765,7 @@ mod tests {
             "ClearPlayerCharMorph must still run on the fast path"
         );
         assert_eq!(world.creature(hero).unwrap().morph_name, "");
-        assert!(
-            !tree
-                .written
-                .keys()
-                .any(|p| p.starts_with("GUICharGen.AppearanceSliders."))
-        );
+        assert!(tree.appearance.sliders.iter().all(|s| s.edited.is_none()));
         let default_zoom = crate::ui::portrait::paper_default(&install)
             .slider_value(0x35)
             .expect("portrait zoom default");
@@ -861,6 +847,7 @@ mod tests {
             name: "Sentinel".to_owned(),
             stored: 0.0,
             value: 0.0,
+            edited: None,
             min: -1.0,
             max: 1.0,
             integral: false,

@@ -113,7 +113,7 @@ impl Tree {
         self.full_screens.close(Screen::FadeToBlackLoading);
         self.handle_message_dialog_box_closed_message(world);
         world.interface_mut().popup_pending = None;
-        crate::gui::panels::popup::reset_popup_layer(&mut self.written);
+        crate::gui::panels::popup::reset_popup_layer(&mut self.popup_layer);
         let popup_movie = Screen::PopupLayer.movie();
         self.invokes.retain(|call| call.movie != popup_movie);
         self.invokes.push(crate::gui::tree::Invoke::new(
@@ -123,6 +123,7 @@ impl Tree {
         ));
         self.saves.gui_save_load_close();
         self.container = None;
+        self.container_hidden = false;
         self.picker = None;
     }
 }

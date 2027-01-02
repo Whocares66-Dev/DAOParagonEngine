@@ -139,47 +139,5 @@ impl Tree {
     }
 }
 
-/// The movie's writes of a quest group's two Expanded flags (`Journal.PlotGroups.<n>.ExpandedInCurrentQuests` and
-/// `.ExpandedInCompletedQuests`, written as the player opens or closes the group in either list) kept on the journal's
-/// n-th group, whose attributes they are (a save writes them, `Journal::WriteToSave` 0x006ED770), and on the screen's
-/// view of it at once: "true" or "1" is open, any other text closed. Each write is taken out of the tree; one past the
-/// journal's groups is left. True where a group took one.
-pub fn take_group_writes(tree: &mut Tree, journal: &mut Journal) -> bool {
-    if tree.written.is_empty() || journal.groups.is_empty() {
-        return false;
-    }
-    let before = tree.written.len();
-    tree.written.retain(|path, value| {
-        let Some((n, member)) = group_write_path(path) else {
-            return true;
-        };
-        let Some(group) = journal.groups.get_mut(n) else {
-            return true;
-        };
-        let open = matches!(value.as_str(), "true" | "1");
-        let view = tree.journal.groups.get_mut(n);
-        let (kept, shown) = match member {
-            "ExpandedInCurrentQuests" => (&mut group.open_in_current, view.map(|v| &mut v.expanded_in_current)),
-            "ExpandedInCompletedQuests" => (&mut group.open_in_completed, view.map(|v| &mut v.expanded_in_completed)),
-            _ => return true,
-        };
-        *kept = open;
-        if let Some(shown) = shown {
-            *shown = open;
-        }
-        false
-    });
-    tree.written.len() != before
-}
-
-fn group_write_path(path: &str) -> Option<(usize, &str)> {
-    let (n, member) = path.strip_prefix("Journal.PlotGroups.")?.split_once('.')?;
-    // The movie's indexed attribute has an unsigned decimal index with no leading zeroes.
-    match n.as_bytes() {
-        [b'0'] | [b'1'..=b'9', ..] => Some((index(n)?, member)),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests;

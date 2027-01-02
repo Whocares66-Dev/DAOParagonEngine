@@ -27,13 +27,12 @@
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::full_screen::Screen;
-use paragon_core::gui::panels::fademap::{FadeMapView, take_last_states};
+use paragon_core::gui::panels::fademap::FadeMapView;
 
-/// The Fade map's pins while its scene is up (OpenFadeMap's message opens it, core's panels/openers.rs): what the movie
-/// wrote kept on the pins, and the view read again from the world map.
+/// The Fade map's pins while its scene is up (OpenFadeMap's message opens it, core's panels/openers.rs).
 pub(crate) fn refresh(
     tree: Res<SharedTree>,
-    mut world_map: ResMut<paragon_core::world::worldmap::WorldMap>,
+    world_map: Res<paragon_core::world::worldmap::WorldMap>,
     talks: Res<crate::conversation::dialogue::talks::Talks>,
 ) {
     let mut t = tree.lock();
@@ -41,8 +40,6 @@ pub(crate) fn refresh(
         t.fademap = None;
         return;
     }
-    // What the movie wrote: each pin's LastState, kept on the pin.
-    take_last_states(&mut t, &mut world_map);
     let view = FadeMapView::of(&world_map, &|id| talks.string(id).unwrap_or_default());
     if t.fademap.as_ref() != Some(&view) {
         t.fademap = Some(view);

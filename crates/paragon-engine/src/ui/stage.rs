@@ -532,10 +532,7 @@ fn tell_tree(
     names: Res<crate::ui::portrait::PortraitNames>,
     install: Res<crate::world::level::Install>,
     mut tint: Local<Option<i32>>,
-    mut slider_path: Local<String>,
 ) {
-    use std::fmt::Write;
-
     let mut tree = tree.lock();
     tree.paperdoll.camera_mode = i32::from(stage.preset);
     let portrait = names.0.get(&crate::ui::portrait::PAPERDOLL);
@@ -545,24 +542,13 @@ fn tell_tree(
     // The backdrop's frame is the paper creature's PortraitTint, which the Background slider (0x38) writes
     // (SetPortraitBackground 0x007FF450, read back by 0x007FE9A0).
     let own = *tint.get_or_insert_with(|| crate::ui::portrait::tint_of(&install.0, "paperdoll"));
-    let background = if tree.written.is_empty() {
-        None
-    } else {
-        tree.appearance
-            .sliders
-            .iter()
-            .enumerate()
-            .rev()
-            .find_map(|(at, slider)| {
-                if slider.id != 0x38 {
-                    return None;
-                }
-                slider_path.clear();
-                write!(*slider_path, "GUICharGen.AppearanceSliders.{at}.Value").expect("writing a string");
-                let value: f32 = tree.written.get(slider_path.as_str())?.parse().ok()?;
-                ((value - slider.value).abs() > 1e-4).then_some(value)
-            })
-    };
+    let background = tree.appearance.sliders.iter().rev().find_map(|slider| {
+        if slider.id != 0x38 {
+            return None;
+        }
+        let value = slider.edited?;
+        ((value - slider.value).abs() > 1e-4).then_some(value)
+    });
     tree.paperdoll.tint = paragon_core::gui::portrait::member_tint(background, || own);
 }
 

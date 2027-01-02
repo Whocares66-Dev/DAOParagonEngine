@@ -1,5 +1,4 @@
 use super::BUTTONS;
-use std::collections::HashMap;
 
 /// What an accepted box writes to the layer's `Filter` (+0x130): 1, whatever the box (`PUSH EBX` with BL 1,
 /// 0x00606C2A).
@@ -7,21 +6,20 @@ const POPUP_FILTER: &str = "1";
 
 /// ShowPopup's fill of the layer for the box it takes: `SetPopupData` (0x00606C16), then `Filter` set
 /// to 1 (`POPUP_FILTER`, 0x00606C2B).
-pub fn show_popup_layer(written: &mut HashMap<String, String>, data: &PopupData) {
-    write_popup_layer(written, Some(data), POPUP_FILTER);
+pub fn show_popup_layer(layer: &mut PopupLayer, data: &PopupData) {
+    write_popup_layer(layer, Some(data), POPUP_FILTER);
 }
 
-/// Reset all `GUIPopupLayer.*` written attributes to their `ResetPopup` (0x00708C70) defaults so stale
+/// Reset all `GUIPopupLayer.*` attributes to their `ResetPopup` (0x00708C70) defaults so stale
 /// dialog state never leaks across screen teardown, save loads, or campaign switches.
-pub fn reset_popup_layer(written: &mut HashMap<String, String>) {
-    write_popup_layer(written, None, "0");
+pub fn reset_popup_layer(layer: &mut PopupLayer) {
+    write_popup_layer(layer, None, "0");
 }
 
 macro_rules! layer_attributes {
     ($(($name:literal, $value:literal)),+ $(,)?) => {
         /// The attributes `ResetPopup` (0x00708C70) sets, each with the value it gives.
         pub const ATTRIBUTES: [(&str, &str); 23] = [$(($name, $value)),+];
-        const KEYS: [&str; ATTRIBUTES.len()] = [$(concat!("GUIPopupLayer.", $name)),+];
     };
 }
 
@@ -53,6 +51,47 @@ layer_attributes!(
     ("ItemStack", "4294967295"),
 );
 
+/// Typed storage for `GUIPopupLayer`'s 23 dialog/split attributes (`GUI::GUIPopupLayer` 0x00709C30).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PopupLayer {
+    values: [String; ATTRIBUTES.len()],
+}
+
+impl Default for PopupLayer {
+    fn default() -> Self {
+        Self {
+            values: ATTRIBUTES.map(|(_, default)| default.to_owned()),
+        }
+    }
+}
+
+impl PopupLayer {
+    pub fn get(&self, name: &str) -> Option<String> {
+        let idx = ATTRIBUTES.iter().position(|(n, _)| *n == name)?;
+        Some(self.values[idx].clone())
+    }
+
+    pub fn set(&mut self, name: &str, value: &str) -> bool {
+        let Some(idx) = ATTRIBUTES.iter().position(|(n, _)| *n == name) else {
+            return false;
+        };
+        value.clone_into(&mut self.values[idx]);
+        true
+    }
+
+    pub fn input_text(&self) -> &str {
+        &self.values[3]
+    }
+
+    pub fn set_input_text(&mut self, value: &str) {
+        value.clone_into(&mut self.values[3]);
+    }
+
+    pub fn item_stack(&self) -> &str {
+        &self.values[22]
+    }
+}
+
 /// What a box fills the layer with (`PopupData`, its texts resolved): the message (+0x0), the buttons' labels (+0x28
 /// on, 0x28 apart) and callbacks (+0xC8 on, 0x1C apart), whether it has an input field (+0x138) and the field's text
 /// (+0x13C).
@@ -68,11 +107,11 @@ pub struct PopupData {
 /// `GUI::GUIPopupLayer::SetPopupData` (0x00709280): `NumButtons` counts labels before the first empty one. The
 /// message, all four labels and callbacks (past the count too), and both input fields come from the box. The
 /// remaining attributes use their `ResetPopup` defaults, with `ShowPopup` overriding `Filter`.
-fn write_popup_layer(written: &mut HashMap<String, String>, data: Option<&PopupData>, filter: &str) {
+fn write_popup_layer(layer: &mut PopupLayer, data: Option<&PopupData>, filter: &str) {
     let buttons = data.map_or(0, |data| {
         data.labels.iter().take_while(|label| !label.is_empty()).count()
     });
-    for ((name, default), key) in ATTRIBUTES.into_iter().zip(KEYS) {
+    for ((name, default), slot) in ATTRIBUTES.into_iter().zip(&mut layer.values) {
         let value = match (name, data) {
             ("Filter", _) => filter,
             ("NumButtons", Some(_)) => ["0", "1", "2", "3", "4"][buttons],
@@ -89,13 +128,9 @@ fn write_popup_layer(written: &mut HashMap<String, String>, data: Option<&PopupD
             ("Callback3", Some(data)) => &data.callbacks[3],
             _ => default,
         };
-        if let Some(current) = written.get_mut(key) {
-            if current != value {
-                current.clear();
-                current.push_str(value);
-            }
-        } else {
-            written.insert(key.to_owned(), value.to_owned());
+        if slot != value {
+            slot.clear();
+            slot.push_str(value);
         }
     }
 }

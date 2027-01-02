@@ -8,6 +8,7 @@ fn close_clears_only_the_back_and_contents() {
             let mut book = BookBack {
                 show_contents,
                 show_black,
+                disable_triggers: false,
                 front_up,
                 back_up: true,
             };
@@ -67,6 +68,7 @@ fn show_book_front_only_affects_the_front_and_skips_travel() {
                 let before = BookBack {
                     show_contents,
                     show_black,
+                    disable_triggers: false,
                     front_up,
                     back_up,
                 };
@@ -93,6 +95,7 @@ fn hide_book_front_leaves_the_back_and_its_attributes() {
             let before = BookBack {
                 show_contents,
                 show_black,
+                disable_triggers: false,
                 front_up,
                 back_up,
             };
@@ -130,6 +133,7 @@ fn hide_book_back_closes_only_a_shown_unheld_back() {
             let before = BookBack {
                 show_contents,
                 show_black,
+                disable_triggers: false,
                 front_up,
                 back_up,
             };

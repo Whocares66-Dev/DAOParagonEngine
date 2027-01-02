@@ -29,13 +29,12 @@ const NUMBERS: [&str; 8] = [
 ];
 
 /// A layer an earlier box filled: every attribute written with something.
-fn filled() -> HashMap<String, String> {
-    TEXTS
-        .iter()
-        .chain(NUMBERS.iter())
-        .chain(["ItemStack"].iter())
-        .map(|n| (format!("GUIPopupLayer.{n}"), "5".to_owned()))
-        .collect()
+fn filled() -> PopupLayer {
+    let mut layer = PopupLayer::default();
+    for name in TEXTS.iter().chain(NUMBERS.iter()).chain(["ItemStack"].iter()) {
+        assert!(layer.set(name, "5"), "{name}");
+    }
+    layer
 }
 
 /// `ResetPopup` 0x00708C70: every text attribute is emptied whatever the earlier box left (0x00708C97 on), every
@@ -43,22 +42,16 @@ fn filled() -> HashMap<String, String> {
 /// unsigned id (0x0070904C); the layer's 23 attributes and no others are written, nothing else made or touched.
 #[test]
 fn the_reset_writes_the_layers_attributes_to_their_first_values() {
-    let mut written = filled();
-    write_popup_layer(&mut written, None, "0");
+    let mut layer = filled();
+    write_popup_layer(&mut layer, None, "0");
     for name in TEXTS {
-        assert_eq!(written[&format!("GUIPopupLayer.{name}")], "", "{name}");
+        assert_eq!(get(&layer, name), "", "{name}");
     }
     for name in NUMBERS {
-        assert_eq!(written[&format!("GUIPopupLayer.{name}")], "0", "{name}");
+        assert_eq!(get(&layer, name), "0", "{name}");
     }
-    assert_eq!(written["GUIPopupLayer.ItemStack"], u32::MAX.to_string());
-
-    let mut written = HashMap::new();
-    written.insert("GUI.Other".to_owned(), "1".to_owned());
-    write_popup_layer(&mut written, None, "0");
-    assert_eq!(written.len(), 24);
-    assert_eq!(written["GUI.Other"], "1");
-    assert!(!written.contains_key("GUIPopupLayer.NoSuch"));
+    assert_eq!(get(&layer, "ItemStack"), u32::MAX.to_string());
+    assert_eq!(layer.get("NoSuch"), None);
 }
 
 /// The layer's constructor (0x00709C30; the texts 0x00709CDD-0x00709FA6, the numbers 0x00709D06-0x00709FDC,
@@ -90,8 +83,8 @@ fn boxed(labels: [&str; BUTTONS]) -> PopupData {
     }
 }
 
-fn get<'a>(written: &'a HashMap<String, String>, name: &str) -> &'a str {
-    &written[&format!("GUIPopupLayer.{name}")]
+fn get(layer: &PopupLayer, name: &str) -> String {
+    layer.get(name).unwrap_or_else(|| panic!("missing {name}"))
 }
 
 /// `SetPopupData` 0x00709280 resets first (0x00709286), so what the box does not set is back to its reset value;
@@ -140,7 +133,7 @@ fn set_popup_data_0x00709280_resets_then_writes_the_box() {
         }
     }
 
-    let mut written = HashMap::new();
+    let mut written = PopupLayer::default();
     let mut data = boxed(["Yes", "", "", ""]);
     data.input = true;
     data.input_text = "Alistair".into();
@@ -200,12 +193,9 @@ fn show_popup_0x00663810_a_row_with_two_labels_gives_the_layer_two_buttons() {
         callbacks,
         ..PopupData::default()
     };
-    let mut written = HashMap::new();
-    write_popup_layer(&mut written, Some(&data), "0");
-    assert_eq!(written["GUIPopupLayer.NumButtons"], "2");
-    assert_eq!(written["GUIPopupLayer.Label1"], "No");
-    assert_eq!(
-        written["GUIPopupLayer.Callback3"],
-        "GUIPopupLayer.ScriptDialogResult 1 4 5"
-    );
+    let mut layer = PopupLayer::default();
+    write_popup_layer(&mut layer, Some(&data), "0");
+    assert_eq!(get(&layer, "NumButtons"), "2");
+    assert_eq!(get(&layer, "Label1"), "No");
+    assert_eq!(get(&layer, "Callback3"), "GUIPopupLayer.ScriptDialogResult 1 4 5");
 }

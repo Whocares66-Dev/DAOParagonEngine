@@ -139,12 +139,13 @@ pub struct Offer {
 }
 
 impl Offer {
-    fn get(&self, unique_id: i32, member: &str) -> Option<String> {
+    fn get(&self, unique_id: i32, details_viewed: bool, member: &str) -> Option<String> {
         use super::openers::flag;
         let text = match member {
             "UniqueId" => return Some(unique_id.to_string()),
             "DirtyFlags" => return Some(NEW_CONTENT_DIRTY_FLAGS.to_string()),
-            "DetailsViewed" | "Languages" => "0",
+            "DetailsViewed" => return Some(flag(details_viewed)),
+            "Languages" => "0",
             "BioWareContent" => return Some(flag(self.bioware)),
             "MeetsRequirements" => return Some(flag(self.meets_requirements)),
             "GameVersion" => &self.game_version,
@@ -202,7 +203,7 @@ pub struct ContentManager {
     /// Entries served via `PRCInstalledContentList` while the `Paragon Mods` tab is active.
     pub paragon_mods: Vec<InstalledContent>,
     active_tab: ContentTab,
-    offers: Vec<(i32, Offer)>,
+    offers: Vec<(i32, Offer, bool)>,
     /// `PRCContent::s_nextId`: the next content's `UniqueId`, a static the exe starts at 0.
     next_id: i32,
     /// Separate ID sequence for `paragon_mods` starting at [`PARAGON_MOD_UNIQUE_ID_BASE`].
@@ -316,11 +317,11 @@ impl ContentManager {
                 installed.peek().is_none()
                     || installed.any(|record| record.requires_authorization && !record.authorized)
             });
-            let existing = self.offers.iter().position(|(_, row)| row.id == offer.id);
+            let existing = self.offers.iter().position(|(_, row, _)| row.id == offer.id);
             match (eligible, existing) {
                 (true, None) => {
                     let id = self.allocate_id();
-                    self.offers.push((id, offer.clone()));
+                    self.offers.push((id, offer.clone(), false));
                     changed = true;
                 }
                 (false, Some(index)) => {
@@ -332,7 +333,7 @@ impl ContentManager {
         }
         let listed = self.offers.len();
         self.offers
-            .retain(|(_, row)| items.iter().any(|offer| row.id == offer.id));
+            .retain(|(_, row, _)| items.iter().any(|offer| row.id == offer.id));
         if changed || self.offers.len() != listed {
             self.dirty_offer_count += 1;
         }
@@ -482,8 +483,8 @@ impl ContentManager {
                 .to_owned(),
             ),
             ["PRCOffersList", n, member] => {
-                let (id, offer) = self.offers.get(index(n)?)?;
-                offer.get(*id, member)
+                let (id, offer, viewed) = self.offers.get(index(n)?)?;
+                offer.get(*id, *viewed, member)
             }
             ["WalletBalance"] => Some(self.wallet_balance.to_string()),
             ["PurchasePrice"] => Some(self.purchase_price.to_string()),
@@ -501,6 +502,40 @@ impl ContentManager {
             ["JournalEnabledListVisible"] => Some(flag(self.journal_enabled_list_visible)),
             _ => None,
         }
+    }
+
+    /// A movie's `SetValue` on a writable `ContentManager.*` member.
+    pub fn set(&mut self, rest: &[&str], value: &str) -> bool {
+        use super::openers::index;
+        let parse_bool = |v: &str| {
+            let s = v.trim();
+            s.eq_ignore_ascii_case("true") || s.parse::<f64>().is_ok_and(|n| n != 0.0)
+        };
+        match rest {
+            ["JournalOfferListVisible"] => self.journal_offer_list_visible = parse_bool(value),
+            ["JournalProgressListVisible"] => self.journal_progress_list_visible = parse_bool(value),
+            ["JournalEnabledListVisible"] => self.journal_enabled_list_visible = parse_bool(value),
+            ["PRCInstalledContentList", n, "DetailsViewed"] => {
+                let Some(idx) = index(n) else { return false };
+                let list = match self.active_tab {
+                    ContentTab::Installed => &mut self.installed,
+                    ContentTab::ParagonMods => &mut self.paragon_mods,
+                };
+                let Some(entry) = list.get_mut(idx) else {
+                    return false;
+                };
+                entry.details_viewed = parse_bool(value);
+            }
+            ["PRCOffersList", n, "DetailsViewed"] => {
+                let Some(idx) = index(n) else { return false };
+                let Some((_, _, viewed)) = self.offers.get_mut(idx) else {
+                    return false;
+                };
+                *viewed = parse_bool(value);
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// How many members a list below `ContentManager` has (`GetNumMembers`).

@@ -191,12 +191,7 @@ fn publish_input(
     {
         screen.closed = true;
     }
-    pointer_over.targeted_player = tree
-        .lock()
-        .written
-        .get("GameModeExplore.GUITargetedPlayer")
-        .and_then(|v| v.trim().parse::<i64>().ok())
-        .and_then(paragon_core::gui::system::targeted_player);
+    pointer_over.targeted_player = paragon_core::gui::system::targeted_player(tree.lock().mapview.targeted_player);
 }
 
 fn callback_target_indexed<'a>(movies: &'a mut Movies, name: &str) -> Option<(usize, &'a mut Gui)> {

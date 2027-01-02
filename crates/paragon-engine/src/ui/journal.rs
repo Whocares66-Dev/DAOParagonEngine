@@ -22,7 +22,6 @@ use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::full_screen::Screen;
-use paragon_core::gui::panels::journal::take_group_writes;
 use paragon_core::gui::tree::{CodexGroupView, CodexView, GroupView, QuestView};
 use paragon_core::world::plots::journal::{Journal, JournalEntry};
 
@@ -44,7 +43,7 @@ pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
 /// Only the Journal needs the full view, refreshed twice a second while open.
 pub fn journal_view(
     tree: Res<SharedTree>,
-    mut plots: ResMut<paragon_core::world::plots::Plots>,
+    plots: Res<paragon_core::world::plots::Plots>,
     talks: Res<Talks>,
     time: Res<Time<Real>>,
     mut next: Local<f32>,
@@ -59,8 +58,6 @@ pub fn journal_view(
         }
         return;
     }
-    // What the movie wrote of the groups (core's `take_group_writes`).
-    take_group_writes(&mut t, &mut plots.journal);
     drop(t);
     if time.elapsed_secs() < *next {
         return;

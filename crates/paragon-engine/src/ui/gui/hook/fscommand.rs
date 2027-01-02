@@ -286,22 +286,6 @@ impl Hook {
                     let (path, value) = paragon_core::gui::system::gui_fs_command_set_value(args);
                     (path.to_owned(), value.to_owned())
                 };
-                // Creature attributes belong to the lent world. Even without a current
-                // creature, never cache them under a path shared by every selection.
-                if path == "GUI.SelectedChar.Stats.AutoLevelUp" {
-                    self.lend
-                        .with(|lent| self.tree.lock().set_auto_level(&mut lent.world, &value));
-                    return None;
-                }
-                if let Some(rest) = path
-                    .strip_prefix(paragon_core::ai::tactics::screen::TOKEN)
-                    .and_then(|tail| tail.strip_prefix('.'))
-                {
-                    self.lend.with(|lent| {
-                        crate::ui::tactics::set_value(&mut self.tree.lock(), &mut lent.world, rest, &value);
-                    });
-                    return None;
-                }
                 let value = if matches!(path.as_str(), "GUITooltips.TooltipText" | "GUI.TooltipText")
                     && (value.contains("tooltip_linebreak") || value.contains("<paragon-total "))
                 {
@@ -313,7 +297,10 @@ impl Hook {
                         || value.contains("daogp_abilities_IB2")
                         || value.contains("tooltip_linebreak"))
                 {
-                    let existing_hdr = self.tree.lock().written.get("GUIPopupLayer.ExamineHeader").cloned();
+                    let existing_hdr = {
+                        let t = self.tree.lock();
+                        (!t.controller.examine.header.is_empty()).then(|| t.controller.examine.header.clone())
+                    };
                     let (new_hdr, cleaned_text) =
                         paragon_core::gui::detailed_stats::finalize_console_examine(existing_hdr.as_deref(), &value);
                     if let Some(hdr) = new_hdr
@@ -325,9 +312,19 @@ impl Hook {
                 } else {
                     value
                 };
-                let message = self.tree.lock().set_attribute(&path, &value);
-                if let Some(message) = message {
-                    self.messages.lock().unwrap().push(message);
+                let known = self
+                    .lend
+                    .with(|lent| {
+                        self.tree
+                            .lock()
+                            .set_attribute_in_world(Some(&mut lent.world), &path, &value)
+                    })
+                    .unwrap_or_else(|| self.tree.lock().set_attribute_in_world(None, &path, &value));
+                if !known {
+                    let mut tree = self.tree.lock();
+                    if tree.missing.insert(format!("SetValue:{path}")) {
+                        warn!("gui {}: {name} ignored unknown attribute {path:?}", self.movie);
+                    }
                 }
                 None
             }

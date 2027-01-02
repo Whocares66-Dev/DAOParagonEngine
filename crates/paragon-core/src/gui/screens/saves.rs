@@ -58,7 +58,7 @@ impl Tree {
     /// the CALL at 0x006D1E23: the mode 0 and the saves cleared). A kind other than 0 also empties the description
     /// before the save (0x006D1DEC), which is why only a manual save is begun with one.
     pub fn save_game_begun(&mut self) {
-        self.written.insert(Self::SAVE_NAME.to_owned(), String::new());
+        self.saves.save_name.clear();
         self.saves.set_mode(crate::gui::panels::saves::MODE_NONE, None, |_| {});
     }
 }

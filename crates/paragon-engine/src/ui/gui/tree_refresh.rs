@@ -266,7 +266,7 @@ pub(super) fn refresh_tree(
     // PARAGON_GUI_TEXT=<text, with \r and \n written out>: the fixed tooltip's text, for looking at how a movie draws
     // one.
     if let Some(text) = &gui.text {
-        tree.written.insert("GUI.TooltipText".into(), text.clone());
+        tree.gui_state.tooltip_text.clone_from(text);
     }
 
     let module_name = w.get(w.module()).map(|_| w.module_lists().module_name.as_str());

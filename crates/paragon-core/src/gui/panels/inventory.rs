@@ -13,9 +13,6 @@ use super::item_list::item_entry;
 use super::openers::flag;
 use crate::gui::tree::Tree;
 
-/// The switch that shows the container's page (+0x22C), which the movie writes 0 as it closes (Container.as:88).
-pub(crate) const SHOW_CONTAINER: &str = "GUIInventory.ShowContainer";
-
 impl Tree {
     /// inventory.gfx's TakeAllItems reads the capacity and repository count immediately after
     /// AcquireAllItems to decide whether to close. The regular refresh already counted the slots.
@@ -36,7 +33,7 @@ impl Tree {
     pub(crate) fn inventory_path(&self, rest: &[&str]) -> Option<String> {
         let container = self.container.as_ref();
         match rest {
-            ["ShowContainer"] => Some(flag(container.is_some())),
+            ["ShowContainer"] => Some(flag(container.is_some() && !self.container_hidden)),
             ["Category"] => Some(self.category.to_string()),
             ["ContainerHasPlotItems"] => Some(flag(container.is_some_and(|c| c.has_plot_items))),
             ["CanAddItemsToContainer"] => Some(flag(container.is_some_and(|c| c.can_add))),

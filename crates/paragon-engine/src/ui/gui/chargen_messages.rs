@@ -145,7 +145,7 @@ impl CharGenState {
         } else {
             &self.preset
         };
-        let moved = core_appearance::moved(&tree.appearance.sliders, &tree.written);
+        let moved = core_appearance::moved(&tree.appearance.sliders);
         let head = crate::ui::appearance::HeadOf {
             config,
             race,
@@ -271,7 +271,9 @@ pub(super) fn chargen_message(
         // (`FinishFullScreenGUIForMode` 0x0060B200, the CALL at 0x0060B2E3): the hero's folder is the save writer's,
         // made as it first saves (savewrite.rs), so it stands made here. Then every full-screen screen is popped:
         // creation's own, which is the front end here and not on the tree's stack, is told below.
-        "GUI.HideFullScreenGUI" if tree.front_end == 1 => {
+        "GUI.HideFullScreenGUI" | "GUI.HideFullScreenGUIMessage" | "HideFullScreenGUI" | "HideFullScreenGUIMessage"
+            if tree.front_end == 1 =>
+        {
             sound_set_messages::release_paper_voice(world, &mut state.paper_voice);
             tree.handle_message_hide_full_screen_gui_message(world, true);
             tree.invokes
@@ -302,9 +304,18 @@ pub(super) fn chargen_message(
             return handled;
         }
         // Creation's exit to the start menu: the game made again from the start (gui_saves::run_jobs).
-        "GameModeController.ExitToStartMenu" | "GameModeController.ExitToStartMenuMessage" => {
+        "GameModeController.ExitToStartMenu"
+        | "GameModeController.ExitToStartMenuMessage"
+        | "GameModeController.ShutDownToStartMenuMessage" => {
             sound_set_messages::release_paper_voice(world, &mut state.paper_voice);
             tree.to_start_menu = true;
+        }
+
+        // `GUICharGen::HandleMessage_CharGenUpdateBeardMessage` (0x00737050): hides/enables Mouth and Jaw/Cheeks
+        // slider groups (indices 5 and 6) whenever the Beard slider exceeds `1e-6`.
+        "GUICharGen.CharGenUpdateBeard" | "GUICharGen.CharGenUpdateBeardMessage" => {
+            let moved = paragon_core::gui::panels::appearance::moved(&tree.appearance.sliders);
+            tree.appearance.beard = paragon_core::gui::panels::appearance::bearded(&tree.appearance.sliders, &moved);
         }
 
         "GUICharGen.ImportHero"

@@ -1,10 +1,5 @@
 //! Slider construction, recipe read-back, and changes written by the movie.
 
-use std::{
-    collections::HashMap,
-    io::{Cursor, Write},
-};
-
 use super::super::openers::index;
 use super::presets::{FACIAL_HAIR_WEIGHTS, Lists, PresetHead, material_vectors};
 use super::targets::{get_nose_shape_count, read_back, shown, weight};
@@ -61,6 +56,7 @@ pub fn sliders(
             name: if label == 0 { String::new() } else { name(label) },
             group,
             value: 0.0,
+            edited: None,
             stored: 0.0,
             min,
             max,
@@ -306,23 +302,9 @@ fn first_value(lists: &Lists, id: u8, preset: Option<&PresetHead>, tattoos: &[Ta
     }
 }
 
-const SLIDER_PATH_PREFIX: &str = "GUICharGen.AppearanceSliders.";
-const SLIDER_PATH_SUFFIX: &str = ".Value";
-const SLIDER_PATH_CAPACITY: usize =
-    SLIDER_PATH_PREFIX.len() + usize::MAX.ilog10() as usize + 1 + SLIDER_PATH_SUFFIX.len();
-
-/// The canonical key fits on the stack for every slider index.
-fn write_slider_value_path(at: usize, buffer: &mut [u8; SLIDER_PATH_CAPACITY]) -> &str {
-    let mut path = Cursor::new(buffer.as_mut_slice());
-    write!(path, "{SLIDER_PATH_PREFIX}{at}{SLIDER_PATH_SUFFIX}").expect("slider path fits");
-    let len = path.position() as usize;
-    std::str::from_utf8(&path.into_inner()[..len]).expect("slider path is ASCII")
-}
-
-/// Tree path of appearance slider `at`'s written value: where the movie writes a slider it moves
-/// (AppearanceSoundSetScene.as `MakeSliderChangedFunc`, `SetValue <attribute>.Value`).
+/// Tree path of appearance slider `at`'s value (`GUICharGen.AppearanceSliders.<at>.Value`).
 pub fn slider_value_path(at: usize) -> String {
-    write_slider_value_path(at, &mut [0; SLIDER_PATH_CAPACITY]).to_owned()
+    format!("GUICharGen.AppearanceSliders.{at}.Value")
 }
 
 fn zero_beard_slider(slider: &mut Slider, rg: u8) -> bool {
@@ -331,24 +313,17 @@ fn zero_beard_slider(slider: &mut Slider, rg: u8) -> bool {
     }
     slider.stored = weight(rg, slider.id, 0.0);
     slider.value = 0.0;
+    slider.edited = None;
     true
 }
 
-/// The sliders the movie has moved, with their values: those whose written value
+/// The sliders the movie has moved, with their values: those whose edited value
 /// (`GUICharGen.AppearanceSliders.<n>.Value`) differs from the one they were built with.
-pub fn moved(sliders: &[Slider], written: &HashMap<String, String>) -> Vec<(u8, f32)> {
-    if written.is_empty() {
-        return Vec::new();
-    }
-    let mut path = [0; SLIDER_PATH_CAPACITY];
+pub fn moved(sliders: &[Slider]) -> Vec<(u8, f32)> {
     sliders
         .iter()
-        .enumerate()
-        .filter_map(|(at, s)| {
-            let v = written
-                .get(write_slider_value_path(at, &mut path))?
-                .parse::<f32>()
-                .ok()?;
+        .filter_map(|s| {
+            let v = s.edited?;
             ((v - s.value).abs() > 1e-4).then_some((s.id, v))
         })
         .collect()
@@ -368,21 +343,13 @@ pub fn moved(sliders: &[Slider], written: &HashMap<String, String>) -> Vec<(u8, 
 /// request is done (0x007C1218 to 0x007C1243), and the dropping of a command whose figure (+0x14 against the
 /// paperdoll's +0x58) or generation (+0x8 against +0x2F0) is no longer the paperdoll's (0x007C11FA to 0x007C1374): with
 /// no queue no command outlives the state it was made for.
-pub fn command_create_morph_execute(
-    sliders: &mut [Slider],
-    written: &mut HashMap<String, String>,
-    rg: u8,
-    beard: bool,
-) -> Vec<(u8, f32)> {
+pub fn command_create_morph_execute(sliders: &mut [Slider], rg: u8, beard: bool) -> Vec<(u8, f32)> {
     if beard {
-        let mut path = [0; SLIDER_PATH_CAPACITY];
-        for (at, s) in sliders.iter_mut().enumerate() {
-            if zero_beard_slider(s, rg) {
-                written.remove(write_slider_value_path(at, &mut path));
-            }
+        for s in sliders.iter_mut() {
+            zero_beard_slider(s, rg);
         }
     }
-    moved(sliders, written)
+    moved(sliders)
 }
 
 /// The value the Beard slider must exceed to be a beard (`CharGenUpdateBeardMessage` 0x00737050 at 0x0073709C: the

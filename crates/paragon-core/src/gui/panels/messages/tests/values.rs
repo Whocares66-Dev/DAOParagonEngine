@@ -376,7 +376,7 @@ fn show_item_examine_round_trips_an_empty_or_spaced_token() {
             let mut tree = Tree::default();
             let args = text.strip_prefix(name).unwrap();
             crate::gui::panels::examine::show(&mut tree, args);
-            let read = |member: &str| tree.written.get(&format!("GUIItemExamine.{member}")).cloned();
+            let read = |member: &str| tree.get(&format!("GUIItemExamine.{member}"));
             assert_eq!(read("ItemToken").as_deref(), Some(token), "{text:?}");
             assert_eq!(read("RightSide").as_deref(), Some("1"), "{text:?}");
             assert_eq!(read("CheckRequirements").as_deref(), Some("0"), "{text:?}");

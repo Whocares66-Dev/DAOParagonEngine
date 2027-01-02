@@ -152,7 +152,8 @@ fn the_story_text_reads_its_own_string_before_its_string_id() {
 #[test]
 fn the_movies_expanded_writes_are_kept_on_the_group_and_its_view() {
     let group = crate::world::plots::journal::PlotGroup::new;
-    let mut journal = Journal {
+    let mut world = crate::world::World::default();
+    world.plots_mut().journal = Journal {
         groups: vec![group("a", 1), group("b", 2)],
         ..Default::default()
     };
@@ -163,19 +164,19 @@ fn the_movies_expanded_writes_are_kept_on_the_group_and_its_view() {
         ..Default::default()
     };
     tree.journal.groups = vec![shown; 2];
-    for (path, value) in [
-        ("Journal.PlotGroups.0.ExpandedInCurrentQuests", "false"),
-        ("Journal.PlotGroups.1.ExpandedInCompletedQuests", "0"),
-        ("Journal.PlotGroups.1.ExpandedInCurrentQuests", "1"),
-        ("Journal.PlotGroups.2.ExpandedInCurrentQuests", "false"),
-        ("Journal.PlotGroups.00.ExpandedInCurrentQuests", "true"),
-        ("Journal.PlotGroups.+0.ExpandedInCurrentQuests", "true"),
-        ("Journal.PlotGroups.0.Priority", "5"),
+    for (path, value, ok) in [
+        ("Journal.PlotGroups.0.ExpandedInCurrentQuests", "false", true),
+        ("Journal.PlotGroups.1.ExpandedInCompletedQuests", "0", true),
+        ("Journal.PlotGroups.1.ExpandedInCurrentQuests", "1", true),
+        ("Journal.PlotGroups.2.ExpandedInCurrentQuests", "false", false),
+        ("Journal.PlotGroups.00.ExpandedInCurrentQuests", "true", false),
+        ("Journal.PlotGroups.+0.ExpandedInCurrentQuests", "true", false),
+        ("Journal.PlotGroups.0.Priority", "5", false),
     ] {
-        tree.written.insert(path.into(), value.into());
+        assert_eq!(tree.set_attribute_in_world(Some(&mut world), path, value), ok, "{path}");
     }
-    assert!(take_group_writes(&mut tree, &mut journal));
     let flags = |g: &crate::world::plots::journal::PlotGroup| (g.open_in_current, g.open_in_completed);
+    let journal = &world.plots().journal;
     assert_eq!(flags(&journal.groups[0]), (false, true));
     assert_eq!(flags(&journal.groups[1]), (true, false));
     let shown: Vec<(bool, bool)> = tree
@@ -185,8 +186,6 @@ fn the_movies_expanded_writes_are_kept_on_the_group_and_its_view() {
         .map(|g| (g.expanded_in_current, g.expanded_in_completed))
         .collect();
     assert_eq!(shown, [(false, true), (true, false)]);
-    assert_eq!(tree.written.len(), 4);
-    assert!(!take_group_writes(&mut tree, &mut journal));
 }
 
 /// While the journal is up, its movie shall read each group's priority as an unsigned 16-bit number (65535 for a

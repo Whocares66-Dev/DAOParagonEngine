@@ -1,7 +1,6 @@
 //! The army bar as the movie reads it (`ArmyControl.*`): its buttons and the paths below it, and what the movie writes
 //! back. Moved from the app's ui/army.rs (#392).
 
-use crate::gui::tree::Tree;
 use crate::world::objects::plot_actions::PlotActions;
 
 /// One button as the movie reads it.
@@ -57,31 +56,6 @@ impl ArmyView {
     }
 }
 
-/// The movie's writes taken back into the control, each taken out of the tree's writes: `NewActionSet`, which the bar
-/// writes once its intro has played, clears the new-set flag (+0x58); `Armies.<n>.Updated`, which it writes as the
-/// player rolls over a button, clears the Updated flag (ArmyInfo +0x8C) of the action in that slot of the shown list. A
-/// write of a slot past the shown list is left. True where the movie wrote either.
-pub fn take_movie_writes(tree: &mut Tree, actions: &mut PlotActions) -> bool {
-    let mut taken = false;
-    if tree.written.remove("ArmyControl.NewActionSet").is_some() {
-        actions.new_set = false;
-        taken = true;
-    }
-    for n in 0..actions.shown.len() {
-        if tree
-            .written
-            .remove(&format!("ArmyControl.Armies.{n}.Updated"))
-            .is_some()
-        {
-            if let Some(r) = actions.shown[n] {
-                actions.table[r].updated = false;
-            }
-            taken = true;
-        }
-    }
-    taken
-}
-
 /// The engine's empty ArmyInfo: id 0, state 0, health -1, not updated.
 pub fn empty() -> ArmySlot {
     ArmySlot {
@@ -119,6 +93,7 @@ pub fn get(army: Option<&ArmyView>, path: &str) -> Option<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gui::tree::Tree;
 
     /// Each slot of the shown list is its action's ArmyInfo (0x006FCBD0, count -1 where none was set, and its
     /// Updated flag), and an empty slot the engine's empty one; the set and its flags are the control's.
@@ -153,29 +128,23 @@ mod tests {
     /// taken out of the tree; a write of a slot past the shown list is left.
     #[test]
     fn the_movies_writes_clear_the_new_set_and_a_rolled_over_actions_updated_flag() {
-        let mut actions = PlotActions {
-            new_set: true,
-            ..Default::default()
-        };
-        actions.load_table([(9, 1), (10, 1)]);
-        actions.shown = vec![Some(0), Some(1), None];
-        for a in &mut actions.table {
-            a.updated = true;
+        let mut w = crate::world::World::default();
+        {
+            let actions = &mut w.plots_mut().actions;
+            actions.new_set = true;
+            actions.load_table([(9, 1), (10, 1)]);
+            actions.shown = vec![Some(0), Some(1), None];
+            for a in &mut actions.table {
+                a.updated = true;
+            }
         }
         let mut tree = Tree::default();
-        for path in [
-            "ArmyControl.NewActionSet",
-            "ArmyControl.Armies.1.Updated",
-            "ArmyControl.Armies.3.Updated",
-        ] {
-            tree.written.insert(path.into(), "0".into());
-        }
-        assert!(take_movie_writes(&mut tree, &mut actions));
+        assert!(tree.set_attribute_in_world(Some(&mut w), "ArmyControl.NewActionSet", "0"));
+        assert!(tree.set_attribute_in_world(Some(&mut w), "ArmyControl.Armies.1.Updated", "0"));
+        assert!(!tree.set_attribute_in_world(Some(&mut w), "ArmyControl.Armies.3.Updated", "0"));
+        let actions = &w.plots().actions;
         assert!(!actions.new_set);
         assert!(actions.table[0].updated && !actions.table[1].updated);
-        assert_eq!(tree.written.len(), 1);
-        assert!(tree.written.contains_key("ArmyControl.Armies.3.Updated"));
-        assert!(!take_movie_writes(&mut tree, &mut actions), "nothing more written");
     }
 
     #[test]

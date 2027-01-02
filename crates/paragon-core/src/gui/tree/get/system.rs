@@ -1,7 +1,7 @@
 //! The GUI system's own attributes and the miscellaneous roots with no panel.
 
 use super::with_tail;
-use crate::gui::tree::{NO_BOOK_PAGE, Tree, version_string};
+use crate::gui::tree::{Tree, version_string};
 
 /// The members of the `Scaleform` token object, in the order `ScaleformManager::ScaleformManager` (0x00517790) names
 /// them (`AddNamedMember` of `EnableDebugMovie` +0x190, then `Platform` +0x1A0): all it has.
@@ -24,22 +24,19 @@ impl Tree {
             } else {
                 self.loading_text.clone()
             }),
+            "GUITooltips" => self.tooltips.get(tail?),
             // The item split's stack (`GUIPopupLayer.ItemStack` is the item's id, which the store's
             // Popups.ShowItemSplitDialog writes): its cost, trade state and icon, for the sale's value.
             "GUIPopupLayer" => {
                 let tail = tail?;
                 if let Some(field) = tail.strip_prefix("ItemStack.") {
-                    let id = self.written.get("GUIPopupLayer.ItemStack")?.parse().ok()?;
+                    let id = self.popup_layer.item_stack().parse().ok()?;
                     let item = self.item(id)?;
                     return with_tail(Some(field), |parts| item.field(parts));
                 }
                 if let Some(field) = tail.strip_prefix("ExamineItem.") {
-                    let id = self
-                        .written
-                        .get("GUIPopupLayer.ExamineItem")
-                        .or_else(|| {
-                            (!self.controller.examine.item_id.is_empty()).then_some(&self.controller.examine.item_id)
-                        })?
+                    let id = (!self.controller.examine.item_id.is_empty())
+                        .then_some(&self.controller.examine.item_id)?
                         .parse()
                         .ok()?;
                     let item = self.item(id)?;
@@ -48,14 +45,13 @@ impl Tree {
                 if let Some(value) = crate::gui::controller::examine_popup_path(self, tail) {
                     return Some(value);
                 }
-                // Not yet written: as ResetPopup (0x00708C70) leaves it (popup.rs).
-                crate::gui::panels::popup::unset(tail)
+                self.popup_layer.get(tail)
             }
-            // Not yet written: as the scene's constructor (0x00720460) makes them (examine.rs).
-            "GUIItemExamine" => crate::gui::system::gui_item_examine(tail?),
+            "GUIItemExamine" => self.item_examine.get(tail?),
             "GUIBookback" => match tail {
                 Some("ShowBlack") => Some(u8::from(self.bookback.show_black).to_string()),
                 Some("ShowContents") => Some(u8::from(self.bookback.show_contents).to_string()),
+                Some("DisableTriggers") => Some(u8::from(self.bookback.disable_triggers).to_string()),
                 _ => None,
             },
             "GameModeController" => match tail {
@@ -136,26 +132,32 @@ impl Tree {
     /// A path below `GUI`, the GUI system's own attributes (`DragonAgeGUISystem`'s constructor 0x00613B40 files eleven,
     /// `GUISystem`'s 0x00524240 six), the screens' creature among them.
     pub(super) fn gui_path(&self, rest: &[&str]) -> Option<String> {
+        let g = &self.gui_state;
         match rest {
             ["SelectedChar", tail @ ..] => self.selected_member(tail),
             // [`NO_BOOK_PAGE`], the value a book screen also writes back as it finishes (characterrecord.gfx's
             // FinishScene). 0 is the character record's scene (`GUI_CHARACTER_RECORD`): navbar.gfx's NavButton selects
             // the button whose scene is the page, so 0 lit its first button.
-            ["SelectedBookPage"] => Some(NO_BOOK_PAGE.to_string()),
+            ["SelectedBookPage"] => Some(g.selected_book_page.to_string()),
             // Open: the constructor (0x00613B40) builds `MinimapOpen` (+0x148) from a byte set to 1 (0x00613BCD).
-            ["MinimapOpen"] => Some("1".into()),
+            ["MinimapOpen"] => Some(u8::from(g.minimap_open).to_string()),
             // The tooltip's text, a string the GUI keeps that the movies write: blank until one does (the GUI system's
             // constructor makes the attribute at +0x16C from an empty string, 0x00613C04 to 0x00613C13; the blank
             // reaches the movie as the empty string, player.rs, #162).
-            ["TooltipText"] => Some(String::new()),
+            ["TooltipText"] => Some(g.tooltip_text.clone()),
             // `GUI::GUISystem::GUISystem` 0x00524240 files six of its attributes in the same GUI node by name (slots
             // 0xC and 0x14 of the node at +0x1C, 0x0052442E to 0x0052461D), each as it makes it: the two debug switches
             // clear (+0x124 at 0x005243A2, +0xE0 at 0x00524358), the test string "Default" (+0x84, the wide string at
             // 0x00AE75C0, 0x005242CB), the two test numbers 0 (+0xAC at 0x00524316, +0xBC at 0x0052432A) and the test
-            // switch clear (+0xCC at 0x0052433E). A movie's write to one is answered by what it wrote.
-            ["DebugDirtyTokenObservers" | "DebugMoviesUnderMouse" | "TestBool"] => Some("0".into()),
-            ["TestString"] => Some("Default".into()),
-            ["TestInt" | "TestInt2"] => Some("0".into()),
+            // switch clear (+0xCC at 0x0052433E).
+            ["DebugDirtyTokenObservers"] => Some(u8::from(g.debug_dirty_token_observers).to_string()),
+            ["DebugMoviesUnderMouse"] => Some(u8::from(g.debug_movies_under_mouse).to_string()),
+            ["TestBool"] => Some(u8::from(g.test_bool).to_string()),
+            ["TestString"] => Some(g.test_string.clone()),
+            ["TestInt"] => Some(g.test_int.to_string()),
+            ["TestInt2"] => Some(g.test_int2.to_string()),
+            ["ConsoleString"] => Some(g.console_string.clone()),
+            ["ConsoleDefaultString"] => Some(g.console_default_string.clone()),
             ["Dragging"] => Some(u8::from(self.drag.active).to_string()),
             // `GuiHighlights.<n>`: the `HighlightInfo` (ctor 0x0060E840) of slot n, its `Highlight` (bool, +0x58) and
             // `HighlightArg` (int, +0x68) as `SetGuiHighlight` (0x0060EA60) wrote them; a slot cleared by
@@ -168,16 +170,18 @@ impl Tree {
                     _ => None,
                 }
             }
-            // `DragData::DragData` (0x0060DD80): the fields as the constructor leaves them.
-            ["DragData", field] => crate::gui::views::drag_data_default(field).map(Into::into),
+            // `DragData::DragData` (0x0060DD80): the fields as written or as the constructor leaves them.
+            ["DragData", field] => g.drag_data.get(field),
             // The book the screens are read in, drawn behind and over them while one is up.
             ["ShowBookBack"] => Some(u8::from(self.book_up()).to_string()),
             // Clear, until a movie writes them: the constructor (0x00613B40) builds `ShowRawFormattingTags` (+0x238)
             // from a byte of 0 (0x00613D16, attribute at 0x00613D1A) and `QuickbarXMax` (+0x258) from an int of 0
             // (0x00613D3E, attribute at 0x00613D42).
-            ["ShowRawFormattingTags" | "QuickbarXMax"] => Some("0".into()),
+            ["ShowRawFormattingTags"] => Some(u8::from(g.show_raw_formatting_tags).to_string()),
+            ["QuickbarXMax"] => Some(g.quickbar_x_max.to_string()),
             ["PS3EnterAssignedToX"] => Some("1".into()),
-            ["SignedIn" | "KeyboardCanceled"] => Some("0".into()),
+            ["SignedIn"] => Some("0".into()),
+            ["KeyboardCanceled"] => Some(u8::from(g.keyboard_canceled).to_string()),
             ["RadialPage"] => Some(self.controller.radial_page.to_string()),
             ["PrevRadialPage"] => Some(u8::from(self.controller.has_prev_radial_page()).to_string()),
             ["NextRadialPage"] => Some(u8::from(self.controller.has_next_radial_page()).to_string()),

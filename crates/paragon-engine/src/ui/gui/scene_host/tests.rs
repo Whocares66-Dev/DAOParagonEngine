@@ -575,6 +575,7 @@ fn book_messages_change_only_the_requested_layers() {
     for (a, b, c) in others() {
         let contents = BookBack {
             show_contents: false,
+            disable_triggers: false,
             front_up: a,
             back_up: b,
             show_black: c,
@@ -582,6 +583,7 @@ fn book_messages_change_only_the_requested_layers() {
         let front = BookBack {
             show_contents: a,
             show_black: b,
+            disable_triggers: false,
             back_up: c,
             front_up: false,
         };
@@ -592,6 +594,7 @@ fn book_messages_change_only_the_requested_layers() {
         let back = BookBack {
             show_contents: a,
             show_black: b,
+            disable_triggers: false,
             front_up: c,
             back_up: true,
         };

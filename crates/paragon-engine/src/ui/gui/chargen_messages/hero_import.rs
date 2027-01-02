@@ -58,8 +58,6 @@ fn read_import_slot(
 
 fn clear_appearance_editor(state: &mut super::CharGenState, tree: &mut Tree) {
     tree.appearance = Default::default();
-    tree.written
-        .retain(|path, _| !path.starts_with("GUICharGen.AppearanceSliders."));
     state.sliders_for = None;
     state.head_made = None;
     state.preset.clear();

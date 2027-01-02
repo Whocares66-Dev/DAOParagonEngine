@@ -57,6 +57,7 @@ fn open_save_load(mode: i32) -> SaveView {
         import_item_issues: true,
         can_import_character: false,
         hero_name: None,
+        save_name: String::new(),
     }
 }
 

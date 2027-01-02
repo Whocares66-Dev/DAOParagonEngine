@@ -5,6 +5,39 @@ use crate::gui::tree::Tree;
 
 use crate::gui::full_screen::Screen;
 
+/// Typed storage for `GUIItemExamine`'s three attributes (`GUI::GUIItemExamine::GUIItemExamine` 0x00720460).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ItemExamineState {
+    pub item_token: String,
+    pub right_side: bool,
+    pub check_requirements: bool,
+}
+
+impl ItemExamineState {
+    pub fn get(&self, field: &str) -> Option<String> {
+        match field {
+            "ItemToken" => Some(self.item_token.clone()),
+            "RightSide" => Some(u8::from(self.right_side).to_string()),
+            "CheckRequirements" => Some(u8::from(self.check_requirements).to_string()),
+            _ => None,
+        }
+    }
+
+    pub fn set(&mut self, field: &str, value: &str) -> bool {
+        let parse_bool = |v: &str| {
+            let s = v.trim();
+            s.eq_ignore_ascii_case("true") || s.parse::<f64>().is_ok_and(|n| n != 0.0)
+        };
+        match field {
+            "ItemToken" => value.clone_into(&mut self.item_token),
+            "RightSide" => self.right_side = parse_bool(value),
+            "CheckRequirements" => self.check_requirements = parse_bool(value),
+            _ => return false,
+        }
+        true
+    }
+}
+
 /// `GUIItemExamine.ShowItemExamine <token> <right side> <check requirements>` (0x00720010): reads `ItemToken` via
 /// `InputStringDataStream::ReadString` (0x004EAB70) and the two booleans via `ReadBool` (0x004EAC00; `"0"` -> false,
 /// `"1"` -> true, non-numeric tokens such as `"false"` fail and leave default false), writes the three attributes, and
@@ -14,13 +47,9 @@ pub fn show(tree: &mut Tree, args: &str) {
     let token = stream.read_string().unwrap_or_default().to_owned();
     let right_side = stream.read_bool().unwrap_or(false);
     let check_requirements = stream.read_bool().unwrap_or(false);
-    tree.written.insert("GUIItemExamine.ItemToken".into(), token);
-    tree.written
-        .insert("GUIItemExamine.RightSide".into(), u8::from(right_side).to_string());
-    tree.written.insert(
-        "GUIItemExamine.CheckRequirements".into(),
-        u8::from(check_requirements).to_string(),
-    );
+    tree.item_examine.item_token = token;
+    tree.item_examine.right_side = right_side;
+    tree.item_examine.check_requirements = check_requirements;
     tree.full_screens.show_and_push(Screen::ItemExamine);
 }
 

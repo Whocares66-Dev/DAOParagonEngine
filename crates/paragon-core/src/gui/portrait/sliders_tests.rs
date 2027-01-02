@@ -1,25 +1,24 @@
 use super::*;
 use crate::gui::portrait::Pose;
 
-/// The Background slider's setter (0x007FF450) runs at each set of that slider's value, with the value set, and for
-/// no other slider or path: the slider is the one added with id 0x38 (0x0073A438), wherever it stands in the list.
+/// The Background slider's setter (0x007FF450) writes the party hero's portrait tint synchronously at each set of
+/// that slider's value, and for no other slider or path.
 #[test]
 fn a_set_of_the_background_slider_is_its_setters_call() {
+    let mut world = crate::world::World::default();
+    let hero = world.hero();
     let mut tree = Tree::default();
     tree.appearance.sliders = vec![slider(0x39, 0.0), slider(BACKGROUND_SLIDER, 1.0)];
-    assert_eq!(
-        background_set(&tree, "GUICharGen.AppearanceSliders.1.Value", "4"),
-        Some(4.0)
-    );
-    assert_eq!(
-        background_set(&tree, "GUICharGen.AppearanceSliders.1.Value", "1"),
-        Some(1.0),
-        "a set of the value it stands at is a call too"
-    );
-    assert_eq!(background_set(&tree, "GUICharGen.AppearanceSliders.0.Value", "4"), None);
-    assert_eq!(background_set(&tree, "GUICharGen.AppearanceSliders.2.Value", "4"), None);
-    assert_eq!(background_set(&tree, "GUICharGen.AppearanceSliders.1.Min", "4"), None);
-    assert_eq!(background_set(&tree, "GUI.TooltipText", "4"), None);
+    assert!(tree.set_attribute_in_world(Some(&mut world), "GUICharGen.AppearanceSliders.1.Value", "4"));
+    assert_eq!(world.creature(hero).unwrap().portrait_background, Some(4.0));
+    assert!(tree.set_attribute_in_world(Some(&mut world), "GUICharGen.AppearanceSliders.1.Value", "1"));
+    assert_eq!(world.creature(hero).unwrap().portrait_background, Some(1.0));
+    assert!(tree.set_attribute_in_world(Some(&mut world), "GUICharGen.AppearanceSliders.0.Value", "4"));
+    assert_eq!(world.creature(hero).unwrap().portrait_background, Some(1.0));
+    assert!(!tree.set_attribute_in_world(Some(&mut world), "GUICharGen.AppearanceSliders.2.Value", "4"));
+    assert!(!tree.set_attribute_in_world(Some(&mut world), "GUICharGen.AppearanceSliders.1.Min", "4"));
+    assert!(tree.set_attribute_in_world(Some(&mut world), "GUI.TooltipText", "4"));
+    assert_eq!(world.creature(hero).unwrap().portrait_background, Some(1.0));
 }
 
 /// The hero's portrait shows the backdrop SetPortraitBackground (0x007FF450) wrote its record (0x007FF4D5) in place
@@ -190,6 +189,7 @@ fn moving_a_portrait_slider_has_the_portrait_made_again() {
             name: String::new(),
             group: 0,
             value: start,
+            edited: None,
             stored: start,
             min,
             max,
@@ -200,12 +200,10 @@ fn moving_a_portrait_slider_has_the_portrait_made_again() {
             "{}: not moved: nothing to render again",
             s.name
         );
-        tree.written
-            .insert("GUICharGen.AppearanceSliders.0.Value".into(), s.moves.0.to_string());
+        assert!(tree.set_attribute("GUICharGen.AppearanceSliders.0.Value", &s.moves.0.to_string()));
         let first = rendering_moves(paper_moves(&tree));
         assert_eq!(first, vec![(s.id, s.moves.0)], "{}", s.name);
-        tree.written
-            .insert("GUICharGen.AppearanceSliders.0.Value".into(), s.moves.1.to_string());
+        assert!(tree.set_attribute("GUICharGen.AppearanceSliders.0.Value", &s.moves.1.to_string()));
         let second = rendering_moves(paper_moves(&tree));
         assert_ne!(first, second, "{}: a new value is a new render", s.name);
         assert_eq!(second, vec![(s.id, s.moves.1)], "{}", s.name);
@@ -222,6 +220,7 @@ fn slider(id: u8, value: f32) -> crate::gui::panels::appearance::Slider {
         name: String::new(),
         group: 8,
         value,
+        edited: None,
         stored: value,
         min: 1.0,
         max: 20.0,
@@ -247,8 +246,7 @@ fn the_background_slider_changes_only_the_tint() {
 fn moving_the_background_slider_alone_does_not_render_the_portrait_again() {
     let mut tree = Tree::default();
     tree.appearance.sliders = vec![slider(BACKGROUND_SLIDER, 1.0), slider(0x39, 0.0)];
-    tree.written
-        .insert("GUICharGen.AppearanceSliders.0.Value".into(), "5".into());
+    assert!(tree.set_attribute("GUICharGen.AppearanceSliders.0.Value", "5"));
     assert_eq!(
         paper_moves(&tree),
         vec![(BACKGROUND_SLIDER, 5.0)],
@@ -256,14 +254,12 @@ fn moving_the_background_slider_alone_does_not_render_the_portrait_again() {
     );
     assert!(rendering_moves(paper_moves(&tree)).is_empty());
     let before = rendering_moves(paper_moves(&tree));
-    tree.written
-        .insert("GUICharGen.AppearanceSliders.0.Value".into(), "6".into());
+    assert!(tree.set_attribute("GUICharGen.AppearanceSliders.0.Value", "6"));
     assert_eq!(
         rendering_moves(paper_moves(&tree)),
         before,
         "another backdrop: still no render"
     );
-    tree.written
-        .insert("GUICharGen.AppearanceSliders.1.Value".into(), "0.1".into());
+    assert!(tree.set_attribute("GUICharGen.AppearanceSliders.1.Value", "0.1"));
     assert_eq!(rendering_moves(paper_moves(&tree)), vec![(0x39, 0.1)]);
 }

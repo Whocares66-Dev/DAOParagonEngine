@@ -11,6 +11,8 @@ pub struct BookBack {
     /// `ShowBlack` (+0xD0): 1 while the world map is the loading screen (0x006C60D5), 0 on the world map's close
     /// (0x0072EF61).
     pub show_black: bool,
+    /// `GUIBookback.DisableTriggers`: console `gp_bookback.gfx` LT/RT trigger suppression flag.
+    pub disable_triggers: bool,
     /// Scene 0x3C (BookFront) shown: up with a book screen (`ShowBookFront`, 0x007170C0, which the book's movies send),
     /// down on `HideBookFront` (0x00717100), which the book's movie sends, and by `CloseInGameScenes` (0x006065C0, with
     /// the back, 0x3B); the book's going (`SetShowBookBack(false)`, 0x0060B1A0) closes neither scene.

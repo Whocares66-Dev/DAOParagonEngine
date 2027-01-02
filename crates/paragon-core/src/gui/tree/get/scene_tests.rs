@@ -194,8 +194,7 @@ fn the_journals_content_page_reads_the_content_manager() {
         tree.get("ContentManager.PRCInstalledContentList.0.Name").as_deref(),
         Some("The King's Armor")
     );
-    tree.written
-        .insert("ContentManager.JournalEnabledListVisible".into(), "0".into());
+    assert!(tree.set_attribute("ContentManager.JournalEnabledListVisible", "0"));
     assert_eq!(
         tree.get("ContentManager.JournalEnabledListVisible").as_deref(),
         Some("0")
@@ -247,7 +246,7 @@ fn gui_main_0x00733320_minimap_distance_starts_at_its_default() {
     assert_eq!(t.get("GUIMain.MinimapDistance").as_deref(), Some("36"));
     assert_eq!(t.get("GUIMain.minimapdistance"), None);
     assert_eq!(t.get("GUIMain.MinimapZoom"), None);
-    t.written.insert("GUIMain.MinimapDistance".into(), "50".into());
+    assert!(t.set_attribute("GUIMain.MinimapDistance", "50"));
     assert_eq!(t.get("GUIMain.MinimapDistance").as_deref(), Some("50"));
 }
 
@@ -259,22 +258,22 @@ fn gui_main_0x00733320_minimap_distance_starts_at_its_default() {
 #[test]
 fn gui_system_0x00524240_files_its_test_and_debug_attributes() {
     let made = [
-        ("GUI.TestString", "Default"),
-        ("GUI.TestInt", "0"),
-        ("GUI.TestInt2", "0"),
-        ("GUI.DebugDirtyTokenObservers", "0"),
-        ("GUI.DebugMoviesUnderMouse", "0"),
-        ("GUI.TestBool", "0"),
+        ("GUI.TestString", "Default", "7"),
+        ("GUI.TestInt", "0", "7"),
+        ("GUI.TestInt2", "0", "7"),
+        ("GUI.DebugDirtyTokenObservers", "0", "1"),
+        ("GUI.DebugMoviesUnderMouse", "0", "1"),
+        ("GUI.TestBool", "0", "1"),
     ];
-    for (written, _) in made {
+    for (written, _, next) in made {
         let mut t = tree();
-        t.written.insert(written.into(), "7".into());
-        for (path, value) in made {
-            let value = if path == written { "7" } else { value };
+        assert!(t.set_attribute(written, next));
+        for (path, value, _) in made {
+            let value = if path == written { next } else { value };
             assert_eq!(t.get(path).as_deref(), Some(value), "{path} after a write to {written}");
         }
     }
-    for (path, value) in made {
+    for (path, value, _) in made {
         assert_eq!(tree().get(path).as_deref(), Some(value), "{path}");
     }
 }

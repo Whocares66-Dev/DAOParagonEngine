@@ -76,6 +76,8 @@ pub struct SaveView {
     /// through slot 0x54 at 0x006CC016); none where it holds a listed hero's Name, which [`SaveView::current_hero`]
     /// finds by the folder chosen.
     pub hero_name: Option<String>,
+    /// `SaveLoad.SaveName` (+0x10C): manual save description written by `saveload.gfx` before `SaveGame`.
+    pub save_name: String,
 }
 
 /// The party's hero as `SaveLoadProxy::ChooseHero` (0x006CBF10) reads it, where the party (`CClientExoApp::GetParty`

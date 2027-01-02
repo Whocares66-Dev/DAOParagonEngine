@@ -78,11 +78,11 @@ fn quit_game_0x0051bb50_no_exit_without_the_command() {
 #[test]
 fn quit_game_0x0051bb50_touches_nothing_else() {
     let mut t = Tree::default();
-    t.written.insert("GUI.X".into(), "1".into());
+    assert!(t.set_attribute("GUI.TestString", "1"));
     t.front_end = 2;
     gui_fs_command_quit_game(&mut t);
     assert!(t.quit);
-    assert_eq!(t.written.get("GUI.X").map(String::as_str), Some("1"));
+    assert_eq!(t.get("GUI.TestString").as_deref(), Some("1"));
     assert_eq!(t.front_end, 2);
 }
 
@@ -125,7 +125,6 @@ fn gui_fs_command_set_cursor_0x0051c420_writes_only_the_calling_movies_cursor() 
 fn gui_fs_command_set_cursor_0x0051c420_touches_nothing_else() {
     let mut tree = Tree::default();
     let () = gui_fs_command_set_cursor(&mut tree, "quickbar", "Hand");
-    assert!(tree.written.is_empty());
     assert!(tree.invokes.is_empty());
     assert_eq!(tree.cursors.len(), 1);
 }
@@ -1539,17 +1538,14 @@ fn party_auto_level_default_round_trips_between_world_and_tree() {
         Some(ExternalValue::String("1".into()))
     );
 
-    hook.fscommand("SetValue", "Party.AutoLevelDefault 0");
-    assert_eq!(hook.tree.lock().get("Party.AutoLevelDefault").as_deref(), Some("0"));
-    let queued: Vec<String> = hook.messages.lock().unwrap().drain(..).collect();
-    assert_eq!(queued, ["Party.AutoLevelDefault 0"]);
+    let lend = hook.lend.clone();
     {
         let mut spare = None;
-        let _loan = Lending::new(&hook.lend, app.world_mut(), &mut spare);
-        for msg in &queued {
-            hook.send_message(msg);
-        }
+        let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+        hook.fscommand("SetValue", "Party.AutoLevelDefault 0");
     }
+    assert_eq!(hook.tree.lock().get("Party.AutoLevelDefault").as_deref(), Some("0"));
+    assert!(hook.messages.lock().unwrap().is_empty());
     assert!(!rules::rules(app.world()).party_state().auto_level_default);
     app.update();
     assert_eq!(
@@ -1689,14 +1685,16 @@ fn native_gamepad_external_callbacks_and_console_messages_work_through_hook() {
     assert!(!bridge.take_forward());
 
     // Console `GUIPopupLayer.ClearExamine` closes generic talent/item examine popups cleanly.
-    hook.tree
-        .lock()
-        .written
-        .insert("GUIPopupLayer.ExamineHeader".into(), "Pommel Strike".into());
-    hook.tree
-        .lock()
-        .written
-        .insert("GUIPopupLayer.ExamineText".into(), "Stuns the target.".into());
+    assert!(
+        hook.tree
+            .lock()
+            .set_attribute("GUIPopupLayer.ExamineHeader", "Pommel Strike")
+    );
+    assert!(
+        hook.tree
+            .lock()
+            .set_attribute("GUIPopupLayer.ExamineText", "Stuns the target.")
+    );
     assert_eq!(
         hook.tree.lock().get("GUIPopupLayer.ExamineWindowOpen").as_deref(),
         Some("1")
@@ -1794,7 +1792,6 @@ fn store_compare_picker_set_value_switches_selected_char_and_equipment() {
         // Immediate reads inside the same frame (as `CompareEntry` -> `RefreshTooltips()` does).
         {
             let tree = hook.tree.lock();
-            assert!(!tree.written.contains_key("GUI.SelectedChar"));
             assert_eq!(tree.get("GUI.SelectedChar"), Some(target.to_string()));
             assert_eq!(tree.get("GUI.SelectedChar.Name").as_deref(), Some(expected_name));
             assert_eq!(
@@ -1813,5 +1810,121 @@ fn store_compare_picker_set_value_switches_selected_char_and_equipment() {
             tree.get("GUI.SelectedChar.Equipment.0.ID"),
             Some(expected_item.to_string())
         );
+    }
+}
+
+/// With a lent world (`Lending`), `SetValue` updates `ClientOptions`, `Journal`, `WorldMap`, and `Party` synchronously
+/// with zero queued messages and zero `Tree::written` shadowing, while unknown paths are rejected (issue #697).
+#[test]
+fn set_value_with_lent_world_applies_synchronously_and_rejects_unknown_paths() {
+    use paragon_core::world::plots::journal::JournalEntry;
+    use paragon_core::world::worldmap::maps::{MapDef, PinDef};
+
+    let (mut app, mut hook, _, _) = party_movie();
+    {
+        let w = rules::rules_mut(app.world_mut());
+        w.plots_mut().journal.in_progress.push(JournalEntry {
+            resref: "q_main".into(),
+            updated: true,
+            ..Default::default()
+        });
+        let make_pin = |tag: &str, area: &str| PinDef {
+            tag: tag.into(),
+            name: 0,
+            tooltip: 0,
+            area: area.into(),
+            waypoint: String::new(),
+            terrain: 0,
+            icon: 0,
+            state: 1,
+            x: 0,
+            y: 0,
+        };
+        w.add_world_maps(vec![MapDef {
+            name: "world_map.map".into(),
+            tag: "wm".into(),
+            kind: 1,
+            pins: vec![make_pin("a", "a_ar"), make_pin("b", "b_ar")],
+            ..Default::default()
+        }]);
+        let wm_id = w.by_tag("wm", 0).expect("world map registered");
+        w.set_world_map_primary(wm_id);
+    }
+    let lend = hook.lend.clone();
+    {
+        let mut spare = None;
+        let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+        hook.fscommand("SetValue", "ClientOptions.GameOptions.ShowTutorials 0");
+        hook.fscommand("SetValue", "Journal.PlotList.0.Updated false");
+        hook.fscommand("SetValue", "WorldMap.LastClickedPinIndex 1");
+        hook.fscommand("SetValue", "WorldMap.PrimaryMap.Locations.0.RecentlyActivated 1");
+        hook.fscommand("SetValue", "Party.HoldPositions 1");
+        hook.fscommand("SetValue", "GUI.UnknownFakeAttribute 42");
+    }
+    assert!(hook.messages.lock().unwrap().is_empty());
+    let w = rules::rules(app.world());
+    assert!(!w.interface().tutorials.show);
+    assert!(!w.plots().journal.in_progress[0].updated);
+    assert_eq!(w.world_map().last_clicked_pin(), 1);
+    let (wm_id, _) = w.world_map().primary().expect("primary map");
+    assert!(w.world_map().pins_of(wm_id).next().unwrap().1.recently_activated());
+    assert!(w.party_state().hold);
+    let tree = hook.tree.lock();
+    assert_eq!(tree.get("GUI.UnknownFakeAttribute"), None);
+    assert!(tree.missing.contains("SetValue:GUI.UnknownFakeAttribute"));
+}
+
+/// During Character Creation (`front_end == 1`), `dispatch` must route `GUI.HideFullScreenGUI`,
+/// `GameModeController.ExitToStartMenu`, and `GUICharGen.CharGenUpdateBeard` to `chargen_messages` instead of letting
+/// `screen_messages` shadow them (issue #697).
+#[test]
+fn chargen_hide_exit_and_update_beard_are_not_shadowed_by_screen_messages() {
+    use paragon_core::gui::panels::appearance::Slider;
+
+    let (mut app, mut hook, _, _) = party_movie();
+    hook.movie = "chargen".into();
+    {
+        let mut tree = hook.tree.lock();
+        tree.front_end = 1;
+        tree.appearance.sliders.push(Slider {
+            id: 0x2A, // BEARD_SLIDER
+            name: "Beard".into(),
+            group: 2,
+            value: 0.0,
+            edited: None,
+            stored: 0.0,
+            min: 0.0,
+            max: 1.0,
+            integral: false,
+        });
+    }
+    let lend = hook.lend.clone();
+    {
+        let mut spare = None;
+        let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+        // Move Beard slider > 1e-6 and dispatch `CharGenUpdateBeard`.
+        hook.fscommand("SetValue", "GUICharGen.AppearanceSliders.0.Value 0.5");
+        hook.send_message("GUICharGen.CharGenUpdateBeard");
+        assert!(hook.tree.lock().appearance.beard);
+
+        // Reset Beard slider to 0 and dispatch `CharGenUpdateBeard`.
+        hook.fscommand("SetValue", "GUICharGen.AppearanceSliders.0.Value 0");
+        hook.send_message("GUICharGen.CharGenUpdateBeard");
+        assert!(!hook.tree.lock().appearance.beard);
+
+        // `GUI.HideFullScreenGUI` in `front_end == 1` must invoke `FinishSceneFromGame` on `chargen`.
+        hook.send_message("GUI.HideFullScreenGUI");
+        assert!(
+            hook.tree
+                .lock()
+                .invokes
+                .iter()
+                .any(|inv| inv.movie == "chargen" && inv.method == "FinishSceneFromGame"),
+            "chargen HideFullScreenGUI must not be shadowed by screen_messages"
+        );
+
+        // `GameModeController.ExitToStartMenu` in `front_end == 1` must route to chargen handler and set `to_start_menu`.
+        hook.send_message("GameModeController.ExitToStartMenu");
+        assert!(hook.tree.lock().to_start_menu);
     }
 }

@@ -998,6 +998,7 @@ fn add_appearance_slider_keeps_the_beard_sliders_place() {
         groups: (0..10).map(|i| i.to_string()).collect(),
         sliders: elf_male,
         beard: false,
+        temp_char_name: String::new(),
     };
     for g in [5, 6] {
         assert_eq!(
@@ -1013,6 +1014,7 @@ fn beard_slider(value: f32) -> Slider {
         name: "Beard".into(),
         group: 6,
         value,
+        edited: None,
         stored: value,
         min: 0.0,
         max: 5.0,
@@ -1025,6 +1027,7 @@ fn group_enabled(beard: bool) -> Vec<String> {
         groups: (0..10).map(|i| i.to_string()).collect(),
         sliders: vec![],
         beard,
+        temp_char_name: String::new(),
     };
     (0..10)
         .map(|g| get(&view, &["AppearanceSliderGroups", &g.to_string(), "Enabled"]).unwrap())
@@ -1931,6 +1934,7 @@ fn built_slider(id: u8) -> Slider {
         name: String::new(),
         group: 0,
         value: 0.5,
+        edited: None,
         stored: 0.25,
         min: -1.0,
         max: 1.0,
@@ -1951,11 +1955,13 @@ fn build_sliders() -> Vec<Slider> {
         .collect()
 }
 
-/// The movie's values: every slider written as moved to -0.75.
-fn all_written(sliders: &[Slider]) -> std::collections::HashMap<String, String> {
-    (0..sliders.len())
-        .map(|at| (slider_value_path(at), "-0.75".to_string()))
-        .collect()
+/// Every slider marked as moved to -0.75 by the movie.
+fn build_edited_sliders() -> Vec<Slider> {
+    let mut sliders = build_sliders();
+    for s in &mut sliders {
+        s.edited = Some(-0.75);
+    }
+    sliders
 }
 
 /// 0x007C130E: the build's setters with a beard put 0 into each of the thirteen mouth, cheek, chin and jaw sliders
@@ -1963,31 +1969,29 @@ fn all_written(sliders: &[Slider]) -> std::collections::HashMap<String, String> 
 #[test]
 fn command_create_morph_execute_beard_zeroes_the_thirteen_sliders() {
     let rg = 0;
-    let mut sliders = build_sliders();
-    let mut written = all_written(&sliders);
-    command_create_morph_execute(&mut sliders, &mut written, rg, true);
-    for (at, s) in sliders.iter().enumerate() {
+    let mut sliders = build_edited_sliders();
+    command_create_morph_execute(&mut sliders, rg, true);
+    for s in &sliders {
         if BEARD_ZEROED.contains(&s.id) {
             assert_eq!(s.value, 0.0, "slider {:#x}", s.id);
             assert_eq!(s.stored, if s.id == 0xD { 1.0 } else { 0.0 }, "slider {:#x}", s.id);
-            assert!(!written.contains_key(&slider_value_path(at)), "slider {:#x}", s.id);
+            assert_eq!(s.edited, None, "slider {:#x}", s.id);
         } else {
-            assert_eq!(*s, built_slider(s.id));
-            assert_eq!(written.get(&slider_value_path(at)).map(String::as_str), Some("-0.75"));
+            let mut expected = built_slider(s.id);
+            expected.edited = Some(-0.75);
+            assert_eq!(*s, expected);
         }
     }
 }
 
-/// 0x007C130E: with no beard the build's setters are not called: no slider and no written value changes, and the
+/// 0x007C130E: with no beard the build's setters are not called: no slider and no edited value changes, and the
 /// head stands made from the moved sliders as they were.
 #[test]
 fn command_create_morph_execute_without_a_beard_changes_nothing() {
-    let mut sliders = build_sliders();
-    let mut written = all_written(&sliders);
+    let mut sliders = build_edited_sliders();
     let before: Vec<_> = sliders.iter().map(|slider| (slider.id, -0.75)).collect();
-    let made = command_create_morph_execute(&mut sliders, &mut written, 0, false);
-    assert_eq!(sliders, build_sliders());
-    assert_eq!(written, all_written(&sliders));
+    let made = command_create_morph_execute(&mut sliders, 0, false);
+    assert_eq!(sliders, build_edited_sliders());
     assert_eq!(made, before);
     assert_eq!(made.len(), sliders.len());
 }
@@ -1996,13 +2000,12 @@ fn command_create_morph_execute_without_a_beard_changes_nothing() {
 /// value, so only a later move of it asks for a new head.
 #[test]
 fn command_create_morph_execute_keeps_the_other_moved_sliders() {
-    let mut sliders = build_sliders();
-    let mut written = all_written(&sliders);
-    let made = command_create_morph_execute(&mut sliders, &mut written, 0, true);
+    let mut sliders = build_edited_sliders();
+    let made = command_create_morph_execute(&mut sliders, 0, true);
     assert_eq!(made, vec![(4, -0.75), (0x2A, -0.75)]);
-    assert_eq!(moved(&sliders, &written), made);
-    written.insert(slider_value_path(BEARD_ZEROED.len()), "0.3".to_string());
-    assert_ne!(moved(&sliders, &written), made);
+    assert_eq!(moved(&sliders), made);
+    sliders[BEARD_ZEROED.len()].edited = Some(0.3);
+    assert_ne!(moved(&sliders), made);
 }
 
 /// The morph config's lists a build reads: the beards and the three make-up colour lists, each its own entries.
@@ -2234,18 +2237,14 @@ fn build_morph_recipe_tests_the_beard_before_a_womans_setters() {
 /// slider has moved and taking each slider's current written value once.
 #[test]
 fn moved_uses_canonical_slider_paths_in_slider_order() {
-    let sliders: Vec<_> = (0..12).map(built_slider).collect();
-    assert!(moved(&sliders, &std::collections::HashMap::new()).is_empty());
-    let written = [
-        ("GUICharGen.AppearanceSliders.10.Value", "0.8"),
-        ("GUICharGen.AppearanceSliders.01.Value", "0.7"),
-        ("GUICharGen.AppearanceSliders.2.Value", "-0.2"),
-    ]
-    .into_iter()
-    .map(|(path, value)| (path.to_owned(), value.to_owned()))
-    .collect();
+    let mut tree = crate::gui::tree::Tree::default();
+    tree.appearance.sliders = (0..12).map(built_slider).collect();
+    assert!(moved(&tree.appearance.sliders).is_empty());
+    assert!(tree.set_attribute("GUICharGen.AppearanceSliders.10.Value", "0.8"));
+    assert!(!tree.set_attribute("GUICharGen.AppearanceSliders.01.Value", "0.7"));
+    assert!(tree.set_attribute("GUICharGen.AppearanceSliders.2.Value", "-0.2"));
 
-    assert_eq!(moved(&sliders, &written), [(2, -0.2), (10, 0.8)]);
+    assert_eq!(moved(&tree.appearance.sliders), [(2, -0.2), (10, 0.8)]);
     assert_eq!(
         slider_value_path(usize::MAX),
         format!("GUICharGen.AppearanceSliders.{}.Value", usize::MAX)

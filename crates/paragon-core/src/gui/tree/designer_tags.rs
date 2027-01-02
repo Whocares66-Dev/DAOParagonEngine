@@ -101,18 +101,7 @@ impl Tree {
         }
         // GroupedInputMappings::GetKeyText (0x00894710, its 29 callers all in this switch): the primary key's text,
         // else the secondary's, else "No key mapped" (talk string 399143, pushed at 0x00894784).
-        macro_rules! binding {
-            ($action:literal) => {
-                (
-                    $action,
-                    [
-                        concat!("InputMappings.Mappings.", $action, ".PrimaryMappedKey"),
-                        concat!("InputMappings.Mappings.", $action, ".SecondaryMappedKey"),
-                    ],
-                )
-            };
-        }
-        let (action, paths) = match name {
+        let action = match name {
             // `GetFirstNameString` 0x0062ECA0, `GetLastNameString` 0x0062ECB0, `GetFullNameString` 0x0062ECC0,
             // `GetDogNameString` 0x0062ED50.
             "FirstName" => return Some(Cow::Borrowed(&self.names.first)),
@@ -127,52 +116,43 @@ impl Tree {
                 return Some(Cow::Borrowed(full_name));
             }
             "DogName" => return Some(Cow::Borrowed(&self.names.dog)),
-            "InventoryKey" => binding!("ToggleInventory"),
-            "JournalKey" => binding!("ToggleJournal"),
-            "PauseKey" => binding!("TogglePause"),
-            "TacticsKey" => binding!("ToggleTactics"),
-            "AreaMapKey" => binding!("ToggleMap"),
-            "MainMenuKey" => binding!("ToggleMainMenu"),
-            "CharacterRecordKey" => binding!("ToggleCharacterRecord"),
-            "SkillsKey" => binding!("ToggleSkills"),
-            "PartySelectKey" => binding!("ToggleFullPartySelect"),
-            "HoldPositionsKey" => binding!("ToggleHoldParty"),
-            "SwapWeaponsKey" => binding!("SwapWeaponSets"),
+            "InventoryKey" => "ToggleInventory",
+            "JournalKey" => "ToggleJournal",
+            "PauseKey" => "TogglePause",
+            "TacticsKey" => "ToggleTactics",
+            "AreaMapKey" => "ToggleMap",
+            "MainMenuKey" => "ToggleMainMenu",
+            "CharacterRecordKey" => "ToggleCharacterRecord",
+            "SkillsKey" => "ToggleSkills",
+            "PartySelectKey" => "ToggleFullPartySelect",
+            "HoldPositionsKey" => "ToggleHoldParty",
+            "SwapWeaponsKey" => "SwapWeaponSets",
             // The rest of the switch's keys (0x0051D620; DAOLib dev/GUI.md, "Stage 2 token table"): ZoomOutMouse's case
             // pushes "ZoomOut" (0x00AF5BBC, at 0x0051E103) before the binding lookup 0x00894710. A tutorial's "Zoom out
             // (<ZoomOutMouse/>)" read "Zoom out ()" without them, the movie's htmlText dropping the tag it did not
             // know.
-            "RunWalkKey" => binding!("ToggleRunWalk"),
-            "QuickSaveKey" => binding!("QuickSave"),
-            "QuickLoadKey" => binding!("QuickLoad"),
-            "ScreenshotKey" => binding!("Screenshot"),
-            "HighlightKey" => binding!("HighlightObjects"),
-            "MoveForwardKey" => binding!("RunCharacterForward"),
-            "MoveBackwardKey" => binding!("RunCharacterBackward"),
-            "MoveLeftKey" => binding!("RunCharacterLeft"),
-            "MoveRightKey" => binding!("RunCharacterRight"),
-            "CameraLeft" => binding!("MoveCameraLeft"),
-            "CameraRight" => binding!("MoveCameraRight"),
-            "ZoomInMouse" => binding!("ZoomIn"),
-            "ZoomOutMouse" => binding!("ZoomOut"),
-            "SelectChar1" => binding!("SelectPartyMember1"),
-            "SelectChar2" => binding!("SelectPartyMember2"),
-            "SelectChar3" => binding!("SelectPartyMember3"),
-            "SelectChar4" => binding!("SelectPartyMember4"),
-            "SpellsTalentsKey" => binding!("ToggleSpellsTalents"),
+            "RunWalkKey" => "ToggleRunWalk",
+            "QuickSaveKey" => "QuickSave",
+            "QuickLoadKey" => "QuickLoad",
+            "ScreenshotKey" => "Screenshot",
+            "HighlightKey" => "HighlightObjects",
+            "MoveForwardKey" => "RunCharacterForward",
+            "MoveBackwardKey" => "RunCharacterBackward",
+            "MoveLeftKey" => "RunCharacterLeft",
+            "MoveRightKey" => "RunCharacterRight",
+            "CameraLeft" => "MoveCameraLeft",
+            "CameraRight" => "MoveCameraRight",
+            "ZoomInMouse" => "ZoomIn",
+            "ZoomOutMouse" => "ZoomOut",
+            "SelectChar1" => "SelectPartyMember1",
+            "SelectChar2" => "SelectPartyMember2",
+            "SelectChar3" => "SelectPartyMember3",
+            "SelectChar4" => "SelectPartyMember4",
+            "SpellsTalentsKey" => "ToggleSpellsTalents",
             _ => return None,
         };
-        // These actions are all remappable. Tree::get gives a movie's writes precedence, including empty ones.
         let keys = self.keys.get(action);
-        paths
-            .into_iter()
-            .enumerate()
-            .find_map(|(slot, path)| {
-                self.written
-                    .get(path)
-                    .or_else(|| keys.map(|keys| &keys[slot]))
-                    .filter(|text| !text.is_empty())
-            })
+        keys.and_then(|keys| keys.iter().find(|text| !text.is_empty()))
             .map(|value| Cow::Borrowed(value.as_str()))
             .or_else(|| string(399_143).map(Cow::Owned))
     }
@@ -467,16 +447,9 @@ mod tests {
         }
 
         let mut t = named_tree();
-        t.keys.insert("TogglePause".into(), ["Space".into(), "P".into()]);
-        t.written.insert(
-            "InputMappings.Mappings.TogglePause.PrimaryMappedKey".into(),
-            String::new(),
-        );
+        t.keys.insert("TogglePause".into(), [String::new(), "P".into()]);
         assert_eq!(t.replace_designer_tags("<PauseKey/>", &[], no_key_text), "P");
-        t.written.insert(
-            "InputMappings.Mappings.TogglePause.SecondaryMappedKey".into(),
-            "é".into(),
-        );
+        t.keys.insert("TogglePause".into(), [String::new(), "é".into()]);
         assert_eq!(t.replace_designer_tags("<PauseKey/>", &[], no_key_text), "é");
     }
 

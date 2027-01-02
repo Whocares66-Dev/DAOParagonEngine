@@ -332,6 +332,29 @@ impl Options {
         self.values.insert(option.to_owned(), value.trim().to_owned());
     }
 
+    /// Whether `option` (`Section.Key`) is a registered `CClientOptions` attribute.
+    pub fn has_option(&self, option: &str) -> bool {
+        DEFAULTS.iter().any(|d| d.1 == option) || KEPT_EXTRA.contains(&option) || self.values.contains_key(option)
+    }
+
+    /// `SmartData::Attribute::SetFromText` on a `ClientOptions.<Section>.<Key>` attribute (e.g. `popuplayer.gfx`
+    /// writing `ClientOptions.GameOptions.ShowTutorials`). Returns `false` when `option` is not a registered option.
+    pub fn set_from_text(&mut self, option: &str, value: &str) -> bool {
+        if !self.has_option(option) {
+            return false;
+        }
+        let trimmed = value.trim();
+        let normalized = if trimmed.eq_ignore_ascii_case("true") {
+            "1"
+        } else if trimmed.eq_ignore_ascii_case("false") {
+            "0"
+        } else {
+            trimmed
+        };
+        self.set(option, normalized);
+        true
+    }
+
     /// The screen's show (`GUIOptions::OnShow` 0x0072EBE0): the live values copied into the backup that a close puts
     /// back, then the choices' lists built again (`CopyToSaved` 0x005E4880 with `true`, so `build_resolution_choices`).
     /// The copy is of the six groups' options (0x005E4880's loop over +0x570), which the choices are not among, so the

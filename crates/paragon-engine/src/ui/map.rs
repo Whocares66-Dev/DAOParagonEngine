@@ -545,7 +545,7 @@ pub fn world_map_view(
         Query<&mut paragon_core::world::state::standing::Standing>,
     ),
     mut interface: ResMut<paragon_core::gui::Interface>,
-    mut world_map: ResMut<paragon_core::world::worldmap::WorldMap>,
+    world_map: Res<paragon_core::world::worldmap::WorldMap>,
     (install, talks, mut cache): (Res<Install>, Res<Talks>, Local<WorldMapCache>),
     mut streams: ResMut<paragon_core::random::Randoms>,
 ) {
@@ -580,13 +580,6 @@ pub fn world_map_view(
         return;
     }
     let mut t = tree.lock();
-    // What the movie wrote: a pin's RecentlyActivated, kept on the pin (it clears it once the flash is shown).
-    // Bypass Bevy change detection on the read-only fast path so idle frames do not falsely mark `WorldMap` changed.
-    let pin_written =
-        paragon_core::gui::panels::world_map::take_recently_activated(&mut t, world_map.bypass_change_detection());
-    if pin_written {
-        world_map.set_changed();
-    }
     let current_talks = talks.strings();
     let talks_changed = match (&cache.talks, &current_talks) {
         (Some(prev), Some(curr)) => !std::sync::Arc::ptr_eq(prev, curr),
@@ -605,7 +598,7 @@ pub fn world_map_view(
         cache.language = language;
     }
     let wm_tick = world_map.last_changed();
-    let wm_changed = pin_written || world_map.is_changed() || cache.world_map_tick != Some(wm_tick);
+    let wm_changed = world_map.is_changed() || cache.world_map_tick != Some(wm_tick);
     if !wm_changed && !talks_changed && !install_changed && !language_changed {
         return;
     }
