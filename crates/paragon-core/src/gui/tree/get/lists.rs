@@ -144,6 +144,7 @@ impl Tree {
             .chain(self.container.iter_mut().flat_map(|c| c.items.iter_mut()))
             .chain(self.store.iter_mut().flat_map(|s| s.items.iter_mut()))
             .chain(self.members.iter_mut().flat_map(|m| m.equipment.values_mut()))
+            .chain(self.pool_members.iter_mut().flat_map(|m| m.equipment.values_mut()))
             .chain(self.outsider.iter_mut().flat_map(|m| m.equipment.values_mut()))
             .chain(
                 self.upgrade
@@ -170,6 +171,7 @@ impl Tree {
             .chain(self.container.iter().flat_map(|c| c.items.iter()))
             .chain(self.store.iter().flat_map(|s| s.items.iter()))
             .chain(self.members.iter().flat_map(|m| m.equipment.values()))
+            .chain(self.pool_members.iter().flat_map(|m| m.equipment.values()))
             .chain(self.outsider.iter().flat_map(|m| m.equipment.values()))
             .chain(
                 self.upgrade

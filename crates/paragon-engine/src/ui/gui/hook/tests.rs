@@ -1734,3 +1734,84 @@ fn native_gamepad_external_callbacks_and_console_messages_work_through_hook() {
     assert_eq!(tree.controller.quickslot_for_button(0), 3);
     assert!(tree.hold);
 }
+
+/// Store screen `ComparePicker.SetGUISelectedMember` calls `ExternalCommands.SetValue("GUI.SelectedChar", id)`
+/// followed immediately by `RefreshTooltips()` reading `GUI.SelectedChar.Name` and `GUI.SelectedChar.Equipment.<slot>`.
+/// Switching between the controlled hero, an active party companion, and an inactive `Party.PoolMembers` companion must
+/// update both immediate reads and persisted selection across subsequent frames (issue #695).
+#[test]
+fn store_compare_picker_set_value_switches_selected_char_and_equipment() {
+    use paragon_core::game::party::membership;
+    use paragon_core::gui::tree::observer::TokenObserver;
+    use paragon_core::world::state::object::ObjectType;
+
+    let (mut app, mut hook, hero, camp_follower) = party_movie();
+    hook.movie = "store".into();
+    let (active_follower, hero_sword, active_sword, camp_sword) = {
+        let w = rules::rules_mut(app.world_mut());
+        let area = w.place(hero).unwrap().area;
+        let active_follower = w.add(
+            ObjectType::Creature,
+            "alistair",
+            "alistair",
+            area,
+            paragon_core::math::Vec3::ZERO,
+        );
+        membership::set_follower_state(w, active_follower, membership::ACTIVE);
+        w.get_mut(hero).unwrap().name.text = Some("Warden".into());
+        w.get_mut(active_follower).unwrap().name.text = Some("Alistair".into());
+        w.get_mut(camp_follower).unwrap().name.text = Some("Sten".into());
+        let mut equip = |owner, tag, name: &str| {
+            let item = w.add(ObjectType::Item, tag, tag, area, paragon_core::math::Vec3::ZERO);
+            w.insert_part(item, paragon_core::game::items::ItemData::of(&default()));
+            w.get_mut(item).unwrap().name.text = Some(name.into());
+            w.holdings_mut(owner).unwrap().equipped.insert(0, item);
+            item
+        };
+        let hero_sword = equip(hero, "hero_swd", "Warden Blade");
+        let active_sword = equip(active_follower, "ali_swd", "Alistair Blade");
+        let camp_sword = equip(camp_follower, "sten_swd", "Asala");
+        (active_follower, hero_sword, active_sword, camp_sword)
+    };
+    hook.tree.lock().full_screens.show_only(Screen::Store);
+    app.update();
+    hook.tree.lock().file_lists();
+
+    let mut obs = TokenObserver::new("GUI.SelectedChar.Name", 0.0);
+    assert!(obs.update(hook.tree.lock().walk("GUI.SelectedChar.Name"), 0.0));
+    assert_eq!(obs.told(), Some("Warden"));
+    assert_eq!(
+        hook.tree.lock().get("GUI.SelectedChar.Equipment.0.ID"),
+        Some(hero_sword.to_string())
+    );
+
+    for (target, expected_name, expected_item) in [
+        (active_follower, "Alistair", active_sword),
+        (camp_follower, "Sten", camp_sword),
+        (hero, "Warden", hero_sword),
+    ] {
+        hook.fscommand("SetValue", &format!("GUI.SelectedChar {target}"));
+        // Immediate reads inside the same frame (as `CompareEntry` -> `RefreshTooltips()` does).
+        {
+            let tree = hook.tree.lock();
+            assert!(!tree.written.contains_key("GUI.SelectedChar"));
+            assert_eq!(tree.get("GUI.SelectedChar"), Some(target.to_string()));
+            assert_eq!(tree.get("GUI.SelectedChar.Name").as_deref(), Some(expected_name));
+            assert_eq!(
+                tree.get("GUI.SelectedChar.Equipment.0.ID"),
+                Some(expected_item.to_string())
+            );
+            assert!(obs.update(tree.walk("GUI.SelectedChar.Name"), 0.0));
+            assert_eq!(obs.told(), Some(expected_name));
+        }
+        // Selection and equipment persist after the next frame's refresh.
+        app.update();
+        let tree = hook.tree.lock();
+        assert_eq!(tree.screens_creature(), Some(target));
+        assert_eq!(tree.get("GUI.SelectedChar.Name").as_deref(), Some(expected_name));
+        assert_eq!(
+            tree.get("GUI.SelectedChar.Equipment.0.ID"),
+            Some(expected_item.to_string())
+        );
+    }
+}

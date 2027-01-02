@@ -4,13 +4,19 @@ use crate::gui::tree::Tree;
 
 impl Tree {
     /// `GUI::DragonAgeGUISystem::SetSelectedChar` (0x0060C830): the screens' creature (+0x15C); `None` is the
-    /// controlled one. The index follows at once, for a movie that reads it before the tree is next made. The world's
-    /// half, the creature's quickbar (`crate::gui::quickbar::set_selected_char`), is asked of the frame's pass, in
-    /// the order called ([`Self::selected_asks`]).
+    /// controlled one. The index (and `outsider` for a pool member outside the active party) follows at once, for a
+    /// movie that reads it before the tree is next made. The world's half, the creature's quickbar
+    /// (`crate::gui::quickbar::set_selected_char`), is asked of the frame's pass, in the order called
+    /// ([`Self::selected_asks`]).
     pub fn set_selected_char(&mut self, creature: Option<u32>) {
         self.selected_char = creature;
         let id = creature.unwrap_or(self.last_controlled);
         self.selected = self.members.iter().position(|m| m.id == id).unwrap_or(usize::MAX);
+        if self.selected != usize::MAX {
+            self.outsider = None;
+        } else if self.outsider.as_ref().is_none_or(|m| m.id != id) {
+            self.outsider = self.pool_members.iter().find(|m| m.id == id).cloned();
+        }
         self.lists.set_selected_char(self.screens_creature());
         self.selected_asks.push(id);
     }
@@ -132,5 +138,63 @@ mod tests {
         assert_eq!(t.gui_follower, None);
         t.select_default_character(None);
         assert_eq!(t.selected_char, None);
+    }
+
+    /// Selecting a pool member outside the active party updates `outsider` from `pool_members` in the same call
+    /// (and clears stale outsiders when switching to an active member, summon, or unknown id), so immediate movie
+    /// reads (`ComparePicker` -> `RefreshTooltips`) see the new creature before the next refresh.
+    #[test]
+    fn set_selected_char_syncs_outsider_from_pool_members_immediately() {
+        use crate::gui::views::Member;
+
+        let member = |id, name: &str| Member {
+            id,
+            name: name.into(),
+            ..Member::default()
+        };
+        let mut t = Tree {
+            members: vec![member(4, "Hero"), member(5, "Alistair")],
+            pool_members: vec![
+                member(4, "Hero"),
+                member(5, "Alistair"),
+                member(8, "Sten"),
+                member(9, "Wynne"),
+            ],
+            last_controlled: 4,
+            ..Tree::default()
+        };
+        t.summons[0] = Some(member(30, "Wolf"));
+
+        t.set_selected_char(Some(8));
+        assert_eq!(t.selected, usize::MAX);
+        assert_eq!(t.screens_creature(), Some(8));
+        assert_eq!(t.get("GUI.SelectedChar.Name").as_deref(), Some("Sten"));
+
+        // Switching from one pool outsider to another replaces `outsider` immediately.
+        t.set_selected_char(Some(9));
+        assert_eq!(t.screens_creature(), Some(9));
+        assert_eq!(t.get("GUI.SelectedChar.Name").as_deref(), Some("Wynne"));
+
+        // Switching to a summon clears the stale outsider and resolves the summon.
+        t.set_selected_char(Some(30));
+        assert!(t.outsider.is_none());
+        assert_eq!(t.screens_creature(), Some(30));
+        assert_eq!(t.get("GUI.SelectedChar.Name").as_deref(), Some("Wolf"));
+
+        // Switching to an active member clears `outsider`.
+        t.set_selected_char(Some(8));
+        assert!(t.outsider.is_some());
+        t.set_selected_char(Some(5));
+        assert!(t.outsider.is_none());
+        assert_eq!(t.selected, 1);
+        assert_eq!(t.get("GUI.SelectedChar.Name").as_deref(), Some("Alistair"));
+
+        // Switching to an unknown id clears any stale outsider rather than returning it.
+        t.set_selected_char(Some(8));
+        assert_eq!(t.screens_creature(), Some(8));
+        t.set_selected_char(Some(u32::MAX));
+        assert!(t.outsider.is_none());
+        assert_eq!(t.screens_creature(), None);
+        assert_eq!(t.get("GUI.SelectedChar.Name"), None);
     }
 }

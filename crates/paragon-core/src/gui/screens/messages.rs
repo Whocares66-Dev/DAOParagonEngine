@@ -42,6 +42,17 @@ impl Tree {
             value
         };
         match path {
+            // `GUI::DragonAgeGUISystem`'s `SelectedChar` (+0x15C, `SmartData::Attribute<ObjectID, ...>`): written
+            // directly by movies such as `store.gfx`'s `ComparePicker.SetGUISelectedMember`. `SetFromText` reads an
+            // unsigned ObjectID (`wstringstream >> unsigned int`, leaving the current selection intact on extraction
+            // failure) and never stores a text override in `written`.
+            "GUI.SelectedChar" => {
+                let mut rest = value;
+                if let Some(id) = crate::game::combat::read_unsigned(&mut rest) {
+                    self.set_selected_char(Some(id));
+                }
+                return None;
+            }
             // The player's attributes (CCPlayer +0x64 and +0x74, saved as 16295 and 16296), written by Map.as.
             "Player.MapZoom" => self.map_zoom = paragon_math::parse::wcstod_f32(value),
             "Player.LegendVisible" => self.legend_visible = matches!(value, "true" | "1"),

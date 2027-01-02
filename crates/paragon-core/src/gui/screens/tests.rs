@@ -1364,3 +1364,90 @@ fn armycontrol_and_floatylayer_are_hidden_outside_in_game_front_end() {
     assert!(in_game.screen_open("armycontrol"));
     assert!(in_game.screen_open("floatylayer"));
 }
+
+/// `SetValue("GUI.SelectedChar", <id>)` (used by `store.gfx`'s `ComparePicker.SetGUISelectedMember`) updates the
+/// selected character via `Tree::set_selected_char` without caching a text override in `written`, immediately
+/// updating `GUI.SelectedChar.Name`, `GUI.SelectedChar.Equipment.<slot>`, and token observers for both active party
+/// members and inactive `Party.PoolMembers` companions.
+#[test]
+fn set_value_gui_selected_char_updates_selection_and_equipment_immediately() {
+    use crate::gui::tree::observer::TokenObserver;
+    use crate::gui::views::Member;
+
+    let equipped = |id, name: &str, item_id, item_name: &str| {
+        let mut m = Member {
+            id,
+            name: name.into(),
+            ..Member::default()
+        };
+        m.equipment.insert(
+            0,
+            ItemView {
+                id: item_id,
+                name: item_name.into(),
+                ..ItemView::default()
+            },
+        );
+        m
+    };
+    let hero = equipped(4, "Hero", 101, "Hero Sword");
+    let alistair = equipped(5, "Alistair", 102, "Alistair Sword");
+    let sten = equipped(8, "Sten", 103, "Sten Greatsword");
+    let wynne = equipped(9, "Wynne", 104, "Wynne Staff");
+
+    let mut t = Tree {
+        members: vec![hero.clone(), alistair.clone()],
+        pool_members: vec![hero, alistair, sten, wynne],
+        last_controlled: 4,
+        ..Tree::default()
+    };
+    t.file_lists();
+
+    let mut name_obs = TokenObserver::new("GUI.SelectedChar.Name", 0.0);
+    assert!(name_obs.update(t.walk("GUI.SelectedChar.Name"), 0.0));
+    assert_eq!(name_obs.told(), Some("Hero"));
+
+    // Active party member via `SetValue`.
+    assert_eq!(t.set_value("GUI.SelectedChar 5"), None);
+    assert!(!t.written.contains_key("GUI.SelectedChar"));
+    assert_eq!(t.selected_char, Some(5));
+    assert_eq!(t.get("GUI.SelectedChar").as_deref(), Some("5"));
+    assert_eq!(t.get("GUI.SelectedChar.Name").as_deref(), Some("Alistair"));
+    assert_eq!(t.get("GUI.SelectedChar.Equipment.0.ID").as_deref(), Some("102"));
+    assert_eq!(
+        t.get("GUI.SelectedChar.Equipment.0.Name").as_deref(),
+        Some("Alistair Sword")
+    );
+    assert!(name_obs.update(t.walk("GUI.SelectedChar.Name"), 0.0));
+    assert_eq!(name_obs.told(), Some("Alistair"));
+
+    // Inactive pool member (outside `members`): immediately readable before any refresh.
+    assert_eq!(t.set_value("GUI.SelectedChar 8"), None);
+    assert!(!t.written.contains_key("GUI.SelectedChar"));
+    assert_eq!(t.selected_char, Some(8));
+    assert_eq!(t.get("GUI.SelectedChar").as_deref(), Some("8"));
+    assert_eq!(t.get("GUI.SelectedChar.Name").as_deref(), Some("Sten"));
+    assert_eq!(t.get("GUI.SelectedChar.Equipment.0.ID").as_deref(), Some("103"));
+    assert_eq!(t.item(103).map(|i| i.name.as_str()), Some("Sten Greatsword"));
+    assert!(name_obs.update(t.walk("GUI.SelectedChar.Name"), 0.0));
+    assert_eq!(name_obs.told(), Some("Sten"));
+
+    // Switching to another inactive pool member via `SetValueUnicode` and normalized token path.
+    assert_eq!(t.set_value_unicode(".GUI..SelectedChar 9"), None);
+    assert_eq!(t.get("GUI.SelectedChar.Name").as_deref(), Some("Wynne"));
+    assert_eq!(t.get("GUI.SelectedChar.Equipment.0.ID").as_deref(), Some("104"));
+    assert!(name_obs.update(t.walk("GUI.SelectedChar.Name"), 0.0));
+    assert_eq!(name_obs.told(), Some("Wynne"));
+
+    // Extraction failure leaves the current selection intact and writes nothing to `written`.
+    for bad in [
+        "GUI.SelectedChar NaN",
+        "GUI.SelectedChar",
+        "GUI.SelectedChar 99999999999999999999",
+    ] {
+        assert_eq!(t.set_value(bad), None, "{bad}");
+        assert_eq!(t.selected_char, Some(9), "{bad}");
+        assert_eq!(t.get("GUI.SelectedChar.Name").as_deref(), Some("Wynne"), "{bad}");
+        assert!(!t.written.contains_key("GUI.SelectedChar"), "{bad}");
+    }
+}
