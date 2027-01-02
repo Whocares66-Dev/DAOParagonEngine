@@ -47,7 +47,39 @@ pub(crate) mod volumetric_fog;
 pub(crate) mod wearers;
 
 use bevy::prelude::*;
-use bevy::render::render_resource::Extent3d;
+use bevy::render::render_resource::{
+    CachedPipelineState, CachedRenderPipelineId, Extent3d, PipelineCache, RenderPipelineDescriptor,
+};
+
+/// Returns a cached render pipeline's descriptor once `PipelineCache::process_queue` has drained
+/// it into `PipelineCache::pipelines`, or `None` while it is still queued or invalid (#696).
+///
+/// Bevy's `PipelineCache::get_render_pipeline_descriptor` panics on newly queued pipelines that
+/// have not yet been processed; callers must go through this helper or
+/// [`compiled_render_pipeline_descriptor`] (enforced by `clippy.toml`).
+pub(crate) fn render_pipeline_descriptor(
+    cache: &PipelineCache,
+    id: CachedRenderPipelineId,
+) -> Option<&RenderPipelineDescriptor> {
+    if matches!(cache.get_render_pipeline_state(id), CachedPipelineState::Queued) {
+        return None;
+    }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "guarded by CachedPipelineState::Queued check above"
+    )]
+    Some(cache.get_render_pipeline_descriptor(id))
+}
+
+/// Returns a cached render pipeline's descriptor only once its GPU pipeline has finished compiling.
+pub(crate) fn compiled_render_pipeline_descriptor(
+    cache: &PipelineCache,
+    id: CachedRenderPipelineId,
+) -> Option<&RenderPipelineDescriptor> {
+    cache.get_render_pipeline(id)?;
+    #[expect(clippy::disallowed_methods, reason = "guarded by get_render_pipeline check above")]
+    Some(cache.get_render_pipeline_descriptor(id))
+}
 
 /// Maximum physical viewport width (`1920`) before resolution-adaptive half-res post-processing activates.
 pub(crate) const HALF_RES_MAX_WIDTH: u32 = 1920;

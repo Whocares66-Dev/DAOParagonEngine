@@ -116,6 +116,11 @@ pub(super) fn build_fade_prepass_descriptors(
 /// Queues `(depth_only, color_equal)` twin pipelines for any [`FadeGroup`] items currently in
 /// `Transparent3d`. Runs in `RenderSystems::PhaseSort` so Bevy's `process_pipeline_queue_system`
 /// compiles newly queued variants before the render graph runs on the same frame.
+///
+/// Pipelines newly queued during `RenderSystems::Queue` are not yet in `PipelineCache::pipelines`
+/// until `process_pipeline_queue_system` runs in `RenderSystems::Render`;
+/// [`crate::render::render_pipeline_descriptor`] returns `None` for them (and invalid IDs), so we
+/// defer inspecting their descriptor until the next frame rather than panicking (#696).
 pub(super) fn prepare_fade_prepass_pipelines(
     stages: Res<StageEntities>,
     phases: Res<ViewSortedRenderPhases<Transparent3d>>,
@@ -130,13 +135,18 @@ pub(super) fn prepare_fade_prepass_pipelines(
             if !stages.fade_groups.contains_key(&item.main_entity()) {
                 continue;
             }
-            fade_pipelines.pairs.entry(item.pipeline).or_insert_with(|| {
-                let source = cache.get_render_pipeline_descriptor(item.pipeline);
-                let (depth_desc, color_desc) = build_fade_prepass_descriptors(source)?;
+            if fade_pipelines.pairs.contains_key(&item.pipeline) {
+                continue;
+            }
+            let Some(source) = crate::render::render_pipeline_descriptor(&cache, item.pipeline) else {
+                continue;
+            };
+            let pair = build_fade_prepass_descriptors(source).map(|(depth_desc, color_desc)| {
                 let depth_id = cache.queue_render_pipeline(depth_desc);
                 let color_id = cache.queue_render_pipeline(color_desc);
-                Some((depth_id, color_id))
+                (depth_id, color_id)
             });
+            fade_pipelines.pairs.insert(item.pipeline, pair);
         }
     }
 }
@@ -472,5 +482,92 @@ mod tests {
                 (5, None), // hair pass 3 single-pass
             ]
         );
+    }
+
+    /// Regression test for #696: pipelines newly queued during `RenderSystems::Queue` are not yet in
+    /// `PipelineCache::pipelines` when `prepare_fade_prepass_pipelines` runs in `PhaseSort`.
+    /// Skipping `CachedPipelineState::Queued` avoids panicking in `get_render_pipeline_descriptor`
+    /// and retries cleanly once `PipelineCache::process_queue` has drained them.
+    #[test]
+    fn skips_unprocessed_queued_pipelines_until_process_queue_drains_them() {
+        use bevy::core_pipeline::core_3d::TransparentSortingInfo3d;
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::render::render_phase::{DrawFunctionId, PhaseItemExtraIndex};
+        use bevy::render::sync_world::MainEntity;
+        use bevy::render::view::RetainedViewEntity;
+
+        let Some(gpu) = crate::render::test_gpu::resources() else {
+            return;
+        };
+        let cache = PipelineCache::new(gpu.0, false);
+        let source_id = cache.queue_render_pipeline(test_descriptor(
+            true,
+            CompareFunction::GreaterEqual,
+            Some(BlendState::ALPHA_BLENDING),
+            ColorWrites::ALL,
+        ));
+
+        let mut world = World::new();
+        let group_entity = world.spawn_empty().id();
+        let faded_entity = MainEntity::from(world.spawn_empty().id());
+        let invalid_entity = MainEntity::from(world.spawn_empty().id());
+
+        let mut stages = StageEntities::default();
+        stages.fade_groups.insert(faded_entity, FadeGroup(group_entity));
+        stages.fade_groups.insert(invalid_entity, FadeGroup(group_entity));
+
+        let mut phase = SortedRenderPhase::<Transparent3d>::default();
+        for (entity, pipeline) in [
+            (faded_entity, source_id),
+            (invalid_entity, CachedRenderPipelineId::INVALID),
+        ] {
+            phase.add_retained(Transparent3d {
+                sorting_info: TransparentSortingInfo3d::Sorted {
+                    mesh_center: Vec3::ZERO,
+                    depth_bias: 0.0,
+                },
+                distance: 1.0,
+                pipeline,
+                entity: (Entity::PLACEHOLDER, entity),
+                draw_function: DrawFunctionId(0),
+                batch_range: 0..1,
+                extra_index: PhaseItemExtraIndex::None,
+                indexed: true,
+            });
+        }
+        let mut phases = ViewSortedRenderPhases::<Transparent3d>::default();
+        phases.insert(RetainedViewEntity::new(group_entity.into(), None, 0), phase);
+
+        world.insert_resource(stages);
+        world.insert_resource(phases);
+        world.insert_resource(cache);
+        world.init_resource::<FadePrepassPipelines>();
+
+        // Frame 0 PhaseSort: source_id is still in `new_pipelines` (not in `pipelines`).
+        world.run_system_once(prepare_fade_prepass_pipelines).unwrap();
+        assert!(
+            !world.resource::<FadePrepassPipelines>().pairs.contains_key(&source_id),
+            "unprocessed pipeline must be deferred rather than cached as ineligible"
+        );
+        assert!(
+            !world
+                .resource::<FadePrepassPipelines>()
+                .pairs
+                .contains_key(&CachedRenderPipelineId::INVALID),
+            "invalid pipeline id must be safely skipped"
+        );
+
+        // Frame 0 Render: `process_queue` drains `source_id` into `PipelineCache::pipelines`.
+        world.resource_mut::<PipelineCache>().process_queue();
+
+        // Frame 1 PhaseSort: `source_id` is now inspectable and its `(depth, color)` twins are queued.
+        world.run_system_once(prepare_fade_prepass_pipelines).unwrap();
+        let (depth_id, color_id) = world
+            .resource::<FadePrepassPipelines>()
+            .get(source_id)
+            .expect("twins must be queued once process_queue drains source_id");
+        assert_ne!(depth_id, source_id);
+        assert_ne!(color_id, source_id);
+        assert_ne!(depth_id, color_id);
     }
 }

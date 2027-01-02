@@ -1,0 +1,5 @@
+disallowed-methods = [
+    { path = "bevy_render::render_resource::pipeline_cache::PipelineCache::get_render_pipeline_descriptor", reason = "panics on queued/unprocessed pipeline IDs (#696); use crate::render::render_pipeline_descriptor or compiled_render_pipeline_descriptor instead" },
+    { path = "bevy_render::render_resource::pipeline_cache::PipelineCache::get_compute_pipeline_descriptor", reason = "panics on queued/unprocessed pipeline IDs (#696); guard with get_compute_pipeline_state / get_compute_pipeline via a safe helper" },
+    { path = "bevy_render::render_resource::pipeline_cache::PipelineCache::get_mesh_pipeline_descriptor", reason = "panics on queued/unprocessed pipeline IDs (#696); guard with get_render_pipeline_state / get_render_pipeline via a safe helper" },
+]

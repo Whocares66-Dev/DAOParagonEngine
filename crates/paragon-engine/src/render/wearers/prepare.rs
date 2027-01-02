@@ -48,8 +48,10 @@ impl NumberPipelines {
     fn advance(&mut self, cache: &PipelineCache, shader: &Handle<Shader>) -> bool {
         let mut ready = true;
         for (&prepass, number) in &mut self.by_prepass {
-            if number.is_none() && cache.get_render_pipeline(prepass).is_some() {
-                let descriptor = number_pipeline(cache.get_render_pipeline_descriptor(prepass), shader.clone());
+            if number.is_none()
+                && let Some(source) = crate::render::compiled_render_pipeline_descriptor(cache, prepass)
+            {
+                let descriptor = number_pipeline(source, shader.clone());
                 *number = Some(cache.queue_render_pipeline(descriptor));
             }
             ready &= number.is_some_and(|id| cache.get_render_pipeline(id).is_some());

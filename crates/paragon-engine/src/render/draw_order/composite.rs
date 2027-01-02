@@ -174,8 +174,8 @@ fn prepare(
                 .into_iter()
                 .flat_map(|phase| phase.items.values())
                 .map(|item| {
-                    cache.get_render_pipeline(item.pipeline).is_some()
-                        && uses_authored_target(cache.get_render_pipeline_descriptor(item.pipeline))
+                    crate::render::compiled_render_pipeline_descriptor(&cache, item.pipeline)
+                        .is_some_and(uses_authored_target)
                 }),
         );
         let has_rings = has_gui(&gui, key);

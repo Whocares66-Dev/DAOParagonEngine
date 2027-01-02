@@ -64,8 +64,8 @@ pub(super) fn order_transparent(
             |entity| resolve_transparent_origin(entity, &stages.bounds_origins, instances.as_ref(), buffers.as_deref()),
             |entity| stages.sub_orders.get(&entity).copied().unwrap_or(0),
             |item| {
-                cache.get_render_pipeline(item.pipeline).is_some()
-                    && super::composite::uses_authored_target(cache.get_render_pipeline_descriptor(item.pipeline))
+                crate::render::compiled_render_pipeline_descriptor(&cache, item.pipeline)
+                    .is_some_and(super::composite::uses_authored_target)
             },
         );
         keep_blended_unbatched(phase, draw_material, blended_draws);
