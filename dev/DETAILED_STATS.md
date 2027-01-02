@@ -4,7 +4,7 @@ Canonical language, layout, and formatting rules for Paragon's **Detailed stats*
 
 ## 1. Section Headers & Scope Ordering
 
-- Every ability `Effects` section uses one of these canonical headers, ordered strictly from closest to the caster to furthest from the caster:
+- Every ability `Effects` section (both authored specs and generic/modded probed abilities via `SpecBuilder::emit_probed` + `RecipientMask::resolve`) uses one of these canonical headers, ordered strictly from closest to the caster to furthest from the caster:
   1. `Effects (Self)`
   2. `Effects (Ally)` / `Effects (Allies)` / `Effects (Fallen Allies)`
   3. `Effects (Party)`
@@ -67,7 +67,8 @@ Canonical language, layout, and formatting rules for Paragon's **Detailed stats*
 ## 7. Weapon Hits & Multi-Hit Abilities
 
 - Each distinct weapon strike gets its own `Physical damage` row so multi-hit talents show exact per-hand values (`Physical damage (main hand)`, `Physical damage (offhand)`, `Physical damage (shield)`).
-- Hand qualifiers (`(main hand)`, `(offhand)`, `(shield)`) stay inline on `Physical damage` to identify the strike; hit modifiers (`(Critical hit)`, `(3x critical hit)`, `(Backstab)`, `(Maximized damage)`) go on indented sub-lines beneath that hit.
+- Hand qualifiers (`(main hand)`, `(offhand)`, `(shield)`) stay inline on `Physical damage` to identify the strike; hit modifiers (`(Critical hit)`, `(3x critical hit)`, `(Backstab)`, `(Maximized damage)`, `(+10 Attack)`, `(+2 Armor penetration)`) go on indented sub-lines beneath each strike they apply to.
+- Attacker strike-roll bonuses (`Attack`, `Armor penetration`) MUST use `SpecBuilder::hit_prop` beneath the corresponding `weapon_hit` row — never top-level `b.prop(ATTACK, ...)` / `b.prop(ARMOR_PENETRATION, ...)` rows inside `Effects (Target)`, where they would read as stat buffs applied to the target.
 
 ## 8. Combos, Passive Synergies, & Secondary Phases
 
@@ -85,8 +86,8 @@ Canonical language, layout, and formatting rules for Paragon's **Detailed stats*
 
 ## 10. Color Semantics
 
-- **Green** (`good`): beneficial changes (`+Attack`, `-Fatigue`, `-Injuries`, `-Ranged aim speed`, `+Health`, `Immune`, `Threat  Cleared`).
-- **Red** (`bad`): detrimental changes (`-Defense`, `+Fatigue`, `+Threat`, `+Ranged aim speed`, `Blocked`). Note that `+Threat` is always colored red for consistency even on tanking abilities like Taunt.
+- **Green** (`good`): beneficial changes to that section's recipient (`+Attack`, `-Fatigue`, `-Injuries`, `-Ranged aim speed`, `+Health`, `Immune`, `Threat  Cleared`, `-Damage taken`).
+- **Red** (`bad`): detrimental changes to that section's recipient (`-Defense`, `+Fatigue`, `+Threat`, `+Ranged aim speed`, `+Damage taken`, `Blocked`). Note that `+Threat` is always colored red and always routed to `Effects (Self)` via `SpecBuilder::self_threat*` (shared by specs, `abi_base::threat_impact`, and generic script probes), and `Damage taken` always uses `SpecBuilder::damage_taken`.
 - **Neutral** (`plain`): direct damage amounts, durations, radii, frequencies, status durations (`Stun  4s`), `Instant kill` thresholds/chances, and set tiers/ranks (`Weapon talent tier`, `Trap tier`, `Stealth rank`, `Max rank`).
 
 ## 11. Stat Breakdowns (`breakdown.rs`)
@@ -114,8 +115,9 @@ The following patterns are intentional and permitted when the underlying mechani
 - **Isolated Dain's Fixes hooks (`dains_fixes.rs`)**: Any compatibility check specific to **Dain's Fixes** (`m2da_dfopts.gda`, M2DA table `453_215_378`) MUST stay isolated inside `crates/paragon-core/src/gui/detailed_stats/dains_fixes.rs` and MUST only be added for tweaks implemented in non-cast engine event hooks (`EVENT_TYPE_COMMAND_PENDING`, `EVENT_TYPE_EQUIP`, `EVENT_TYPE_ATTACK_IMPACT`, `EVENT_TYPE_DAMAGED`) that a single-cast sandbox probe cannot observe directly. Every helper must return `false` / `0` cleanly when `m2da_dfopts` is absent:
   - `OPT_EVASION_NO_INTERRUPT` (`5`): hides Evasion's animation-interrupting dodge roll.
   - `OPT_TRUE_DISPLAY_DAMAGE` (`7`): suppresses the vanilla `"Weapon speed"` residual adjustment in character-sheet damage breakdowns when true damage or DPS display is enabled.
+  - `OPT_DUAL_WEAPON_EXPERT_FIX` (`29`): replaces vanilla Dual-Weapon Expert's flat `7` / `5s` bleed with `7 + Level` over `Max(5, 2 + Level / 5)` (or fixed `5s` when mode `2`).
   - `OPT_CRUSHING_PRISON_BOSSES` (`64`): omits `(Non-boss)` on Crushing Prison's paralysis.
-  - `OPT_DUAL_STRIKING_ANIM_SPEED` (`66`): shows Dual Striking's reduced attack animation speed penalty.
+  - `OPT_DUAL_STRIKING_ANIM_SPEED` (`66`): shows Dual Striking's exact `Attack speed` penalty (`-33.3%`, or `-20%` with Dual-Weapon Mastery).
 
 ## 14. Automated Verification
 

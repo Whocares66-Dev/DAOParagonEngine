@@ -9,10 +9,11 @@
 
 use paragon_types::constants::property::{ARMOR, ARMOR_PENETRATION, ATTACK, DEFENSE, LEVEL, SPELLPOWER};
 
-use super::{EffectSection, SpecBuilder, combo_name, sp_elem_damage};
-use crate::gui::detailed_stats::format::{format_num, property_name};
+use super::{EffectSection, SpecBuilder, combo_name, elem_formula, sp_elem_damage};
+use crate::gui::detailed_stats::format::format_num;
+use crate::gui::detailed_stats::probe::ProbeTarget;
 use crate::gui::detailed_stats::props::{
-    PROP_ATTACK_SPEED, PROP_COMBAT_HEALTH_REGEN, PROP_COMBAT_MANA_REGEN, PROP_DAMAGE_BONUS_COLD,
+    EPSILON, PROP_ATTACK_SPEED, PROP_COMBAT_HEALTH_REGEN, PROP_COMBAT_MANA_REGEN, PROP_DAMAGE_BONUS_COLD,
     PROP_DAMAGE_BONUS_ELECTRICITY, PROP_DAMAGE_BONUS_FIRE, PROP_DAMAGE_BONUS_NATURE, PROP_DAMAGE_BONUS_SPIRIT,
     PROP_FATIGUE, PROP_MANA_REGEN, PROP_MENTAL_RESISTANCE, PROP_MISSILE_DEFLECTION, PROP_PHYSICAL_RESISTANCE,
     PROP_RANGED_AIM_SPEED, PROP_RES_FIRE as PROP_FIRE_RESISTANCE, PROP_SPELL_RESISTANCE,
@@ -62,8 +63,8 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Rejuvenate (spell_singletarget 10200): +8 Mana/Stamina Regen (in & out of combat) for 10s
         10_200 => {
-            b.prop(PROP_MANA_REGEN, b.ctx.probed_mod(PROP_MANA_REGEN, 8.0));
-            b.prop(PROP_COMBAT_MANA_REGEN, b.ctx.probed_mod(PROP_COMBAT_MANA_REGEN, 8.0));
+            b.probed_prop(PROP_MANA_REGEN, 8.0);
+            b.probed_prop(PROP_COMBAT_MANA_REGEN, 8.0);
             b.duration(b.ctx.probed_mod_dur(PROP_MANA_REGEN, 10.0));
         }
         // Regeneration (spell_singletarget 10210): (100 + Spellpower) total over 10s (1/10 under Blood Magic)
@@ -83,8 +84,8 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Mass Rejuvenation (spell_singletarget 10207): Party +5 Mana/Stamina Regen (in & out of combat) for 15s
         10_207 => {
             b.section(EffectSection::Party);
-            b.prop(PROP_MANA_REGEN, b.ctx.probed_mod(PROP_MANA_REGEN, 5.0));
-            b.prop(PROP_COMBAT_MANA_REGEN, b.ctx.probed_mod(PROP_COMBAT_MANA_REGEN, 5.0));
+            b.probed_prop(PROP_MANA_REGEN, 5.0);
+            b.probed_prop(PROP_COMBAT_MANA_REGEN, 5.0);
             b.duration(b.ctx.probed_mod_dur(PROP_MANA_REGEN, 15.0));
         }
         // Heroic Offense (spell_singletarget 10206): +(100 + Spellpower) * 0.1 Attack for 20s
@@ -117,16 +118,13 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.section(EffectSection::Self_);
             b.probed_prop(PROP_COMBAT_MANA_REGEN, -3.0);
             b.section(EffectSection::Party);
-            b.signed("Movement speed", b.ctx.probed_movement_pct(30.0), true, true);
-            b.prop(PROP_ATTACK_SPEED, b.ctx.probed_mod(PROP_ATTACK_SPEED, -0.25));
-            b.prop(ATTACK, b.ctx.probed_mod(ATTACK, -5.0));
+            b.movement_speed(30.0);
+            b.probed_prop(PROP_ATTACK_SPEED, -0.25);
+            b.probed_prop(ATTACK, -5.0);
             if let Some(aim) = b.ctx.probed_mod_or_unprobed(PROP_RANGED_AIM_SPEED, 0.8) {
                 b.prop(PROP_RANGED_AIM_SPEED, aim);
             }
-            b.emit_extra_probed_mods(
-                None,
-                &[PROP_COMBAT_MANA_REGEN, PROP_ATTACK_SPEED, ATTACK, PROP_RANGED_AIM_SPEED],
-            );
+            b.emit_extra_probed_mods(&[PROP_COMBAT_MANA_REGEN, PROP_ATTACK_SPEED, ATTACK, PROP_RANGED_AIM_SPEED]);
         }
         // Glyph of Paralysis (spell_singletarget 11001, trap 301): Paralyze 10s (Physical resist), 2.5m, 60s;
         // Paralysis Explosion (w/ Glyph of Repulsion): Automatic Paralyze 20s (area, hits allies), 7.5m
@@ -135,12 +133,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.plain("Paralyze (Physical resistance check)", "10s");
             b.aoe_or("Radius", 2.5);
             b.duration(b.ctx.probed_aoe_dur(60.0));
-            b.blank_line();
-            let cname = combo_name(b, COMBO_PARALYSIS_EXPLOSION, "Paralysis Explosion");
-            b.note(&crate::i18n::trf("{0} (w/ Glyph of Repulsion)", &[&cname]));
-            b.sub_plain("Paralyze", "20s");
-            b.sub_sub_note("(Automatic, hits allies)");
-            b.sub_plain("Radius", "7.5m");
+            emit_paralysis_explosion(b, "{0} (w/ Glyph of Repulsion)");
         }
         // Glyph of Warding (spell_aoe_duration 10601, aoe 230): Allies +30 Defense, +50 Mental Res, +30 Missile Deflection, 20s
         10_601 => {
@@ -158,12 +151,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.note("Knockback (Physical resistance check)");
             b.aoe_or("Radius", 2.5);
             b.duration(b.ctx.probed_aoe_dur(20.0));
-            b.blank_line();
-            let cname = combo_name(b, COMBO_PARALYSIS_EXPLOSION, "Paralysis Explosion");
-            b.note(&crate::i18n::trf("{0} (w/ Glyph of Paralysis)", &[&cname]));
-            b.sub_plain("Paralyze", "20s");
-            b.sub_sub_note("(Automatic, hits allies)");
-            b.sub_plain("Radius", "7.5m");
+            emit_paralysis_explosion(b, "{0} (w/ Glyph of Paralysis)");
         }
         // Glyph of Neutralization (spell_aoe_duration 17028): Dispels magic, drains all Mana, blocks Mana Regen & Spells, 20s
         17_028 => {
@@ -183,17 +171,11 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Grease Fire (aoe 204, sys_comboeffects.ncs): flat 30 Fire DoT over 20s (ticks every 1.5s, no SP scaling)
         11_113 => {
             let fire_bonus = b.ctx.prop_total(PROP_DAMAGE_BONUS_FIRE);
-            let fire_mult = b.ctx.elem_damage_mult(PROP_DAMAGE_BONUS_FIRE);
-            let fire_dmg = 30.0 * fire_mult;
-            let fire_formula = if fire_bonus.abs() >= 0.005 {
-                format!(
-                    "30 x {} (Fire Damage Bonus +{}%)\n\nOver 20s (ticks every 1.5s)",
-                    format_num(fire_mult),
-                    format_num(fire_bonus)
-                )
-            } else {
-                "30\n\nOver 20s (ticks every 1.5s)".to_owned()
-            };
+            let fire_dmg = 30.0 * b.ctx.elem_damage_mult(PROP_DAMAGE_BONUS_FIRE);
+            let fire_formula = format!(
+                "{}\n\nOver 20s (ticks every 1.5s)",
+                elem_formula("30", fire_bonus, "Fire")
+            );
             b.movement_speed(-50.0);
             b.note("Knockdown (Physical resistance check)");
             b.aoe_persistent(203, 7.5);
@@ -250,7 +232,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             let (power, _) = sp_weapon_buff(sp, 7.5, 1.0, 10.0);
             let scale = b.ctx.tables.m2da_float(107, "Float0", 3000, "").unwrap_or(2.0);
             let dmg = power * scale;
-            let formula = if (scale - 1.0).abs() >= 0.005 {
+            let formula = if (scale - 1.0).abs() >= EPSILON {
                 format!(
                     "{} x Floor(Spellpower / 7.5)\nMin: {}\nMax: {}",
                     format_num(scale),
@@ -368,10 +350,6 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // +50% Fire Res, +10 Def, Knockdown, Freeze 4s on 3rd tick (or -50% Move Speed on elites/bosses), 10m, 30s
         13_000 => {
             let (tick, formula) = sp_elem_damage(b, 0.1, Some((PROP_DAMAGE_BONUS_COLD, "Cold")));
-            let (storm_tick, storm_formula) =
-                sp_elem_damage(b, 0.4, Some((PROP_DAMAGE_BONUS_ELECTRICITY, "Electricity")));
-            let storm_rad = b.ctx.persistent_radius(233);
-            let storm_rad = if storm_rad > 0.0 { storm_rad } else { 20.0 };
             b.plain_formula(
                 "Cold damage",
                 format!("{} / 2s", format_num(tick)),
@@ -384,18 +362,9 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.plain("Freeze (Physical resistance check)", "4s");
             b.sub_note("(On 3rd tick)");
             b.sub_note("(-50% movement speed vs. lieutenant+)");
-            b.aoe_or("Radius", 10.0);
+            b.aoe_persistent(206, 10.0);
             b.duration(b.ctx.probed_aoe_dur(30.0));
-            b.blank_line();
-            let storm_name = combo_name(b, COMBO_STORM_OF_THE_CENTURY, "Storm of the Century");
-            b.note(&crate::i18n::trf("{0} (w/ Tempest + Spell Might)", &[&storm_name]));
-            b.sub_plain_formula(
-                "Electricity damage",
-                format!("{} / 2s", format_num(storm_tick)),
-                &format!("{storm_formula}\n\nTicks every 2.05s (-100 caster Mana)"),
-            );
-            b.sub_plain("Radius", format!("{}m", format_num(storm_rad)));
-            b.sub_duration(30.0);
+            emit_storm_of_the_century(b, "{0} (w/ Tempest + Spell Might)");
             b.blank_line();
             let quench_name = combo_name(b, COMBO_FLAME_QUENCHER, "Flame-Quencher");
             let gf_name = combo_name(b, COMBO_GREASE_FIRE, "Grease Fire");
@@ -415,84 +384,14 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Tempest (spell_aoe_duration 14002, aoe 213): (100 + Spellpower) * 0.1 Electricity every 2s, 10m, 30s
         14_002 => {
-            let (tick, formula) = sp_elem_damage(b, 0.1, Some((PROP_DAMAGE_BONUS_ELECTRICITY, "Electricity")));
-            let (storm_tick, storm_formula) =
-                sp_elem_damage(b, 0.4, Some((PROP_DAMAGE_BONUS_ELECTRICITY, "Electricity")));
-            let storm_rad = b.ctx.persistent_radius(233);
-            let storm_rad = if storm_rad > 0.0 { storm_rad } else { 20.0 };
-            b.plain_formula(
-                "Electricity damage",
-                format!("{} / 2s", format_num(tick)),
-                &format!("{formula}\n\nTicks every 2s"),
-            );
-            b.aoe_or("Radius", 10.0);
-            b.duration(30.0);
-            b.blank_line();
-            let storm_name = combo_name(b, COMBO_STORM_OF_THE_CENTURY, "Storm of the Century");
-            b.note(&crate::i18n::trf("{0} (w/ Blizzard + Spell Might)", &[&storm_name]));
-            b.sub_plain_formula(
-                "Electricity damage",
-                format!("{} / 2s", format_num(storm_tick)),
-                &format!("{storm_formula}\n\nTicks every 2.05s (-100 caster Mana)"),
-            );
-            b.sub_plain("Radius", format!("{}m", format_num(storm_rad)));
-            b.sub_duration(30.0);
+            emit_tempest_base(b, true);
+            emit_storm_of_the_century(b, "{0} (w/ Blizzard + Spell Might)");
         }
         // Chain Lightning (spell_chainlightning 10211): vanilla deals unscaled `20 / (nJump + 1)` with jump 1 repeating
         // `nJump = 0` (20, 20, 10, 6.67, 5); modded/fixed scripts (e.g. Dain's Fixes) scale with Spellpower
         // `((100 + Spellpower) x 0.2) / (nJump + 1)` and increment jump 1 cleanly (initial, /2, /3, /4).
         10_211 => {
-            let bonus = b.ctx.prop_total(PROP_DAMAGE_BONUS_ELECTRICITY);
-            let mult = 1.0 + bonus / 100.0;
-            let sp_scaled_base = (100.0 + sp) * 0.2;
-            let (base_dmg, base_expr, fixed_jumps) = match b.ctx.probed_damage(0) {
-                Some(p) if (p - 20.0).abs() > 0.5 && (p - sp_scaled_base).abs() <= 0.5 => {
-                    (sp_scaled_base, "((100 + Spellpower) x 0.2)".to_owned(), true)
-                }
-                Some(p) if (p - 20.0).abs() > 0.5 => (p, format_num(p), true),
-                _ => (20.0, "20".to_owned(), false),
-            };
-            let jump_formula = |n_jump: usize, note: Option<&str>| -> String {
-                let raw = format!("{base_expr} / ({n_jump} + 1)");
-                let scaled = if bonus.abs() >= 0.005 {
-                    format!(
-                        "{raw} x {} (Electricity Damage Bonus +{}%)",
-                        format_num(mult),
-                        format_num(bonus)
-                    )
-                } else {
-                    raw
-                };
-                match note {
-                    Some(n) => format!("{scaled}\n\n{n}"),
-                    None => scaled,
-                }
-            };
-            let jumps: &[(&str, usize, Option<&str>)] = if fixed_jumps {
-                &[
-                    ("Electricity damage (initial)", 0, None),
-                    ("Electricity damage (jump 1)", 1, None),
-                    ("Electricity damage (jump 2)", 2, None),
-                    ("Electricity damage (jump 3)", 3, None),
-                ]
-            } else {
-                &[
-                    ("Electricity damage (initial)", 0, None),
-                    (
-                        "Electricity damage (jump 1)",
-                        0,
-                        Some("Jump counter starts at 0 on first fork"),
-                    ),
-                    ("Electricity damage (jump 2)", 1, None),
-                    ("Electricity damage (jump 3)", 2, None),
-                    ("Electricity damage (jump 4)", 3, None),
-                ]
-            };
-            for &(label, n_jump, note) in jumps {
-                let val = (base_dmg / (n_jump + 1) as f32) * mult;
-                b.plain_formula(label, format_num(val), &jump_formula(n_jump, note));
-            }
-            b.plain("Fork radius", "10m");
+            emit_chain_lightning(b, sp);
         }
 
         // =====================================================================
@@ -549,7 +448,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.blank_line();
             let drain = combo_name(b, COMBO_IMPROVED_DRAIN, "Improved Drain");
             b.note(&crate::i18n::trf("{0} (w/ Drain Life or Mana Drain)", &[&drain]));
-            b.sub_good("Drain multiplier", "0.3x (up from 0.2x)");
+            b.sub_plain("Drain multiplier", "0.3x (up from 0.2x)");
         }
         // Affliction Hex (spell_singletarget + spell_aoe_duration 11111, aoe 223): Enemies -(100 + Spellpower) * 0.2 Elemental Res, 10m, 20s
         11_111 => {
@@ -571,13 +470,9 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Death Hex (spell_singletarget 11100): Normal hits on target are automatic Critical Hits, 10s
         11_100 => {
-            let (combo, combo_formula) = sp_elem_damage(b, 2.0, Some((PROP_DAMAGE_BONUS_SPIRIT, "Spirit")));
             b.note("All normal hits become critical hits");
             b.duration(10.0);
-            b.blank_line();
-            let cname = combo_name(b, COMBO_ENTROPIC_DEATH, "Entropic Death");
-            b.note(&crate::i18n::trf("{0} (w/ Death Cloud)", &[&cname]));
-            b.sub_plain_formula("Spirit damage", format_num(combo), &combo_formula);
+            emit_entropic_death(b, "{0} (w/ Death Cloud)");
         }
         // Disorient (spell_singletarget 11115): Automatic Disorient 10s (-5 Attack, -5 Defense)
         11_115 => {
@@ -622,29 +517,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Drain Life (spell_drainlife 15002): Target (100 + Spellpower) * 0.2 (0.3 vs. Vulnerability Hex: Improved Drain) Spirit;
         // Self heals raw (100 + Spellpower) * 0.2 (0.3 vs. Vulnerability Hex)
         15_002 => {
-            let cname = combo_name(b, COMBO_IMPROVED_DRAIN, "Improved Drain");
-            let (dmg, formula) = sp_elem_damage(b, 0.2, Some((PROP_DAMAGE_BONUS_SPIRIT, "Spirit")));
-            let (combo_dmg, combo_formula) = sp_elem_damage(b, 0.3, Some((PROP_DAMAGE_BONUS_SPIRIT, "Spirit")));
-            let base_heal = (100.0 + sp) * 0.2;
-            let combo_heal = (100.0 + sp) * 0.3;
-            b.section(EffectSection::Self_);
-            b.good_formula(
-                "Health",
-                format!("+{}", format_num(base_heal)),
-                "(100 + Spellpower) x 0.2",
-            );
-            b.blank_line();
-            b.note(&crate::i18n::trf("{0} (vs. Vulnerability Hex)", &[&cname]));
-            b.sub_good_formula(
-                "Health",
-                format!("+{}", format_num(combo_heal)),
-                "(100 + Spellpower) x 0.3",
-            );
-            b.section(EffectSection::Target);
-            b.plain_formula("Spirit damage", format_num(dmg), &formula);
-            b.blank_line();
-            b.note(&crate::i18n::trf("{0} (vs. Vulnerability Hex)", &[&cname]));
-            b.sub_plain_formula("Spirit damage", format_num(combo_dmg), &combo_formula);
+            emit_drain_life(b, sp);
         }
         // Death Magic (spell_deathmagic 17002, aoe 221): Consumes nearby corpses (5m) every 2s to heal (100 + Spellpower) * 0.1 each
         17_002 => {
@@ -684,11 +557,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             );
             b.aoe_persistent(214, 10.0);
             b.duration(30.0);
-            b.blank_line();
-            let (combo, combo_formula) = sp_elem_damage(b, 2.0, Some((PROP_DAMAGE_BONUS_SPIRIT, "Spirit")));
-            let cname = combo_name(b, COMBO_ENTROPIC_DEATH, "Entropic Death");
-            b.note(&crate::i18n::trf("{0} (vs. Death Hex)", &[&cname]));
-            b.sub_plain_formula("Spirit damage", format_num(combo), &combo_formula);
+            emit_entropic_death(b, "{0} (vs. Death Hex)");
         }
 
         // =====================================================================
@@ -696,7 +565,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // =====================================================================
         // Spell Shield (spell_modal 10400): +75% Spell Resistance; drains (Spell Cost + 10) Mana on resisted spell
         10_400 => {
-            b.prop(PROP_SPELL_RESISTANCE, b.ctx.probed_mod(PROP_SPELL_RESISTANCE, 75.0));
+            b.probed_prop(PROP_SPELL_RESISTANCE, 75.0);
             b.bad("Mana drain", "Spell cost + 10");
             b.sub_note("(On resisted spell)");
         }
@@ -741,7 +610,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Mana Cleanse (spell_aoe_instant 11004): vanilla restores +(100 + SP) * 0.4; modded/fixed scripts drain -(100 + SP) * 0.4.
         11_004 => {
             let default_mana = (100.0 + sp) * 0.4;
-            let mana = b.ctx.probed_mana_stamina(false).unwrap_or(default_mana);
+            let mana = b.ctx.probed_mana_stamina(ProbeTarget::Enemy).unwrap_or(default_mana);
             b.section(EffectSection::Enemies);
             if mana < 0.0 {
                 b.bad_formula(
@@ -770,15 +639,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         11_000 => {
             let per_mana = (0.5 + sp * 0.01) * b.ctx.elem_damage_mult(PROP_DAMAGE_BONUS_SPIRIT);
             let bonus = b.ctx.prop_total(PROP_DAMAGE_BONUS_SPIRIT);
-            let formula = if bonus.abs() >= 0.005 {
-                format!(
-                    "Mana x (0.5 + Spellpower x 0.01) x {} (Spirit Damage Bonus +{}%)",
-                    format_num(1.0 + bonus / 100.0),
-                    format_num(bonus)
-                )
-            } else {
-                "Mana x (0.5 + Spellpower x 0.01)".to_owned()
-            };
+            let formula = elem_formula("Mana x (0.5 + Spellpower x 0.01)", bonus, "Spirit");
             b.section(EffectSection::Enemies);
             b.note("Drains all Mana");
             b.plain_formula("Spirit damage per mana", format_num(per_mana), &formula);
@@ -787,22 +648,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Walking Bomb (spell_singletarget 12005 + rules_core): (100 + Spellpower) Spirit over 20s (ticks every 1.5s); explodes on death
         // for (100 + Spellpower) Physical Damage in 5m (distance falloff beyond 1.5m; 50% on allies)
         12_005 => {
-            let (dmg, formula) = sp_elem_damage(b, 1.0, Some((PROP_DAMAGE_BONUS_SPIRIT, "Spirit")));
-            let boom = 100.0 + sp;
-            b.plain_formula(
-                "Spirit damage",
-                format_num(dmg),
-                &format!("{formula}\n\nOver 20s (ticks every 1.5s)"),
-            );
-            b.duration(20.0);
-            b.blank_line();
-            b.note("Explodes on death");
-            b.sub_plain_formula(
-                "Physical damage",
-                format_num(boom),
-                "100 + Spellpower\n\nFalloff beyond 1.5m (50% on allies)",
-            );
-            b.sub_plain("Radius", "5m");
+            emit_walking_bomb(b, sp, 1.0, false);
         }
         // Death Syphon (spell_deathsyphon 10500, aoe 221): Consumes nearby corpses (5m) every 2s to restore (100 + Spellpower) * 0.08 Mana each
         10_500 => {
@@ -818,25 +664,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Virulent Walking Bomb (spell_singletarget 12011 + rules_core): (100 + Spellpower) * 1.5 Spirit over 20s (ticks every 1.5s);
         // explodes on death for (100 + Spellpower) * 1.5 Physical Damage in 5m and infects up to 3 enemies in 3m (50%)
         12_011 => {
-            let (dmg, formula) = sp_elem_damage(b, 1.5, Some((PROP_DAMAGE_BONUS_SPIRIT, "Spirit")));
-            let boom = (100.0 + sp) * 1.5;
-            b.plain_formula(
-                "Spirit damage",
-                format_num(dmg),
-                &format!("{formula}\n\nOver 20s (ticks every 1.5s)"),
-            );
-            b.duration(20.0);
-            b.blank_line();
-            b.note("Explodes on death");
-            b.sub_plain_formula(
-                "Physical damage",
-                format_num(boom),
-                "(100 + Spellpower) x 1.5\n\nFalloff beyond 1.5m (50% on allies)",
-            );
-            b.sub_plain("Radius", "5m");
-            b.sub_plain("Infects nearby enemies", "50%");
-            b.sub_plain("Infection radius", "3m");
-            b.sub_plain("Max targets", "3");
+            emit_walking_bomb(b, sp, 1.5, true);
         }
         // Animate Dead (spell_modal 10508 + summons.gda row 4): Summons a Skeleton at Floor(Level * 0.75) with
         // Armor = ArmorBase + Skeleton Level * ArmorBonus (`5 + lvl * 0.5`). Under Spell Might (17001, "Advanced
@@ -874,7 +702,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 b.sub_note("Upgraded weapon tier");
             } else {
                 b.plain_formula("Skeleton level", format_num(base_lvl), "Max(1, Floor(Level x 0.75))");
-                b.plain_formula("Armor", format_num(base_armor), &armor_formula);
+                b.sub_plain_formula("Armor", format_num(base_armor), &armor_formula);
                 b.blank_line();
                 b.note(&crate::i18n::trf("{0} (w/ Spell Might)", &[&cname]));
                 b.sub_good_formula("Skeleton level", format_num(might_lvl), "Max(1, Floor(Level x 0.9))");
@@ -884,41 +712,28 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Mind Blast (spell_aoe_instant 12006): Self Threat Cleared; Enemies Stun 3s (automatic) in 5m
         12_006 => {
-            b.section(EffectSection::Self_);
-            b.good("Threat", "Cleared");
+            b.self_threat_cleared();
             b.section(EffectSection::Enemies);
             b.plain("Stun", "3s");
             b.sub_note("(Automatic)");
             b.aoe_or("Radius", 5.0);
         }
-        // Force Field (spell_singletarget 17019): Damage Immune + Paralyze 18s + Clears Threat (Shockwave vs. Crushing Prison)
+        // Force Field (spell_singletarget 17019): Damage Immune + Paralyze 18s + Clears target Threat (Shockwave vs. Crushing Prison)
         17_019 => {
-            let shock_dmg = (100.0 + sp) * 0.5;
             b.good("Damage", "Immune");
             b.plain("Paralyze", "18s");
-            b.good("Threat", "Cleared");
-            b.blank_line();
-            let cname = combo_name(b, COMBO_SHOCKWAVE, "Shockwave");
-            b.note(&crate::i18n::trf("{0} (w/ Crushing Prison)", &[&cname]));
-            b.sub_plain_formula("Physical damage", format_num(shock_dmg), "(100 + Spellpower) x 0.5");
-            b.sub_note("Knockdown");
-            b.sub_sub_note("(Automatic, hits allies)");
-            b.sub_plain("Radius", "5m");
+            b.target_threat_cleared();
+            emit_shockwave(b, sp, "{0} (w/ Crushing Prison)");
         }
         // Telekinetic Weapons (spell_modal 10209): Party Melee +floor(clamp(Spellpower / 7, 1, 12.5)) Armor Penetration
         10_209 => {
             let (ap, formula) = sp_weapon_buff(sp, 7.0, 1.0, 12.5);
             b.section(EffectSection::Party);
-            b.good_formula(
-                &property_name(b.ctx.tables, ARMOR_PENETRATION),
-                format!("+{}", format_num(ap)),
-                &formula,
-            );
+            b.prop_formula(ARMOR_PENETRATION, ap, &formula);
         }
         // Crushing Prison (spell_singletarget 11123): Traps non-boss target 9s (automatic) + (100 + Spellpower) * 1.25 Spirit Damage over 9s (ticks every 1.5s)
         11_123 => {
             let (dmg, formula) = sp_elem_damage(b, 1.25, Some((PROP_DAMAGE_BONUS_SPIRIT, "Spirit")));
-            let shock_dmg = (100.0 + sp) * 0.5;
             b.plain_formula(
                 "Spirit damage",
                 format_num(dmg),
@@ -930,16 +745,172 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 b.sub_note("(Non-boss)");
             }
             b.blank_line();
-            let shock_name = combo_name(b, COMBO_SHOCKWAVE, "Shockwave");
-            b.note(&crate::i18n::trf("{0} (vs. Force Field)", &[&shock_name]));
-            b.sub_plain_formula("Physical damage", format_num(shock_dmg), "(100 + Spellpower) x 0.5");
-            b.sub_note("Knockdown");
-            b.sub_sub_note("(Automatic, hits allies)");
-            b.sub_plain("Radius", "5m");
-            b.blank_line();
             b.shatter_combo();
+            emit_shockwave(b, sp, "{0} (vs. Force Field)");
         }
         _ => return false,
     }
     true
+}
+
+fn emit_paralysis_explosion(b: &mut SpecBuilder<'_>, header_fmt: &str) {
+    b.section(EffectSection::Area);
+    let cname = combo_name(b, COMBO_PARALYSIS_EXPLOSION, "Paralysis Explosion");
+    b.note(&crate::i18n::trf(header_fmt, &[&cname]));
+    b.sub_plain("Paralyze", "20s");
+    b.sub_sub_note("(Automatic)");
+    b.sub_plain("Radius", "7.5m");
+}
+
+fn emit_storm_of_the_century(b: &mut SpecBuilder<'_>, header_fmt: &str) {
+    let (storm_tick, storm_formula) = sp_elem_damage(b, 0.4, Some((PROP_DAMAGE_BONUS_ELECTRICITY, "Electricity")));
+    let storm_rad = b.ctx.persistent_radius(233);
+    let storm_rad = if storm_rad > 0.0 { storm_rad } else { 20.0 };
+    b.blank_line();
+    let storm_name = combo_name(b, COMBO_STORM_OF_THE_CENTURY, "Storm of the Century");
+    b.note(&crate::i18n::trf(header_fmt, &[&storm_name]));
+    b.sub_plain_formula(
+        "Electricity damage",
+        format!("{} / 2s", format_num(storm_tick)),
+        &format!("{storm_formula}\n\nTicks every 2.05s (-100 caster Mana)"),
+    );
+    b.sub_plain("Radius", format!("{}m", format_num(storm_rad)));
+    b.sub_duration(30.0);
+}
+
+fn emit_entropic_death(b: &mut SpecBuilder<'_>, header_fmt: &str) {
+    let (combo, combo_formula) = sp_elem_damage(b, 2.0, Some((PROP_DAMAGE_BONUS_SPIRIT, "Spirit")));
+    b.blank_line();
+    let cname = combo_name(b, COMBO_ENTROPIC_DEATH, "Entropic Death");
+    b.note(&crate::i18n::trf(header_fmt, &[&cname]));
+    b.sub_plain_formula("Spirit damage", format_num(combo), &combo_formula);
+}
+
+fn emit_shockwave(b: &mut SpecBuilder<'_>, sp: f32, header_fmt: &str) {
+    b.section(EffectSection::Area);
+    let shock_dmg = (100.0 + sp) * 0.5;
+    let cname = combo_name(b, COMBO_SHOCKWAVE, "Shockwave");
+    b.note(&crate::i18n::trf(header_fmt, &[&cname]));
+    b.sub_plain_formula("Physical damage", format_num(shock_dmg), "(100 + Spellpower) x 0.5");
+    b.sub_note("Knockdown");
+    b.sub_sub_note("(Automatic)");
+    b.sub_plain("Radius", "5m");
+}
+
+fn emit_walking_bomb(b: &mut SpecBuilder<'_>, sp: f32, mult: f32, virulent: bool) {
+    let (dmg, formula) = sp_elem_damage(b, mult, Some((PROP_DAMAGE_BONUS_SPIRIT, "Spirit")));
+    let boom = (100.0 + sp) * mult;
+    let boom_formula = if (mult - 1.0).abs() < 0.01 {
+        "100 + Spellpower\n\nFalloff beyond 1.5m (50% on allies)".to_owned()
+    } else {
+        format!(
+            "(100 + Spellpower) x {}\n\nFalloff beyond 1.5m (50% on allies)",
+            format_num(mult)
+        )
+    };
+    b.plain_formula(
+        "Spirit damage",
+        format_num(dmg),
+        &format!("{formula}\n\nOver 20s (ticks every 1.5s)"),
+    );
+    b.duration(20.0);
+    b.blank_line();
+    b.note("Explodes on death");
+    b.sub_plain_formula("Physical damage", format_num(boom), &boom_formula);
+    b.sub_plain("Radius", "5m");
+    if virulent {
+        b.sub_plain("Infects nearby enemies", "50%");
+        b.sub_plain("Infection radius", "3m");
+        b.sub_plain("Max targets", "3");
+    }
+}
+
+/// Shared Drain Life spec used by both Mage Entropy (`15002`) and Warden's Keep / DLC (`310600`).
+pub(super) fn emit_drain_life(b: &mut SpecBuilder<'_>, sp: f32) {
+    let cname = combo_name(b, COMBO_IMPROVED_DRAIN, "Improved Drain");
+    let (dmg, formula) = sp_elem_damage(b, 0.2, Some((PROP_DAMAGE_BONUS_SPIRIT, "Spirit")));
+    let (combo_dmg, combo_formula) = sp_elem_damage(b, 0.3, Some((PROP_DAMAGE_BONUS_SPIRIT, "Spirit")));
+    let base_heal = (100.0 + sp) * 0.2;
+    let combo_heal = (100.0 + sp) * 0.3;
+    b.section(EffectSection::Self_);
+    b.good_formula(
+        "Health",
+        format!("+{}", format_num(base_heal)),
+        "(100 + Spellpower) x 0.2",
+    );
+    b.blank_line();
+    b.note(&crate::i18n::trf("{0} (vs. Vulnerability Hex)", &[&cname]));
+    b.sub_good_formula(
+        "Health",
+        format!("+{}", format_num(combo_heal)),
+        "(100 + Spellpower) x 0.3",
+    );
+    b.section(EffectSection::Target);
+    b.plain_formula("Spirit damage", format_num(dmg), &formula);
+    b.blank_line();
+    b.note(&crate::i18n::trf("{0} (vs. Vulnerability Hex)", &[&cname]));
+    b.sub_plain_formula("Spirit damage", format_num(combo_dmg), &combo_formula);
+}
+
+/// Shared Tempest base spec used by both Mage Primal (`14002`) and Runic Golem Tempest (`480017` / `480028`).
+pub(super) fn emit_tempest_base(b: &mut SpecBuilder<'_>, persistent_aoe: bool) {
+    let (tick, formula) = sp_elem_damage(b, 0.1, Some((PROP_DAMAGE_BONUS_ELECTRICITY, "Electricity")));
+    b.plain_formula(
+        "Electricity damage",
+        format!("{} / 2s", format_num(tick)),
+        &format!("{formula}\n\nTicks every 2s"),
+    );
+    if persistent_aoe {
+        b.aoe_persistent(213, 10.0);
+    } else {
+        b.aoe_or("Radius", 10.0);
+    }
+    b.duration(30.0);
+}
+
+/// Shared Chain Lightning spec used by both Mage Primal (`10211`) and Runic Golem Chain Lightning (`480016` / `480027`).
+pub(super) fn emit_chain_lightning(b: &mut SpecBuilder<'_>, sp: f32) {
+    let bonus = b.ctx.prop_total(PROP_DAMAGE_BONUS_ELECTRICITY);
+    let mult = 1.0 + bonus / 100.0;
+    let sp_scaled_base = (100.0 + sp) * 0.2;
+    let (base_dmg, base_expr, fixed_jumps) = match b.ctx.probed_damage(0) {
+        Some(p) if (p - 20.0).abs() > 0.5 && (p - sp_scaled_base).abs() <= 0.5 => {
+            (sp_scaled_base, "((100 + Spellpower) x 0.2)".to_owned(), true)
+        }
+        Some(p) if (p - 20.0).abs() > 0.5 => (p, format_num(p), true),
+        _ => (20.0, "20".to_owned(), false),
+    };
+    let jump_formula = |n_jump: usize, note: Option<&str>| -> String {
+        let raw = format!("{base_expr} / ({n_jump} + 1)");
+        let scaled = elem_formula(&raw, bonus, "Electricity");
+        match note {
+            Some(n) => format!("{scaled}\n\n{n}"),
+            None => scaled,
+        }
+    };
+    let jumps: &[(&str, usize, Option<&str>)] = if fixed_jumps {
+        &[
+            ("Electricity damage (initial)", 0, None),
+            ("Electricity damage (jump 1)", 1, None),
+            ("Electricity damage (jump 2)", 2, None),
+            ("Electricity damage (jump 3)", 3, None),
+        ]
+    } else {
+        &[
+            ("Electricity damage (initial)", 0, None),
+            (
+                "Electricity damage (jump 1)",
+                0,
+                Some("Jump counter starts at 0 on first fork"),
+            ),
+            ("Electricity damage (jump 2)", 1, None),
+            ("Electricity damage (jump 3)", 2, None),
+            ("Electricity damage (jump 4)", 3, None),
+        ]
+    };
+    for &(label, n_jump, note) in jumps {
+        let val = (base_dmg / (n_jump + 1) as f32) * mult;
+        b.plain_formula(label, format_num(val), &jump_formula(n_jump, note));
+    }
+    b.plain("Fork radius", "10m");
 }

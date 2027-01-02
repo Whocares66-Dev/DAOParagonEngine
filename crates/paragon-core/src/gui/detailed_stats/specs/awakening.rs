@@ -16,7 +16,7 @@ use super::super::props::{
     PROP_DAMAGE_BONUS_SPIRIT, PROP_DAMAGE_TAKEN, PROP_DISPLACEMENT, PROP_FATIGUE, PROP_HEALTH_REGEN,
     PROP_SPELL_RESISTANCE, PROP_STAMINA_REGEN,
 };
-use super::{EffectSection, SpecBuilder, elem_formula};
+use super::{EffectSection, SpecBuilder, elem_formula, sp_elem_damage};
 
 /// Builds an Awakening ability spec. Returns `true` if `b.ctx.ability` matched.
 #[allow(clippy::too_many_lines)]
@@ -52,10 +52,10 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Grievous Insult (400002): Pulls enemies toward caster (knockdown, automatic), forces target switch + top threat + 10 in 10m
         400_002 => {
+            b.self_threat_text("Top threat + 10", false);
             b.section(EffectSection::Enemies);
             b.note("Pulls enemies toward caster (knockdown)");
-            b.bad("Threat", "Top threat + 10");
-            b.sub_plain("Target switch", "Forced");
+            b.plain("Target switch", "Forced");
             b.aoe_or("Radius", 10.0);
         }
         // Massacre (400003): AoE weapon strike (7.5m); Normal rank 2x critical hit, Elite Guaranteed critical hit, Boss Normal
@@ -117,9 +117,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Arcane Field (400112): Self -15 Mana per bolt; Enemies (100 + Spellpower) * 0.25 Spirit Damage every 4s, 5m
         400_112 => {
-            let dmg = (100.0 + sp) * 0.25 * ctx.elem_damage_mult(PROP_DAMAGE_BONUS_SPIRIT);
-            let bonus = ctx.prop_total(PROP_DAMAGE_BONUS_SPIRIT);
-            let formula = elem_formula("(100 + Spellpower) x 0.25", bonus, "Spirit");
+            let (dmg, formula) = sp_elem_damage(b, 0.25, Some((PROP_DAMAGE_BONUS_SPIRIT, "Spirit")));
             b.section(EffectSection::Self_);
             b.bad("Mana per bolt", "-15");
             b.section(EffectSection::Enemies);
@@ -167,16 +165,9 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // modded/fixed `EVENT_TYPE_ITEM_ONHIT` scripts (e.g. `iohmanager.ncs`) scale by power (+25% for 12s).
         400_202 => {
             b.section(EffectSection::Target);
-            let probed_debuff = ctx.probed.and_then(|p| {
-                p.modifiers
-                    .iter()
-                    .find(|m| !m.on_self() && m.property == PROP_DAMAGE_TAKEN)
-            });
-            let dmg_taken = probed_debuff.map_or(0.05, |m| m.amount);
-            let dur = probed_debuff.and_then(|m| m.duration_secs).unwrap_or(9.0);
-            b.signed("Damage taken", dmg_taken * 100.0, true, false);
+            b.probed_damage_taken(0.05);
             b.sub_note("(On hit)");
-            b.sub_duration(dur);
+            b.sub_duration(ctx.probed_mod_dur(PROP_DAMAGE_TAKEN, 9.0));
         }
         // Flicker (400203): Teleports and backstabs every enemy in 7.5m radius
         400_203 => {
@@ -192,7 +183,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Beyond the Veil (401100): +50% Displacement, Knockdown/Stun/Slip Immune, -10 Regen, -10 Combat Regen; synergies w/ Soulbrand & Blessing
         401_100 => {
             b.section(EffectSection::Self_);
-            b.prop(PROP_DISPLACEMENT, ctx.probed_mod(PROP_DISPLACEMENT, 50.0));
+            b.probed_prop(PROP_DISPLACEMENT, 50.0);
             b.good("Knockdown", "Immune");
             b.good("Stun", "Immune");
             b.good("Slip", "Immune");
@@ -203,10 +194,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             if ctx.has_ability(401_103) {
                 default_sr += 25.0;
             }
-            let spell_res = ctx.probed_mod(PROP_SPELL_RESISTANCE, default_sr);
-            if spell_res > 0.0 {
-                b.prop(PROP_SPELL_RESISTANCE, spell_res);
-            }
+            b.probed_prop(PROP_SPELL_RESISTANCE, default_sr);
             if let Some((pct, _)) = ctx.probed_movement() {
                 b.signed("Movement speed", pct, true, true);
             }
@@ -223,16 +211,13 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             if let Some(combat_regen) = ctx.probed_mod_or_unprobed(PROP_COMBAT_STAMINA_REGEN, -10.0) {
                 b.prop(PROP_COMBAT_STAMINA_REGEN, combat_regen);
             }
-            b.emit_extra_probed_mods(
-                Some(true),
-                &[
-                    PROP_DISPLACEMENT,
-                    PROP_SPELL_RESISTANCE,
-                    PROP_ATTACK_SPEED,
-                    PROP_STAMINA_REGEN,
-                    PROP_COMBAT_STAMINA_REGEN,
-                ],
-            );
+            b.emit_extra_probed_mods(&[
+                PROP_DISPLACEMENT,
+                PROP_SPELL_RESISTANCE,
+                PROP_ATTACK_SPEED,
+                PROP_STAMINA_REGEN,
+                PROP_COMBAT_STAMINA_REGEN,
+            ]);
             if ctx.has_ability(401_101) {
                 b.good("Weapon attacks", "Spirit damage");
                 b.sub_note("(Ignores armor)");
@@ -318,9 +303,9 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.section(EffectSection::Self_);
             b.skill_group(401_111); // Fortifying Presence
             let stacks = (2.0 + (con_mod * 0.15).floor()).min(6.0);
-            b.sub_good_formula(
-                "Armor",
-                format!("+{}", format_num(2.5 * stacks)),
+            b.sub_prop_formula(
+                ARMOR,
+                2.5 * stacks,
                 "2.5 x Min(6, 2 + Floor(Max(0, Constitution - 10) x 0.15))\nMin: 5\nMax: 15",
             );
             b.skill_group(401_110); // Guardian's Shield
@@ -330,15 +315,15 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 "Max(0, Constitution - 10) x 0.5",
             );
         }
-        // Aura of the Stalwart Defender (401113): Self -80% Move Speed, -20 Regen/Combat Regen; Enemies pull + +100 Threat
+        // Aura of the Stalwart Defender (401113): Self -80% Move Speed, -20 Regen/Combat Regen, +100 Threat on pull; Enemies pull
         401_113 => {
             b.section(EffectSection::Self_);
             b.movement_speed(-80.0);
             b.probed_prop(PROP_STAMINA_REGEN, -20.0);
             b.probed_prop(PROP_COMBAT_STAMINA_REGEN, -20.0);
+            b.self_threat_labeled("Threat on pull", "+100", false);
             b.section(EffectSection::Enemies);
             b.note("Pulls fleeing enemies (Physical resistance check)");
-            b.sub_bad("Threat on pull", "+100");
             b.aoe_persistent(20_004, 5.0);
         }
 
@@ -347,10 +332,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // =========================================================================
         // One with Nature (401200): Self Immobilized + Knockdown/Slip Immune; Enemies (100 + Spellpower) * 0.1 Nature Damage every 2s, -40% Move Speed
         401_200 => {
-            let mult = ctx.elem_damage_mult(PROP_DAMAGE_BONUS_NATURE);
-            let bonus = ctx.prop_total(PROP_DAMAGE_BONUS_NATURE);
-            let dmg = (100.0 + sp) * 0.1 * mult;
-            let formula = elem_formula("(100 + Spellpower) x 0.1", bonus, "Nature");
+            let (dmg, formula) = sp_elem_damage(b, 0.1, Some((PROP_DAMAGE_BONUS_NATURE, "Nature")));
             b.section(EffectSection::Self_);
             b.note("Immobilized");
             b.good("Knockdown", "Immune");
@@ -387,7 +369,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.sub_prop(PROP_HEALTH_REGEN, 20.0);
             b.sub_prop(PROP_COMBAT_HEALTH_REGEN, 20.0);
             b.sub_sub_note("(Corpse within 5m)");
-            b.sub_plain("Duration", "6s");
+            b.sub_duration(6.0);
         }
         // Nature's Vengeance (401203): Enemies (100 + Spellpower) * 1.5 Physical Damage, Impale 1.5s (Phys resist), 10m
         401_203 => {
@@ -421,10 +403,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Hand of Winter (401211): Enemies (100 + Spellpower) * 0.8 Cold Damage, Freeze 10s (Phys resist) or -40% Move Speed 10s, 7.5m
         401_211 => {
-            let mult = ctx.elem_damage_mult(PROP_DAMAGE_BONUS_COLD);
-            let bonus = ctx.prop_total(PROP_DAMAGE_BONUS_COLD);
-            let dmg = (100.0 + sp) * 0.8 * mult;
-            let formula = elem_formula("(100 + Spellpower) x 0.8", bonus, "Cold");
+            let (dmg, formula) = sp_elem_damage(b, 0.8, Some((PROP_DAMAGE_BONUS_COLD, "Cold")));
             b.section(EffectSection::Enemies);
             b.plain_formula("Cold damage", format_num(dmg), &formula);
             b.plain(
@@ -493,7 +472,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Shadow Form (401310): -20 Threat, -10 Stamina/Combat Regen; +50% Backstab Damage w/ Shadow Striking (401312)
         401_310 => {
             b.section(EffectSection::Self_);
-            b.signed("Threat", ctx.probed_threat(-20.0), false, false);
+            b.self_threat(ctx.probed_threat(-20.0));
             if ctx.has_ability(401_312) {
                 b.good("Backstab damage", "+50%");
             }
@@ -503,13 +482,13 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             if let Some(combat_regen) = ctx.probed_mod_or_unprobed(PROP_COMBAT_STAMINA_REGEN, -10.0) {
                 b.prop(PROP_COMBAT_STAMINA_REGEN, combat_regen);
             }
-            b.emit_extra_probed_mods(Some(true), &[PROP_STAMINA_REGEN, PROP_COMBAT_STAMINA_REGEN]);
+            b.emit_extra_probed_mods(&[PROP_STAMINA_REGEN, PROP_COMBAT_STAMINA_REGEN]);
         }
         // Decoy (401311): Enters Stealth, summons Decoy for 10s, transfers threat from up to 20 nearest enemies
         401_311 => {
             b.section(EffectSection::Self_);
             b.good("Stealth", "Activated");
-            b.good("Decoy", "10s");
+            b.plain("Decoy", "10s");
             b.sub_plain("Threat transfer", "Up to 20 enemies");
         }
         // Shadow Striking (401312): passive +5% Melee Crit; Shadow Form +50% Backstab Damage
@@ -552,7 +531,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.section(EffectSection::Target);
             b.weapon_hit(Some("3x Crit"), ctx.probed_damage(0));
             b.section(EffectSection::Area);
-            b.plain("Splash damage", "1.5x crit damage");
+            b.plain("Splash damage", "1.5x critical hit damage");
             b.aoe_or("Radius", 3.0);
         }
         // Rain of Arrows (402003): Area (100 + Max(0, Dex - 10)) * 0.3 Physical Damage every 1s for 10s
@@ -564,8 +543,8 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 format!("{}/s", format_num(dmg)),
                 "(100 + Max(0, Dexterity - 10)) x 0.3\n\nTicks every 1s",
             );
-            b.sub_duration(10.0);
             b.aoe_persistent(20_008, 7.5);
+            b.duration(ctx.probed_aoe_dur(10.0));
         }
 
         // =========================================================================
@@ -612,9 +591,9 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.bad("Stamina per strike", "-20");
             b.section(EffectSection::Target);
             b.plain("Strike interval", "0.37s");
-            b.good("Hit", "Automatic");
+            b.plain("Hit", "Automatic");
             b.sub_note("(vs. Low Blow)");
-            b.good("Critical hit", "Automatic");
+            b.plain("Critical hit", "Automatic");
             b.sub_note("(vs. Twin Strikes bleed)");
         }
 
@@ -637,7 +616,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.prop(PROP_COMBAT_STAMINA_REGEN, -20.0);
             b.section(EffectSection::Enemies);
             b.plain("Shockwave on hit", "Weapon damage");
-            b.sub_plain("Radius", "2m");
+            b.aoe_or("Radius", 2.0);
         }
         // Onslaught (402202): 5 advancing 2.5m sweeping attacks
         402_202 => {
@@ -652,7 +631,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.bad("Stamina per swing", "-20");
             b.section(EffectSection::Enemies);
             b.plain("Continuous arcs", "Weapon damage");
-            b.sub_plain("Radius", "3m");
+            b.aoe_or("Radius", 3.0);
         }
 
         // =========================================================================
@@ -665,6 +644,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.section(EffectSection::Enemies);
             b.note("Knockback (Physical resistance check)");
             b.sub_note("(While moving)");
+            b.sub_note("(Non-boss)");
             b.aoe_persistent(20_010, 1.0);
         }
         // Carapace (402301): Self flat Damage Absorption per hit = Max(0, Con - 10) * 0.75 for 20s; +10s Damage Immunity w/ Bulwark (402303)
@@ -682,10 +662,10 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 b.sub_duration(10.0);
             }
         }
-        // Air of Insolence (402302): Enemies +20 Threat every 3s
+        // Air of Insolence (402302): Self +20 Threat every 3s in 7.5m
         402_302 => {
-            b.section(EffectSection::Enemies);
-            b.bad("Threat", "+20 / 3s");
+            b.section(EffectSection::Self_);
+            b.self_threat_text("+20 / 3s", false);
             b.aoe_persistent(20_000, 7.5);
         }
         // Bulwark of the Ages (402303): Carapace grants Damage Immunity for first 10s

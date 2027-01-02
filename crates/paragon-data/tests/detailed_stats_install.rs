@@ -411,6 +411,33 @@ fn real_install_probes_modal_abilities_and_shield_expertise_synergy() {
             && !ww_html.contains("  Radius"),
         "Whirlwind must distinguish Physical Damage (main hand) / (offhand) with flush Radius: {ww_html}"
     );
+    let extract_row_val = |html: &str, label: &str| -> String {
+        let pat = format!("{label}\t");
+        let rest = html.split_once(&pat).expect(label).1;
+        rest.split_once("</textformat>").expect("close").0.to_owned()
+    };
+    assert_ne!(
+        extract_row_val(&ww_html, "Physical damage (main hand)"),
+        extract_row_val(&ww_html, "Physical damage (offhand)"),
+        "Whirlwind offhand (dagger) damage must differ from main hand (longsword) without duplicate shift: {ww_html}"
+    );
+    // Flurry (3035): exactly 4 alternating strikes (2 main hand + 2 offhand), never duplicated by SIGNAL_EVENT.
+    let flurry_sref = paragon_core::tables::abi_base::desc_str_ref(&data, 3035) as u32;
+    let flurry_html = annotate_tlk_string_themed(
+        &mut world,
+        &data,
+        Some(&mut scripts),
+        Some(hero),
+        flurry_sref,
+        talks.string(flurry_sref).unwrap_or_default(),
+        TooltipTheme::Parchment,
+    );
+    assert!(
+        flurry_html.matches("Physical damage (main hand)").count() == 2
+            && flurry_html.matches("Physical damage (offhand)").count() == 2
+            && !flurry_html.contains("Physical damage\t"),
+        "Flurry must emit exactly 4 hits (2 main hand, 2 offhand) with no SIGNAL_EVENT duplicates: {flurry_html}"
+    );
     world.holdings_mut(hero).unwrap().equipped.clear();
     let shield_balance_id = find_ability("Shield Balance");
     let sb_sref = paragon_core::tables::abi_base::desc_str_ref(&data, shield_balance_id) as u32;
@@ -1643,9 +1670,10 @@ fn real_install_probes_modal_abilities_and_shield_expertise_synergy() {
     );
     let crush = render_parchment(&mut world, &mut scripts, 11_123);
     assert!(
-        crush.contains("Shockwave (vs. Force Field)")
+        crush.contains("Effects (Area)")
+            && crush.contains("Shockwave (vs. Force Field)")
             && crush.contains("  Physical damage")
-            && crush.contains("  Knockdown<br>    (Automatic, hits allies)")
+            && crush.contains("  Knockdown<br>    (Automatic)")
             && !crush.contains("Knockdown (Physical resistance check)")
             && crush.contains("  Radius")
             && crush.contains("5m")
@@ -1654,7 +1682,7 @@ fn real_install_probes_modal_abilities_and_shield_expertise_synergy() {
             && crush.contains("100%")
             && crush.contains("  Instant kill (lieutenant)\t")
             && crush.contains("20%"),
-        "Crushing Prison must indent Shockwave resistance check and show Shattering instant kill chances: {crush}"
+        "Crushing Prison must place Shockwave in Effects (Area) and show Shattering instant kill chances: {crush}"
     );
     // Stonefist (12004): difficulty-scaled Shattering chance updates live when difficulty changes.
     world.interface_mut().game_difficulty = 3; // Nightmare -> 5% on lieutenants
@@ -2312,8 +2340,8 @@ fn real_install_with_dains_fixes_reflects_modded_scripts_and_gdas() {
     );
     let ds = render(&mut world, &mut scripts, 11);
     assert!(
-        ds.contains("Attack animation speed"),
-        "Dain's Fixes Dual Striking tweak must show animation speed penalty: {ds}"
+        ds.contains("Attack speed") && ds.contains("-33.3%"),
+        "Dain's Fixes Dual Striking tweak must show -33.3% Attack speed penalty: {ds}"
     );
     let eva = render(&mut world, &mut scripts, 3069);
     assert!(

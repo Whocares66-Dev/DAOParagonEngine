@@ -26,7 +26,8 @@ use crate::world::properties::{BASE, MODIFIER};
 use crate::world::state::object::{ObjectType, TlkString};
 
 use super::breakdown::stat_breakdown;
-use super::format::{PROP_RANGED_AIM_SPEED, colored_delta, format_property_delta};
+use super::format::{colored_delta, format_property_delta};
+use super::props::PROP_RANGED_AIM_SPEED;
 use super::{
     DetailedStats, TooltipTheme, annotate_tlk_string, annotate_tlk_string_themed, deduplicate_breakdown_summary_lines,
     format_stat_breakdown_html, item_set_bonus_html,
@@ -609,7 +610,7 @@ fn gda_details_cover_injuries_specializations_ability_fatigue_cost_and_item_sets
         .insert("ITEM_SET".to_owned(), 1);
     let griffon_html = item_set_bonus_html(&w, &tables_with_effect, griffon, TooltipTheme::ItemExamine);
     assert!(griffon_html.contains(">Set Bonus</font>"), "{griffon_html}");
-    assert!(griffon_html.contains("Immunity"), "{griffon_html}");
+    assert!(griffon_html.contains("Immune"), "{griffon_html}");
     assert!(griffon_html.contains("Flanking"), "{griffon_html}");
 }
 
@@ -803,7 +804,7 @@ fn console_panel_theme_uses_18pt_columns_gold_header_and_no_formula_underline() 
         "18pt 'Fire damage' tabstop must leave clear separation before '69.8', got {stop}: {html}"
     );
     assert_eq!(
-        super::specs::wrap_formula_link("69.8", "100 + Spellpower", TooltipTheme::ConsolePanel),
+        super::specs::wrap_formula("69.8".to_owned(), Some("100 + Spellpower"), TooltipTheme::ConsolePanel),
         "69.8",
         "console panel must not add mouse-hover formula underlines"
     );
@@ -1100,8 +1101,15 @@ fn effects_gda_immunities_format_live_probed_and_synergy_rows() {
 
     let live = super::probe::summarize_live_effects(&w, &tables, hero, &[ABILITY_ROCK_ARMOR])
         .expect("immunity effects should summarize");
-    let html =
-        super::probe::format_probed_ability_html(&w, &tables, Some(hero), &live, None, "Effects", TooltipTheme::Dark);
+    let html = super::specs::format_probed_single_section_html(
+        &w,
+        &tables,
+        Some(hero),
+        &live,
+        None,
+        "Effects",
+        TooltipTheme::Dark,
+    );
     assert!(
         html.contains("Flanking\t<font color='#6BE06B'>Immune</font>"),
         "expected Flanking Immune: {html}"
@@ -1118,12 +1126,13 @@ fn effects_gda_immunities_format_live_probed_and_synergy_rows() {
     // Single timed immunity folds its duration into the indented Duration footer.
     let single = super::probe::ProbedAbility {
         immunities: vec![super::probe::ProbedImmunity {
+            target: super::probe::ProbeTarget::Self_,
             name: "Spells",
             duration_secs: Some(10.0),
         }],
         ..Default::default()
     };
-    let single_html = super::probe::format_probed_ability_html(
+    let single_html = super::specs::format_probed_single_section_html(
         &w,
         &tables,
         Some(hero),
@@ -1138,7 +1147,7 @@ fn effects_gda_immunities_format_live_probed_and_synergy_rows() {
     );
 
     // Reverse synergy adding an immunity formats under the active ability.
-    let syn_html = super::probe::format_reverse_synergies_html(
+    let syn_html = super::specs::format_reverse_synergies_html(
         &w,
         &tables,
         Some(hero),
@@ -1148,6 +1157,7 @@ fn effects_gda_immunities_format_live_probed_and_synergy_rows() {
             damage_delta: None,
             added_statuses: Vec::new(),
             added_immunities: vec![super::probe::ProbedImmunity {
+                target: super::probe::ProbeTarget::Self_,
                 name: "Flanking",
                 duration_secs: None,
             }],
@@ -1621,8 +1631,62 @@ fn detailed_stats_specs_comply_with_style_guide() {
                     violations.push(format!("{file}:{lineno}: forbidden `{needle}` ({reason}) -> {trimmed}"));
                 }
             }
-            // Reset section-order tracking on each match arm (`12345 => {`).
-            if trimmed.contains(" => {") && !trimmed.starts_with("if ") {
+            // Forbid unprobed positive `b.prop(ATTACK, ...)` / `b.prop(ARMOR_PENETRATION, ...)` calls, which were
+            // previously used for attacker strike-roll bonuses inside `Effects (Target)` and read as target buffs.
+            // Attacker strike bonuses must use `b.hit_prop(...)` beneath `b.weapon_hit(...)`.
+            for prop in ["ATTACK", "ARMOR_PENETRATION"] {
+                let prefix = format!("b.prop({prop}, ");
+                if let Some(rest) = trimmed.strip_prefix(&prefix)
+                    && !rest.starts_with('-')
+                    && !rest.starts_with("b.ctx.probed_mod")
+                    && !rest.starts_with("ctx.probed_mod")
+                {
+                    violations.push(format!(
+                        "{file}:{lineno}: unprobed `b.prop({prop}, ...)` must use `b.hit_prop(...)` beneath a weapon hit or `probed_mod` -> {trimmed}"
+                    ));
+                }
+            }
+            // Forbid cramming multiple properties into one comma-separated parenthetical sub-line.
+            for call in ["b.sub_note(\"(", "b.sub_sub_note(\"("] {
+                if let Some(rest) = trimmed.strip_prefix(call)
+                    && let Some((body, _)) = rest.split_once("\")")
+                    && body.contains(',')
+                {
+                    violations.push(format!(
+                        "{file}:{lineno}: split comma-joined parenthetical sub-line into separate properties -> {trimmed}"
+                    ));
+                }
+            }
+            // Enforce single canonical code paths for Threat and Damage taken across all specs.
+            for raw_threat in [
+                "b.signed(\"Threat\"",
+                "b.bad(\"Threat\"",
+                "b.good(\"Threat\"",
+                "b.plain(\"Threat\"",
+                "b.sub_bad(\"Threat on pull\"",
+            ] {
+                if trimmed.contains(raw_threat) {
+                    violations.push(format!(
+                        "{file}:{lineno}: use `b.self_threat*` (or `b.target_threat_cleared` for target threat tables) instead of `{raw_threat}` -> {trimmed}"
+                    ));
+                }
+            }
+            for raw_dt in [
+                "b.good(\"Damage taken\"",
+                "b.bad(\"Damage taken\"",
+                "b.signed(\"Damage taken\"",
+            ] {
+                if trimmed.contains(raw_dt) {
+                    violations.push(format!(
+                        "{file}:{lineno}: use `b.damage_taken(...)` instead of `{raw_dt}` -> {trimmed}"
+                    ));
+                }
+            }
+            // Reset section-order tracking on each helper function or match arm (`12345 => {`).
+            if trimmed.starts_with("fn ")
+                || trimmed.starts_with("pub(super) fn ")
+                || (trimmed.contains(" => {") && !trimmed.starts_with("if "))
+            {
                 last_rank = None;
             }
             if let Some(rest) = trimmed.strip_prefix("b.section(EffectSection::")
@@ -1660,6 +1724,7 @@ fn modded_probed_specs_and_dains_fixes_dfopts_adapt_dynamically() {
     };
     use super::probe::{
         CasterSnapshot, DamageHand, ProbeTarget, ProbedAbility, ProbedDamage, ProbedManaStamina, ProbedModifier,
+        ProbedMovement,
     };
     use super::props::{PROP_ATTACK_SPEED, PROP_COMBAT_MANA_REGEN, PROP_DAMAGE_BONUS, PROP_RANGED_AIM_SPEED};
     use super::specs::{EffectScopeFilter, format_ability_spec_html_scoped};
@@ -1681,7 +1746,11 @@ fn modded_probed_specs_and_dains_fixes_dfopts_adapt_dynamically() {
 
     // 1. Haste (10208): probed without Ranged Aim Speed omits it; probed with -0.2 renders green -0.2s.
     let haste_no_aim = ProbedAbility {
-        movement_pct: Some((30.0, None)),
+        movement_pcts: vec![ProbedMovement {
+            target: ProbeTarget::Self_,
+            pct: 30.0,
+            duration_secs: None,
+        }],
         modifiers: vec![
             ProbedModifier {
                 target: ProbeTarget::Self_,
@@ -1742,7 +1811,7 @@ fn modded_probed_specs_and_dains_fixes_dfopts_adapt_dynamically() {
     // 2. Mana Cleanse (11004): negative probed mana drain flips from green +52 to red -52.
     let cleanse_drain = ProbedAbility {
         mana_stamina: vec![ProbedManaStamina {
-            on_self: false,
+            target: ProbeTarget::Enemy,
             amount: -52.0,
             label: "Mana",
         }],
@@ -1790,11 +1859,13 @@ fn modded_probed_specs_and_dains_fixes_dfopts_adapt_dynamically() {
     let elem_probed = ProbedAbility {
         damages: vec![
             ProbedDamage {
+                target: ProbeTarget::Enemy,
                 amount: 2.0,
                 damage_type: 2,
                 hand: DamageHand::Any,
             },
             ProbedDamage {
+                target: ProbeTarget::Enemy,
                 amount: 2.0,
                 damage_type: 3,
                 hand: DamageHand::Any,
@@ -1855,7 +1926,11 @@ fn modded_probed_specs_and_dains_fixes_dfopts_adapt_dynamically() {
     );
 
     let mb_probed = ProbedAbility {
-        movement_pct: Some((-50.0, Some(8.0))),
+        movement_pcts: vec![ProbedMovement {
+            target: ProbeTarget::Enemy,
+            pct: -50.0,
+            duration_secs: Some(8.0),
+        }],
         ..ProbedAbility::default()
     };
     let html = format_ability_spec_html_scoped(
@@ -1926,7 +2001,33 @@ fn modded_probed_specs_and_dains_fixes_dfopts_adapt_dynamically() {
         EffectScopeFilter::All,
     )
     .unwrap();
-    assert!(ds_df.contains("Attack animation speed"));
+    assert!(
+        ds_df.contains("Attack speed") && ds_df.contains("-33.3%"),
+        "Dain's Fixes Dual Striking tweak must show -33.3% Attack speed without Mastery: {ds_df}"
+    );
+    world
+        .abilities_mut(hero)
+        .unwrap()
+        .give(crate::game::abilities::held::AbilityType::Talent, 3036); // Dual-Weapon Mastery
+    let snap_mastery = CasterSnapshot::from_world(&world, Some(hero));
+    let ds_df_mastery = format_ability_spec_html_scoped(
+        &world,
+        &df_tables,
+        Some(hero),
+        Some(hero),
+        &snap_mastery,
+        11,
+        None,
+        TooltipTheme::Parchment,
+        EffectScopeFilter::All,
+    )
+    .unwrap();
+    assert!(
+        ds_df_mastery.contains("Attack speed")
+            && ds_df_mastery.contains("-20%")
+            && ds_df_mastery.contains("paragon-formula:"),
+        "Dain's Fixes Dual Striking tweak must show -20% Attack speed with formula hover under Dual-Weapon Mastery: {ds_df_mastery}"
+    );
 
     let eva_df = format_ability_spec_html_scoped(
         &world,
@@ -2146,7 +2247,6 @@ fn renewed_assault_positive_enemy_stats_render_green() {
                     duration_secs: None,
                 },
             ],
-            movement_pct: Some((-35.0, None)),
             movement_pcts: vec![ProbedMovement {
                 target: ProbeTarget::Enemy,
                 pct: -35.0,
@@ -2176,4 +2276,1182 @@ fn renewed_assault_positive_enemy_stats_render_green() {
             "ability {ability}: probed fixed enemy stats must render red -5/-5/-35%: {modded_enemies}"
         );
     }
+}
+
+#[test]
+fn weapon_strike_modifiers_nest_under_hits_not_as_target_buffs() {
+    use super::probe::{CasterSnapshot, DamageHand, ProbeTarget, ProbedAbility, ProbedDamage, ProbedStatus};
+    use super::specs::{EffectScopeFilter, format_ability_spec_html_scoped};
+    use crate::game::combat::ability::TARGET_HOSTILE;
+    use paragon_types::constants::property::{ARMOR_PENETRATION, ATTACK};
+
+    let mut tables = make_tables();
+    tables.rows = tables
+        .rows
+        .int(properties::ID, "NameStrID", ATTACK, 9101)
+        .text(properties::ID, "Stat", ATTACK, "Attack")
+        .int(properties::ID, "NameStrID", ARMOR_PENETRATION, 9102)
+        .text(properties::ID, "Stat", ARMOR_PENETRATION, "Armor_Penetration");
+    tables.strings.insert(9101, "Attack".to_owned());
+    tables.strings.insert(9102, "Armor penetration".to_owned());
+    for ability in [
+        1, 3, 10, 38, 617, 708, 802, 804, 805, 3026, 3028, 3072, 460_003, 480_007,
+    ] {
+        tables.rows = tables.rows.int(abi_base::ID, "usetype", ability, 1).int(
+            abi_base::ID,
+            "targettype",
+            ability,
+            TARGET_HOSTILE,
+        );
+    }
+
+    let mut world = World::default();
+    let hero = world.add(ObjectType::Creature, "hero", "", OBJECT_INVALID, Vec3::ZERO);
+    let snap = CasterSnapshot::from_world(&world, Some(hero));
+
+    let render = |ability: i32, probed: &ProbedAbility| {
+        format_ability_spec_html_scoped(
+            &world,
+            &tables,
+            Some(hero),
+            Some(hero),
+            &snap,
+            ability,
+            Some(probed),
+            TooltipTheme::Parchment,
+            EffectScopeFilter::All,
+        )
+        .unwrap()
+    };
+
+    // 1. Shield Pummel (1): +10 Attack nests under Hit 1 (main hand) and Hits 2-3 (shield, Automatic + +2 Armor pen),
+    //    never as a flush `Attack\t+10` buff under `Effects (Target)`.
+    let pummel_probe = ProbedAbility {
+        damages: vec![
+            ProbedDamage {
+                target: ProbeTarget::Enemy,
+                damage_type: 1,
+                amount: 45.95,
+                hand: DamageHand::Main,
+            },
+            ProbedDamage {
+                target: ProbeTarget::Enemy,
+                damage_type: 1,
+                amount: 45.95,
+                hand: DamageHand::Off,
+            },
+            ProbedDamage {
+                target: ProbeTarget::Enemy,
+                damage_type: 1,
+                amount: 36.12,
+                hand: DamageHand::Off,
+            },
+        ],
+        statuses: vec![ProbedStatus {
+            target: ProbeTarget::Enemy,
+            name: "Stun",
+            duration_secs: Some(4.0),
+        }],
+        ..ProbedAbility::default()
+    };
+    let pummel = render(1, &pummel_probe);
+    assert!(
+        pummel.contains("Effects (Target)")
+            && !pummel.contains("Attack\t")
+            && !pummel.contains("Armor penetration\t")
+            && pummel.matches("  (+10 Attack)").count() == 3
+            && pummel.matches("  (Automatic)").count() == 2
+            && pummel.matches("  (+2 Armor penetration)").count() == 2,
+        "Shield Pummel must nest +10 Attack on all 3 strikes and +2 Armor penetration on both shield strikes: {pummel}"
+    );
+
+    // 2. Cripple (10) & Crippling Shot (805): attacker +5 Attack nests under the strike, while the target -10 Attack
+    //    debuff remains a flush target row.
+    let single_hit = ProbedAbility {
+        damages: vec![ProbedDamage {
+            target: ProbeTarget::Enemy,
+            damage_type: 1,
+            amount: 40.0,
+            hand: DamageHand::Main,
+        }],
+        ..ProbedAbility::default()
+    };
+    for ability in [10, 805] {
+        let html = render(ability, &single_hit);
+        assert!(
+            html.contains("  (+5 Attack)")
+                && html.contains("Attack\t<font color='#990000'>-10</font>")
+                && !html.contains("Attack\t<font color='#006600'>"),
+            "ability {ability} must nest +5 Attack under the hit and keep only -10 Attack as a target debuff: {html}"
+        );
+    }
+
+    // 3. Assault (38): +8 Attack and +3 Armor penetration nest under every one of its 4 main-hand strikes.
+    let assault_probe = ProbedAbility {
+        damages: vec![
+            ProbedDamage {
+                target: ProbeTarget::Enemy,
+                damage_type: 1,
+                amount: 27.5,
+                hand: DamageHand::Main,
+            };
+            4
+        ],
+        ..ProbedAbility::default()
+    };
+    let assault = render(38, &assault_probe);
+    assert!(
+        !assault.contains("Attack\t")
+            && !assault.contains("Armor penetration\t")
+            && assault.matches("  (+8 Attack)").count() == 4
+            && assault.matches("  (+3 Armor penetration)").count() == 4,
+        "Assault must nest +8 Attack and +3 Armor penetration under all 4 strikes: {assault}"
+    );
+
+    // 4. All other single-hit weapon talents with Attack / Armor penetration strike modifiers must never emit
+    //    flush positive Attack or Armor penetration rows inside `Effects (Target)`.
+    for ability in [3, 617, 708, 802, 804, 3026, 3028, 3072, 460_003, 480_007] {
+        let html = render(ability, &single_hit);
+        let (_, target_sec) = html.split_once("Effects (Target)").unwrap();
+        assert!(
+            !target_sec.contains("Attack\t") && !target_sec.contains("Armor penetration\t"),
+            "ability {ability} leaked flush Attack/Armor penetration row into Effects (Target): {target_sec}"
+        );
+    }
+}
+
+#[test]
+fn unified_threat_sections_poisons_and_generic_prober_routing() {
+    use super::probe::{
+        CasterSnapshot, DamageHand, ProbeTarget, ProbedAbility, ProbedDamage, ProbedDot, ProbedEnchantDamage,
+        ProbedHeal, ProbedImmunity, ProbedManaStamina, ProbedModifier, ProbedMovement, ProbedStatus,
+    };
+    use super::specs::{EffectScopeFilter, format_ability_spec_html_scoped, format_probed_ability_spec_html};
+    use crate::game::combat::ability::{TARGET_HOSTILE, TARGET_SELF};
+    use paragon_types::constants::property::{ARMOR, ATTACK, DEFENSE};
+
+    let mut tables = make_tables();
+    tables.rows = tables
+        .rows
+        .int(properties::ID, "NameStrID", ATTACK, 9201)
+        .text(properties::ID, "Stat", ATTACK, "Attack")
+        .int(properties::ID, "NameStrID", DEFENSE, 9202)
+        .text(properties::ID, "Stat", DEFENSE, "Defense")
+        .int(properties::ID, "NameStrID", ARMOR, 9203)
+        .text(properties::ID, "Stat", ARMOR, "Armor");
+    tables.strings.insert(9201, "Attack".to_owned());
+    tables.strings.insert(9202, "Defense".to_owned());
+    tables.strings.insert(9203, "Armor".to_owned());
+
+    // Mirror real `abi_base.gda` flags that previously caused section misclassifications:
+    // - Self-AoE abilities (`TARGET_SELF` + `aoe_type=1`): Taunt (3041), Disengage (3016), Devour (3065), Cleanse Area (3017)
+    for ability in [3041, 3016, 3065, 3017] {
+        tables.rows = tables
+            .rows
+            .int(abi_base::ID, "usetype", ability, 4)
+            .int(abi_base::ID, "targettype", ability, TARGET_SELF)
+            .int(abi_base::ID, "aoe_type", ability, 1);
+    }
+    // - Weapon poisons (`TARGET_SELF` + `aoe_idx=300`)
+    for ability in [200_235, 200_236, 200_238, 200_240, 200_241, 200_243, 200_249] {
+        tables.rows = tables
+            .rows
+            .int(abi_base::ID, "usetype", ability, 4)
+            .int(abi_base::ID, "targettype", ability, TARGET_SELF)
+            .int(abi_base::ID, "aoe_idx", ability, 300);
+    }
+    // - Suppressing Fire (801): modal (`usetype=2`, `TARGET_SELF`)
+    tables.rows = tables
+        .rows
+        .int(abi_base::ID, "usetype", 801, 2)
+        .int(abi_base::ID, "targettype", 801, TARGET_SELF);
+    // - Frightening Appearance (3066), Mark of Death (3060), Distraction (701), Force Field (17019)
+    for ability in [3066, 3060, 701, 17_019] {
+        tables.rows = tables.rows.int(abi_base::ID, "usetype", ability, 4).int(
+            abi_base::ID,
+            "targettype",
+            ability,
+            TARGET_HOSTILE,
+        );
+    }
+    // - Custom unspec'd modded ability (999_999): single-target hostile
+    tables.rows =
+        tables
+            .rows
+            .int(abi_base::ID, "usetype", 999_999, 4)
+            .int(abi_base::ID, "targettype", 999_999, TARGET_HOSTILE);
+
+    let mut world = World::default();
+    let hero = world.add(ObjectType::Creature, "hero", "", OBJECT_INVALID, Vec3::ZERO);
+    let snap = CasterSnapshot::from_world(&world, Some(hero));
+
+    let render = |ability: i32| {
+        format_ability_spec_html_scoped(
+            &world,
+            &tables,
+            Some(hero),
+            Some(hero),
+            &snap,
+            ability,
+            None,
+            TooltipTheme::Parchment,
+            EffectScopeFilter::All,
+        )
+        .unwrap()
+    };
+
+    // 1. ALL caster threat abilities route Threat into `Effects (Self)`, never `Effects (Enemies)` or `Effects (Target)`.
+    for ability in [
+        808, 3016, 3023, 3041, 12_006, 300_200, 400_002, 401_113, 401_310, 402_302, 480_023,
+    ] {
+        let html = render(ability);
+        let (_, after_self) = html
+            .split_once("Effects (Self)")
+            .unwrap_or_else(|| panic!("ability {ability} must have Effects (Self): {html}"));
+        let self_only = after_self
+            .split_once("Effects (")
+            .map_or(after_self, |(before, _)| before);
+        assert!(
+            self_only.contains("Threat"),
+            "ability {ability} must emit Threat inside Effects (Self): {html}"
+        );
+        if let Some((_, rest)) = after_self.split_once("Effects (") {
+            assert!(
+                !rest.contains("Threat"),
+                "ability {ability} must not emit Threat outside Effects (Self): {html}"
+            );
+        }
+    }
+
+    // 2. Genuine target-threat clearing (Force Field & Distraction) stays inside `Effects (Target)`.
+    for ability in [701, 17_019] {
+        let html = render(ability);
+        let (_, target_sec) = html.split_once("Effects (Target)").unwrap();
+        assert!(
+            target_sec.contains("Threat") && target_sec.contains("Cleared"),
+            "ability {ability} must keep target Threat Cleared inside Effects (Target): {html}"
+        );
+    }
+
+    // 3. Devour -> Effects (Self); Cleanse Area -> Effects (Area); Suppressing Fire -> Effects (Target).
+    let devour = render(3065);
+    assert!(
+        devour.contains("Effects (Self)") && !devour.contains("Effects (Enemies)"),
+        "Devour must render under Effects (Self), not Effects (Enemies): {devour}"
+    );
+    let cleanse = render(3017);
+    assert!(
+        cleanse.contains("Effects (Area)") && !cleanse.contains("Effects (Enemies)"),
+        "Cleanse Area must render under Effects (Area): {cleanse}"
+    );
+    let suppress = render(801);
+    assert!(
+        suppress.contains("Effects (Target)") && !suppress.contains("Effects (Self)"),
+        "Suppressing Fire must render under Effects (Target): {suppress}"
+    );
+
+    // 4. Frightening Appearance splits Taunt passive synergy into Effects (Self) and Fear into Effects (Target).
+    let fright = render(3066);
+    assert!(
+        fright.contains("Effects (Self)")
+            && fright.contains("Effects (Target)")
+            && fright.find("Effects (Self)").unwrap() < fright.find("Effects (Target)").unwrap(),
+        "Frightening Appearance must place Taunt synergy under Effects (Self) before Effects (Target): {fright}"
+    );
+
+    // 5. Mark of Death colors +20% Damage taken red (recipient-relative polarity, matching Weak Points / Blood Thirst).
+    let mark = render(3060);
+    assert!(
+        mark.contains("Damage taken\t<font color='#990000'>+20%</font>"),
+        "Mark of Death must color +20% Damage taken red: {mark}"
+    );
+
+    // 6. Weapon poisons never fall into Effects (Enemies) despite `aoe_idx=300`: coatings live in Effects (Self)
+    //    and on-hit enemy procs live in Effects (Target).
+    let venom = render(200_235);
+    assert!(
+        venom.contains("Effects (Self)") && venom.contains("Effects (Target)") && !venom.contains("Effects (Enemies)"),
+        "Venom must split Effects (Self) coating and Effects (Target) slow: {venom}"
+    );
+    let demonic = render(200_243);
+    assert!(
+        demonic.contains("Effects (Self)") && !demonic.contains("Effects (Enemies)"),
+        "Demonic Poison must render under Effects (Self), not Effects (Enemies): {demonic}"
+    );
+    let sb = render(200_240);
+    assert!(
+        sb.contains("Effects (Target)") && !sb.contains("Effects (Enemies)"),
+        "Soldier's Bane must render on-hit Stamina effect under Effects (Target): {sb}"
+    );
+
+    // 7. Generic probed abilities (unspec'd/modded) use the exact same SpecBuilder sectioning + caster threat path.
+    let modded_probe = ProbedAbility {
+        enchant_damages: vec![ProbedEnchantDamage {
+            target: ProbeTarget::Self_,
+            damage_type: 2,
+            amount: 5.0,
+            duration_secs: Some(60.0),
+        }],
+        mana_stamina: vec![ProbedManaStamina {
+            target: ProbeTarget::Enemy,
+            label: "Mana",
+            amount: -25.0,
+        }],
+        threat_flat: Some(250.0),
+        movement_pcts: vec![ProbedMovement {
+            target: ProbeTarget::Enemy,
+            pct: -30.0,
+            duration_secs: Some(10.0),
+        }],
+        modifiers: vec![
+            ProbedModifier {
+                target: ProbeTarget::Self_,
+                property: ARMOR,
+                amount: 5.0,
+                duration_secs: Some(20.0),
+            },
+            ProbedModifier {
+                target: ProbeTarget::Ally,
+                property: DEFENSE,
+                amount: 10.0,
+                duration_secs: Some(20.0),
+            },
+            ProbedModifier {
+                target: ProbeTarget::Enemy,
+                property: ATTACK,
+                amount: -15.0,
+                duration_secs: Some(10.0),
+            },
+        ],
+        ..ProbedAbility::default()
+    };
+    let generic_html = format_probed_ability_spec_html(
+        &world,
+        &tables,
+        Some(hero),
+        999_999,
+        &modded_probe,
+        None,
+        TooltipTheme::Parchment,
+    );
+    let self_pos = generic_html.find("Effects (Self)").expect("must have Effects (Self)");
+    let ally_pos = generic_html.find("Effects (Ally)").expect("must have Effects (Ally)");
+    let target_pos = generic_html
+        .find("Effects (Target)")
+        .expect("must have Effects (Target)");
+    assert!(
+        self_pos < ally_pos && ally_pos < target_pos,
+        "generic prober must order Effects (Self) < Effects (Ally) < Effects (Target): {generic_html}"
+    );
+    let self_chunk = &generic_html[self_pos..ally_pos];
+    let ally_chunk = &generic_html[ally_pos..target_pos];
+    let target_chunk = &generic_html[target_pos..];
+    assert!(
+        self_chunk.contains("Threat")
+            && self_chunk.contains("+250")
+            && self_chunk.contains("Armor")
+            && self_chunk.contains("Melee fire damage"),
+        "Self section must hold Threat, Armor, and weapon coating: {self_chunk}"
+    );
+    assert!(
+        ally_chunk.contains("Defense") && ally_chunk.contains("+10"),
+        "Ally section must hold Ally Defense buff: {ally_chunk}"
+    );
+    assert!(
+        target_chunk.contains("Attack")
+            && target_chunk.contains("-15")
+            && target_chunk.contains("Mana")
+            && target_chunk.contains("-25")
+            && target_chunk.contains("Movement speed")
+            && target_chunk.contains("-30%")
+            && !target_chunk.contains("Threat"),
+        "Target section must hold enemy debuffs only (no Threat): {target_chunk}"
+    );
+
+    // 8. Generic probed party aura (identical `Self_` + `Ally` heal, enchant, immunity, modifier, movement, plus a
+    //    caster-only upkeep penalty) coalesces every shared effect type into `Effects (Party)` through ONE code path.
+    tables.rows =
+        tables
+            .rows
+            .int(abi_base::ID, "usetype", 999_998, 2)
+            .int(abi_base::ID, "targettype", 999_998, TARGET_SELF);
+    let party_probe = ProbedAbility {
+        heals: vec![
+            ProbedHeal {
+                target: ProbeTarget::Self_,
+                amount: 60.0,
+            },
+            ProbedHeal {
+                target: ProbeTarget::Ally,
+                amount: 60.0,
+            },
+        ],
+        enchant_damages: vec![
+            ProbedEnchantDamage {
+                target: ProbeTarget::Self_,
+                damage_type: 2,
+                amount: 8.0,
+                duration_secs: None,
+            },
+            ProbedEnchantDamage {
+                target: ProbeTarget::Ally,
+                damage_type: 2,
+                amount: 8.0,
+                duration_secs: None,
+            },
+        ],
+        immunities: vec![
+            ProbedImmunity {
+                target: ProbeTarget::Self_,
+                name: "Flanking",
+                duration_secs: None,
+            },
+            ProbedImmunity {
+                target: ProbeTarget::Ally,
+                name: "Flanking",
+                duration_secs: None,
+            },
+        ],
+        movement_pcts: vec![
+            ProbedMovement {
+                target: ProbeTarget::Self_,
+                pct: 25.0,
+                duration_secs: None,
+            },
+            ProbedMovement {
+                target: ProbeTarget::Ally,
+                pct: 25.0,
+                duration_secs: None,
+            },
+        ],
+        modifiers: vec![
+            ProbedModifier {
+                target: ProbeTarget::Self_,
+                property: ARMOR,
+                amount: -5.0,
+                duration_secs: None,
+            },
+            ProbedModifier {
+                target: ProbeTarget::Self_,
+                property: DEFENSE,
+                amount: 10.0,
+                duration_secs: None,
+            },
+            ProbedModifier {
+                target: ProbeTarget::Ally,
+                property: DEFENSE,
+                amount: 10.0,
+                duration_secs: None,
+            },
+        ],
+        ..ProbedAbility::default()
+    };
+    let party_html = format_probed_ability_spec_html(
+        &world,
+        &tables,
+        Some(hero),
+        999_998,
+        &party_probe,
+        Some(("Radius", 10.0)),
+        TooltipTheme::Parchment,
+    );
+    let (self_part, party_part) = party_html
+        .split_once("Effects (Party)")
+        .expect("shared Self+Ally buffs must coalesce into Effects (Party)");
+    assert!(
+        self_part.contains("Effects (Self)")
+            && self_part.contains("Armor")
+            && self_part.contains("-5")
+            && !self_part.contains("Defense")
+            && !self_part.contains("Movement speed")
+            && !self_part.contains("Health")
+            && !self_part.contains("Flanking"),
+        "Self section must hold caster-only penalty only: {self_part}"
+    );
+    assert!(
+        !party_html.contains("Effects (Ally)")
+            && party_part.contains("Health")
+            && party_part.contains("+60")
+            && party_part.contains("Melee fire damage")
+            && party_part.contains("+8")
+            && party_part.contains("Flanking")
+            && party_part.contains("Immune")
+            && party_part.contains("Defense")
+            && party_part.contains("+10")
+            && party_part.contains("Movement speed")
+            && party_part.contains("+25%")
+            && party_part.contains("Radius")
+            && party_part.contains("10m"),
+        "Party section must hold coalesced heal/enchant/immunity/mod/movement + Radius: {party_part}"
+    );
+
+    // 9. AoE ally-only effect (excluding caster) routes to `Effects (Allies)`, NOT `Effects (Ally)` or `Effects (Party)`.
+    tables.rows = tables
+        .rows
+        .int(abi_base::ID, "usetype", 999_997, 1)
+        .int(abi_base::ID, "targettype", 999_997, TARGET_SELF)
+        .int(abi_base::ID, "aoe_type", 999_997, 1);
+    let allies_probe = ProbedAbility {
+        heals: vec![ProbedHeal {
+            target: ProbeTarget::Ally,
+            amount: 45.0,
+        }],
+        statuses: vec![ProbedStatus {
+            target: ProbeTarget::Self_,
+            name: "Paralyze",
+            duration_secs: Some(6.0),
+        }],
+        ..ProbedAbility::default()
+    };
+    let allies_html = format_probed_ability_spec_html(
+        &world,
+        &tables,
+        Some(hero),
+        999_997,
+        &allies_probe,
+        Some(("Radius", 8.0)),
+        TooltipTheme::Parchment,
+    );
+    let (allies_self, allies_rest) = allies_html
+        .split_once("Effects (Allies)")
+        .expect("AoE ally-only heal must route to Effects (Allies)");
+    assert!(
+        allies_self.contains("Effects (Self)") && allies_self.contains("Paralyze"),
+        "self-status must route to Effects (Self): {allies_self}"
+    );
+    assert!(
+        allies_rest.contains("Health")
+            && allies_rest.contains("+45")
+            && allies_rest.contains("Radius")
+            && allies_rest.contains("8m")
+            && !allies_html.contains("Effects (Party)"),
+        "Effects (Allies) must hold ally-only AoE heal + Radius: {allies_rest}"
+    );
+
+    // 10. AoE enemy-only damage routes to `Effects (Enemies)`, and repeated identical hits on the SAME participant
+    //     (multi-hit attacks) stay separate rows instead of being falsely coalesced.
+    tables.rows = tables
+        .rows
+        .int(abi_base::ID, "usetype", 999_996, 1)
+        .int(abi_base::ID, "targettype", 999_996, TARGET_HOSTILE)
+        .int(abi_base::ID, "aoe_type", 999_996, 1);
+    let enemies_probe = ProbedAbility {
+        damages: vec![
+            ProbedDamage {
+                target: ProbeTarget::Enemy,
+                damage_type: 2,
+                amount: 30.0,
+                hand: DamageHand::Any,
+            },
+            ProbedDamage {
+                target: ProbeTarget::Enemy,
+                damage_type: 2,
+                amount: 30.0,
+                hand: DamageHand::Any,
+            },
+        ],
+        ..ProbedAbility::default()
+    };
+    let enemies_html = format_probed_ability_spec_html(
+        &world,
+        &tables,
+        Some(hero),
+        999_996,
+        &enemies_probe,
+        Some(("Radius", 6.0)),
+        TooltipTheme::Parchment,
+    );
+    assert!(
+        enemies_html.contains("Effects (Enemies)")
+            && !enemies_html.contains("Effects (Target)")
+            && enemies_html.matches("Fire damage\t30").count() == 2
+            && enemies_html.contains("Radius")
+            && enemies_html.contains("6m"),
+        "AoE enemy-only multi-hit must route to Effects (Enemies) with both hits preserved: {enemies_html}"
+    );
+
+    // 11. Friendly-fire AoE hitting both `Ally` and `Enemy` (damage, DoT, status) coalesces into `Effects (Area)`
+    //     with Radius attached to `Effects (Area)` rather than duplicating across `Allies` and `Enemies`.
+    let area_probe = ProbedAbility {
+        damages: vec![
+            ProbedDamage {
+                target: ProbeTarget::Ally,
+                damage_type: 2,
+                amount: 55.0,
+                hand: DamageHand::Any,
+            },
+            ProbedDamage {
+                target: ProbeTarget::Enemy,
+                damage_type: 2,
+                amount: 55.0,
+                hand: DamageHand::Any,
+            },
+        ],
+        dots: vec![
+            ProbedDot {
+                target: ProbeTarget::Ally,
+                damage_type: 2,
+                amount: 12.0,
+                duration_secs: Some(10.0),
+            },
+            ProbedDot {
+                target: ProbeTarget::Enemy,
+                damage_type: 2,
+                amount: 12.0,
+                duration_secs: Some(10.0),
+            },
+        ],
+        statuses: vec![
+            ProbedStatus {
+                target: ProbeTarget::Ally,
+                name: "Knockdown",
+                duration_secs: None,
+            },
+            ProbedStatus {
+                target: ProbeTarget::Enemy,
+                name: "Knockdown",
+                duration_secs: None,
+            },
+        ],
+        ..ProbedAbility::default()
+    };
+    let area_html = format_probed_ability_spec_html(
+        &world,
+        &tables,
+        Some(hero),
+        999_996,
+        &area_probe,
+        Some(("Radius", 10.0)),
+        TooltipTheme::Parchment,
+    );
+    assert!(
+        area_html.contains("Effects (Area)")
+            && !area_html.contains("Effects (Enemies)")
+            && !area_html.contains("Effects (Allies)")
+            && area_html.matches("Fire damage\t55").count() == 1
+            && area_html.matches("12/s").count() == 1
+            && area_html.matches("Knockdown").count() == 1
+            && area_html.contains("Radius")
+            && area_html.contains("10m"),
+        "friendly-fire AoE must coalesce Ally+Enemy damage/DoT/status into Effects (Area): {area_html}"
+    );
+}
+
+#[test]
+fn cleanup_regressions_damage_taken_fallback_merge_apostrophe_and_quake_scaling() {
+    use super::format::{escape_marker_attr, finalize_console_examine, format_property_delta};
+    use super::probe::{
+        CasterSnapshot, DamageHand, ProbeTarget, ProbedAbility, ProbedDamage, ProbedModifier, ReverseSynergy,
+    };
+    use super::props::{PROP_DAMAGE_TAKEN, PROP_FATIGUE};
+    use super::specs::{
+        EffectScopeFilter, format_ability_spec_html_scoped, format_fallback_ability_html, format_reverse_synergies_html,
+    };
+
+    // 1. PROP_DAMAGE_TAKEN formats fractional values as signed percentages with lower-is-better polarity.
+    let (pos_dt, pos_good) = format_property_delta(PROP_DAMAGE_TAKEN, 0.25);
+    assert_eq!(pos_dt, "+25%");
+    assert!(!pos_good, "increasing damage taken must be red/bad");
+    let (neg_dt, neg_good) = format_property_delta(PROP_DAMAGE_TAKEN, -0.15);
+    assert_eq!(neg_dt, "-15%");
+    assert!(neg_good, "reducing damage taken must be green/good");
+
+    // 2. <paragon-total> marker escaping round-trips apostrophes cleanly through finalize_console_examine.
+    let title = "Alistair's Armor";
+    let escaped = escape_marker_attr(title);
+    let html = format!("<paragon-total title='{escaped}' value='15' replace-header='1'/>Body");
+    let (hdr, body) = finalize_console_examine(Some("Old Header"), &html);
+    assert_eq!(hdr.as_deref(), Some("Alistair's Armor (15)"));
+    assert_eq!(body, "Body");
+
+    // 3. Fatigue EquipmentBase rows use signed red polarity (not neutral white), matching lower-is-better total.
+    let bd = super::breakdown::StatBreakdown {
+        property: PROP_FATIGUE,
+        is_percent: true,
+        base: 0.0,
+        contributions: vec![super::breakdown::StatContribution {
+            kind: super::breakdown::ContributionKind::EquipmentBase,
+            label: "Massive Plate".to_owned(),
+            amount: 12.5,
+            detail: None,
+            bonus: None,
+        }],
+        raw_total: 12.5,
+        total: 12.5,
+        clamped_from: None,
+    };
+    let fatigue_html = format_stat_breakdown_html(&bd);
+    assert!(
+        fatigue_html.contains("+12.5%") && fatigue_html.contains("#E05555"),
+        "Fatigue EquipmentBase should render signed red +12.5%: {fatigue_html}"
+    );
+
+    // 4. Reverse synergies format negative damage deltas without double sign and color threat consistently.
+    let mut world = World::default();
+    let hero = world.add(ObjectType::Creature, "hero", "", OBJECT_INVALID, Vec3::ZERO);
+    let mut tables = make_tables();
+    tables.rows = tables
+        .rows
+        .ids(abi_base::ID, &[900_001, 900_002])
+        .int(abi_base::ID, "NameStrRef", 900_001, 9101)
+        .int(abi_base::ID, "Passive_ID", 900_002, 501)
+        .ids(passive_abilities::ID, &[501])
+        .int(passive_abilities::ID, "Conditional", 501, 0)
+        .int(passive_abilities::ID, "Prop1", 501, PROP_ARMOR)
+        .float(passive_abilities::ID, "Modifier1", 501, 4.0);
+    tables.strings.insert(9101, "Test Strike".to_owned());
+
+    let syn = ReverseSynergy {
+        active_ability: 900_001,
+        modifier_deltas: Vec::new(),
+        damage_delta: Some((1, -5.0)),
+        added_statuses: Vec::new(),
+        added_immunities: Vec::new(),
+        threat_delta: Some(25.0),
+    };
+    let syn_html = format_reverse_synergies_html(
+        &world,
+        &tables,
+        Some(hero),
+        std::slice::from_ref(&syn),
+        TooltipTheme::Parchment,
+    );
+    assert!(
+        syn_html.contains("  Physical damage\t<font color='#990000'>-5</font>")
+            && !syn_html.contains("+-5")
+            && syn_html.contains("  Threat\t<font color='#990000'>+25</font>"),
+        "reverse synergy must format negative damage cleanly and color +Threat red: {syn_html}"
+    );
+
+    // 5. Unified fallback merges passive_abilities + probed self modifiers + reverse synergies under ONE Effects (Self).
+    let snap = CasterSnapshot::from_world(&world, Some(hero));
+    let self_probe = ProbedAbility {
+        modifiers: vec![ProbedModifier {
+            target: ProbeTarget::Self_,
+            property: PROP_DEFENSE,
+            amount: 6.0,
+            duration_secs: None,
+        }],
+        ..ProbedAbility::default()
+    };
+    let fallback_html = format_fallback_ability_html(
+        &world,
+        &tables,
+        Some(hero),
+        &snap,
+        900_002,
+        Some(&self_probe),
+        &[syn],
+        None,
+        TooltipTheme::Parchment,
+    );
+    assert_eq!(
+        fallback_html.matches("Effects (Self)").count(),
+        1,
+        "fallback must merge passive + probed + reverse synergies into a single Effects (Self) header: {fallback_html}"
+    );
+    assert!(
+        fallback_html.contains("Armor")
+            && fallback_html.contains("+4")
+            && fallback_html.contains("Defense")
+            && fallback_html.contains("+6")
+            && fallback_html.contains("Test Strike"),
+        "merged fallback must preserve all three sources: {fallback_html}"
+    );
+
+    // 6. Runic Golem Quake (480009) & Ogre Stomp (460002) display live probed damage directly without re-scaling.
+    let hit_probe = ProbedAbility {
+        damages: vec![ProbedDamage {
+            target: ProbeTarget::Enemy,
+            damage_type: 1,
+            amount: 40.0,
+            hand: DamageHand::Main,
+        }],
+        ..ProbedAbility::default()
+    };
+    for abi in [480_009, 460_002] {
+        let html = format_ability_spec_html_scoped(
+            &world,
+            &tables,
+            Some(hero),
+            Some(hero),
+            &snap,
+            abi,
+            Some(&hit_probe),
+            TooltipTheme::Parchment,
+            EffectScopeFilter::All,
+        )
+        .expect("spec must render");
+        assert!(
+            html.contains("Physical damage\t40") && !html.contains("\t20") && !html.contains("\t30"),
+            "ability {abi} must not double-scale already-scaled probed damage: {html}"
+        );
+    }
+}
+
+#[test]
+fn audit_regressions_party_coalesce_aoe_durations_status_ally_traps_and_dfopts() {
+    use crate::game::combat::ability::{TARGET_FRIENDLY, TARGET_HOSTILE};
+
+    use super::dains_fixes::{
+        OPT_CRUSHING_PRISON_BOSSES, OPT_TRUE_DISPLAY_DAMAGE, TABLE_DFOPTS, crushing_prison_disables_bosses,
+        true_display_damage_enabled,
+    };
+    use super::probe::{CasterSnapshot, ProbeTarget, ProbedAbility, ProbedManaStamina, ProbedModifier, ProbedMovement};
+    use super::specs::{
+        EffectScopeFilter, format_ability_spec_html_scoped, format_fallback_ability_html,
+        format_probed_ability_spec_html,
+    };
+
+    // 1. Dain's Fixes dfopts: boolean options use `!= 0`, True display damage matches `1 | 2` only.
+    let mut df_tables = make_tables();
+    df_tables.rows = df_tables
+        .rows
+        .ids(TABLE_DFOPTS, &[OPT_CRUSHING_PRISON_BOSSES, OPT_TRUE_DISPLAY_DAMAGE])
+        .int(TABLE_DFOPTS, "Enabled", OPT_CRUSHING_PRISON_BOSSES, -1)
+        .int(TABLE_DFOPTS, "Enabled", OPT_TRUE_DISPLAY_DAMAGE, 3);
+    assert!(
+        crushing_prison_disables_bosses(&df_tables),
+        "boolean dfopts follow JZ (!= 0)"
+    );
+    assert!(
+        !true_display_damage_enabled(&df_tables),
+        "opt 7 only enables on explicit 1 or 2"
+    );
+    let mut df_tables_dps = make_tables();
+    df_tables_dps.rows = df_tables_dps.rows.ids(TABLE_DFOPTS, &[OPT_TRUE_DISPLAY_DAMAGE]).int(
+        TABLE_DFOPTS,
+        "Enabled",
+        OPT_TRUE_DISPLAY_DAMAGE,
+        2,
+    );
+    assert!(true_display_damage_enabled(&df_tables_dps));
+
+    let mut world = World::default();
+    let hero = world.add(ObjectType::Creature, "hero", "", OBJECT_INVALID, Vec3::ZERO);
+    let ally = world.add(ObjectType::Creature, "ally", "", OBJECT_INVALID, Vec3::ZERO);
+    let snap = CasterSnapshot::from_world(&world, Some(hero));
+    let mut tables = make_tables();
+
+    // 2. Dual-target Force Field (17019) cast on an ally still renders under StatusAlly.
+    tables.rows = tables.rows.ids(abi_base::ID, &[17_019]).int(
+        abi_base::ID,
+        "TargetType",
+        17_019,
+        TARGET_FRIENDLY | TARGET_HOSTILE,
+    );
+    let ff_ally = format_ability_spec_html_scoped(
+        &world,
+        &tables,
+        Some(hero),
+        Some(ally),
+        &snap,
+        17_019,
+        None,
+        TooltipTheme::Dark,
+        EffectScopeFilter::StatusAlly,
+    )
+    .expect("Force Field spec must render");
+    assert!(
+        ff_ally.contains("Effects (Target)") && ff_ally.contains("Immune") && ff_ally.contains("Paralyze"),
+        "Force Field on an ally must preserve Effects (Target) under StatusAlly: {ff_ally}"
+    );
+
+    // 3. Party Mana/Stamina coalesces class-specific Self_ ("Mana") with Ally ("Mana / Stamina") into Effects (Party).
+    let party_ms_probe = ProbedAbility {
+        mana_stamina: vec![
+            ProbedManaStamina {
+                target: ProbeTarget::Self_,
+                amount: 40.0,
+                label: "Mana",
+            },
+            ProbedManaStamina {
+                target: ProbeTarget::Ally,
+                amount: 40.0,
+                label: "Mana / Stamina",
+            },
+        ],
+        ..ProbedAbility::default()
+    };
+    let party_ms_html = format_probed_ability_spec_html(
+        &world,
+        &tables,
+        Some(hero),
+        999_991,
+        &party_ms_probe,
+        None,
+        TooltipTheme::Parchment,
+    );
+    assert!(
+        party_ms_html.contains("Effects (Party)")
+            && !party_ms_html.contains("Effects (Self)")
+            && !party_ms_html.contains("Effects (Allies)")
+            && party_ms_html.contains("Mana / Stamina")
+            && party_ms_html.contains("+40"),
+        "Self_ Mana + Ally Mana/Stamina must coalesce into Effects (Party): {party_ms_html}"
+    );
+
+    // 4. Persistent AoE with matching timed modifier & movement emits ONE footer Duration (no duplicates).
+    tables.rows = tables
+        .rows
+        .ids(abi_base::ID, &[999_992, 999_993, 401_113, 430_060, 430_061])
+        .int(abi_base::ID, "TargetType", 999_992, TARGET_HOSTILE)
+        .int(abi_base::ID, "AOE_Type", 999_992, 1)
+        .float(abi_base::ID, "AOE_Param1", 999_992, 6.0)
+        .int(abi_base::ID, "TargetType", 999_993, TARGET_HOSTILE)
+        .int(abi_base::ID, "AOE_Type", 999_993, 1)
+        .float(abi_base::ID, "AOE_Param1", 999_993, 7.5)
+        .int(abi_base::ID, "Passive_ID", 999_993, 502)
+        .ids(passive_abilities::ID, &[502])
+        .int(passive_abilities::ID, "Conditional", 502, 0)
+        .int(passive_abilities::ID, "Prop1", 502, PROP_ARMOR)
+        .float(passive_abilities::ID, "Modifier1", 502, 2.0)
+        // Threat impact on Aura of the Stalwart Defender (401113) must not duplicate `Threat on pull`.
+        .float(abi_base::ID, "threat_impact", 401_113, 5.0)
+        // Trigger footprint 2.5m on Dispel/Elemental Trap must NOT override script's hardcoded 5m detonation radius.
+        .int(abi_base::ID, "AOE_Type", 430_060, 1)
+        .float(abi_base::ID, "AOE_Param1", 430_060, 2.5)
+        .int(abi_base::ID, "AOE_Type", 430_061, 1)
+        .float(abi_base::ID, "AOE_Param1", 430_061, 2.5);
+
+    let aoe_probe = ProbedAbility {
+        modifiers: vec![ProbedModifier {
+            target: ProbeTarget::Enemy,
+            property: PROP_DEFENSE,
+            amount: -10.0,
+            duration_secs: Some(20.0),
+        }],
+        movement_pcts: vec![ProbedMovement {
+            target: ProbeTarget::Enemy,
+            pct: -30.0,
+            duration_secs: Some(20.0),
+        }],
+        aoe_duration_secs: Some(20.0),
+        spawned_aoe: true,
+        ..ProbedAbility::default()
+    };
+    let aoe_html = format_probed_ability_spec_html(
+        &world,
+        &tables,
+        Some(hero),
+        999_992,
+        &aoe_probe,
+        Some(("Radius", 6.0)),
+        TooltipTheme::Parchment,
+    );
+    assert_eq!(
+        aoe_html.matches("Duration").count(),
+        1,
+        "persistent AoE must not emit duplicate Duration rows for matching timed effects: {aoe_html}"
+    );
+
+    // 5. Fallback with passive rows + duration-only AoE probe keeps passive under Self and AoE under Enemies/Area.
+    let dur_only_probe = ProbedAbility {
+        aoe_duration_secs: Some(15.0),
+        spawned_aoe: true,
+        ..ProbedAbility::default()
+    };
+    let fb_html = format_fallback_ability_html(
+        &world,
+        &tables,
+        Some(hero),
+        &snap,
+        999_993,
+        Some(&dur_only_probe),
+        &[],
+        Some(("Radius", 7.5)),
+        TooltipTheme::Parchment,
+    );
+    assert!(
+        fb_html.contains("Effects (Self)")
+            && fb_html.contains("Armor")
+            && fb_html.contains("Effects (Enemies)")
+            && fb_html.contains("7.5m")
+            && fb_html.contains("15s"),
+        "fallback must keep passive rows in Self and AoE Radius/Duration in target section: {fb_html}"
+    );
+
+    // 6. `self_threat_labeled` ("Threat on pull") prevents duplicate auto-injected `abi_base::threat_impact`.
+    let aotd = format_ability_spec_html_scoped(
+        &world,
+        &tables,
+        Some(hero),
+        Some(hero),
+        &snap,
+        401_113,
+        None,
+        TooltipTheme::Parchment,
+        EffectScopeFilter::All,
+    )
+    .expect("Aura of the Stalwart Defender must render");
+    assert!(
+        aotd.contains("Threat on pull") && !aotd.contains("Threat\t"),
+        "self_threat_labeled must suppress duplicate auto-threat row: {aotd}"
+    );
+
+    // 7. Dispel Trap (430060) & Elemental Trap (430061) render 5m even when abi_base AOE_Param1 is 2.5m.
+    for trap in [430_060, 430_061] {
+        let html = format_ability_spec_html_scoped(
+            &world,
+            &tables,
+            Some(hero),
+            Some(hero),
+            &snap,
+            trap,
+            None,
+            TooltipTheme::Parchment,
+            EffectScopeFilter::All,
+        )
+        .expect("trap spec must render");
+        assert!(
+            html.contains("Radius\t5m") && !html.contains("2.5m"),
+            "trap {trap} must show script's 5m detonation radius, not 2.5m trigger footprint: {html}"
+        );
+    }
+
+    // 8. Haste (10208) routes extra probed modifiers via unified RecipientMask: Self_-only lands in Effects (Self),
+    //    and Self_+Ally lands once under Effects (Party) with zero duplication.
+    let haste_extra = ProbedAbility {
+        modifiers: vec![
+            ProbedModifier {
+                target: ProbeTarget::Self_,
+                property: PROP_ARMOR,
+                amount: -5.0,
+                duration_secs: None,
+            },
+            ProbedModifier {
+                target: ProbeTarget::Self_,
+                property: PROP_DEFENSE,
+                amount: 10.0,
+                duration_secs: None,
+            },
+            ProbedModifier {
+                target: ProbeTarget::Ally,
+                property: PROP_DEFENSE,
+                amount: 10.0,
+                duration_secs: None,
+            },
+        ],
+        ..ProbedAbility::default()
+    };
+    let haste_html = format_ability_spec_html_scoped(
+        &world,
+        &tables,
+        Some(hero),
+        Some(hero),
+        &snap,
+        10_208,
+        Some(&haste_extra),
+        TooltipTheme::Parchment,
+        EffectScopeFilter::All,
+    )
+    .expect("Haste must render");
+    let (haste_self, haste_party) = haste_html
+        .split_once("Effects (Party)")
+        .expect("Haste must have Self and Party sections");
+    assert!(
+        haste_self.contains("Armor")
+            && haste_self.contains("-5")
+            && !haste_party.contains("Armor")
+            && !haste_self.contains("Defense")
+            && haste_party.matches("Defense").count() == 1,
+        "Haste extra mods must route Self_-only to Self and Self_+Ally once to Party: {haste_html}"
+    );
+}
+
+#[test]
+fn numeric_alignment_handles_parentheticals_ranges_and_long_suffixes() {
+    use super::format::{format_section_html, format_sections_html, split_numeric_value};
+
+    // 1. split_numeric_value accepts parenthetical qualifiers, ranges, and numeric ratios, while rejecting prose.
+    assert_eq!(split_numeric_value("+5m (15m)"), Some(("+5", "m (15m)")));
+    assert_eq!(
+        split_numeric_value("+2 (+10 Spellpower)"),
+        Some(("+2", " (+10 Spellpower)"))
+    );
+    assert_eq!(
+        split_numeric_value("0.3x (up from 0.2x)"),
+        Some(("0", ".3x (up from 0.2x)"))
+    );
+    assert_eq!(split_numeric_value("+5-10"), Some(("+5", "-10")));
+    assert_eq!(split_numeric_value("1.5-4s"), Some(("1", ".5-4s")));
+    assert_eq!(split_numeric_value("50% / 25%"), Some(("50", "% / 25%")));
+    assert_eq!(split_numeric_value("58.88 / 4.05s"), Some(("58", ".88 / 4.05s")));
+    assert_eq!(split_numeric_value("2x critical hit"), None);
+    assert_eq!(split_numeric_value("50% of hit (4s)"), None);
+    assert_eq!(split_numeric_value("+20% Max Health"), None);
+    assert_eq!(split_numeric_value("10 + Remaining Stamina x 0.6"), None);
+    assert_eq!(split_numeric_value("Immune (15s)"), None);
+
+    let extract_stops = |html: &str| -> Vec<(String, f32)> {
+        html.split("<textformat tabstops='")
+            .skip(1)
+            .map(|seg| {
+                let (stop_str, rest) = seg.split_once("'>").expect("tabstops close");
+                let stop: f32 = stop_str.parse().expect("numeric tabstop");
+                let rest = rest.strip_prefix("<font color='#CEB874'>").unwrap_or(rest);
+                let (label, _) = rest.split_once('\t').expect("tab separator");
+                (label.to_owned(), stop)
+            })
+            .collect()
+    };
+
+    // 2. Supernatural Resilience layout: `+5m (15m)` aligns pixel-for-pixel with `+5`, `+5%`, and `+3` on both themes.
+    let sections = vec![
+        (
+            "Effects (Self)".to_owned(),
+            vec![
+                ("Stone Aura".to_owned(), String::new(), String::new()),
+                ("  Armor".to_owned(), "+5".to_owned(), "+5".to_owned()),
+                ("  Spell resistance".to_owned(), "+10%".to_owned(), "+10%".to_owned()),
+            ],
+        ),
+        (
+            "Effects (Party)".to_owned(),
+            vec![
+                ("Stone Aura".to_owned(), String::new(), String::new()),
+                ("  Combat health regen".to_owned(), "+2".to_owned(), "+2".to_owned()),
+                ("  Spellpower".to_owned(), "+5".to_owned(), "+5".to_owned()),
+                ("  Spell resistance".to_owned(), "+5%".to_owned(), "+5%".to_owned()),
+                ("  Damage bonus".to_owned(), "+3".to_owned(), "+3".to_owned()),
+                ("  Radius".to_owned(), "+5m (15m)".to_owned(), "+5m (15m)".to_owned()),
+            ],
+        ),
+    ];
+    for theme in [TooltipTheme::Parchment, TooltipTheme::Dark] {
+        let html = format_sections_html(&sections, theme);
+        let stops = extract_stops(&html);
+        let stop_of = |lbl: &str| stops.iter().find(|(l, _)| l == lbl).expect(lbl).1;
+        assert!(
+            (stop_of("  Radius") - stop_of("  Spellpower")).abs() < 0.05,
+            "{theme:?}: `+5m (15m)` must share the exact tabstop of `+5`: {stops:?}"
+        );
+        assert!(
+            (stop_of("  Radius") - stop_of("  Armor")).abs() < 0.05,
+            "{theme:?}: `+5m (15m)` must align across Effects (Self) and Effects (Party): {stops:?}"
+        );
+        assert!(
+            stop_of("  Radius") > stop_of("  Spell resistance"),
+            "{theme:?}: single-digit `+5m (15m)` must sit right of two-digit `+10%`: {stops:?}"
+        );
+    }
+
+    // 3. Narrow Dark tooltip with one long parenthetical suffix (`0.3x (up from 0.2x)`) must NOT stagger sibling rows.
+    let vuln_rows = vec![
+        ("Elemental resistances".to_owned(), "-20%".to_owned(), "-20%".to_owned()),
+        ("Mental resistance".to_owned(), "-20".to_owned(), "-20".to_owned()),
+        ("Duration".to_owned(), "20s".to_owned(), "20s".to_owned()),
+        (
+            "  Drain multiplier".to_owned(),
+            "0.3x (up from 0.2x)".to_owned(),
+            "0.3x (up from 0.2x)".to_owned(),
+        ),
+    ];
+    let vuln_html = format_section_html("Effects (Target)", &vuln_rows, TooltipTheme::Dark);
+    let vuln_stops = extract_stops(&vuln_html);
+    let stop_of = |lbl: &str| vuln_stops.iter().find(|(l, _)| l == lbl).expect(lbl).1;
+    assert!(
+        (stop_of("Elemental resistances") - stop_of("Mental resistance")).abs() < 0.05,
+        "Dark: `-20%` and `-20` must stay aligned despite long parenthetical on Drain multiplier: {vuln_stops:?}"
+    );
 }

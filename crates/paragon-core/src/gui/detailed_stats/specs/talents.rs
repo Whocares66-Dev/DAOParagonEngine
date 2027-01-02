@@ -3,14 +3,15 @@
 //! - Warrior (8), Rogue core (8), Mage base (4), Champion (4)
 
 use paragon_types::constants::property::{
-    ARMOR, ARMOR_PENETRATION, ATTACK, DEFENSE, LEVEL, MELEE_CRIT_CHANCE, RANGED_CRIT_CHANCE, STRENGTH,
+    ARMOR, ARMOR_PENETRATION, ATTACK, DEFENSE, DEXTERITY, LEVEL, MELEE_CRIT_CHANCE, RANGED_CRIT_CHANCE, STRENGTH,
 };
 
-use super::{EffectSection, SpecBuilder};
+use super::{EffectSection, SpecBuilder, sp_elem_damage};
 use crate::gui::detailed_stats::format::format_num;
 use crate::gui::detailed_stats::probe::DamageHand;
 use crate::gui::detailed_stats::props::{
-    PROP_ATTACK_SPEED, PROP_COMBAT_STAMINA_REGEN, PROP_DAMAGE_BONUS, PROP_MISSILE_DEFLECTION, PROP_RANGED_AIM_SPEED,
+    EPSILON, PROP_ATTACK_SPEED, PROP_COMBAT_STAMINA_REGEN, PROP_CRIT_DAMAGE, PROP_DAMAGE_BONUS,
+    PROP_DAMAGE_BONUS_SPIRIT, PROP_DISPLACEMENT, PROP_MISSILE_DEFLECTION, PROP_RANGED_AIM_SPEED, PROP_SPELL_RESISTANCE,
     PROP_STAMINA_REGEN,
 };
 
@@ -22,8 +23,9 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // =====================================================================
         // Mighty Blow (talent_singletarget 3028): +10 Attack, guaranteed crit, Heavy impact (Automatic, Normal rank)
         3028 => {
-            b.prop(ATTACK, 10.0);
-            b.weapon_hit(Some("Crit"), b.ctx.probed_damage(0));
+            if b.weapon_hit(Some("Crit"), b.ctx.probed_damage(0)) {
+                b.hit_prop(ATTACK, 10.0);
+            }
             b.note("Heavy impact");
             b.sub_note("(Automatic)");
             b.sub_note("(Normal rank)");
@@ -37,13 +39,13 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Powerful Swings (talent_modal 718): -10/-5 Attack, -10/-5 Defense, +5 Damage Bonus
         718 => {
             let penalty = if b.ctx.has_ability(27) { -5.0 } else { -10.0 };
-            b.prop(ATTACK, b.ctx.probed_mod(ATTACK, penalty));
-            b.prop(DEFENSE, b.ctx.probed_mod(DEFENSE, penalty));
-            b.prop(PROP_DAMAGE_BONUS, b.ctx.probed_mod(PROP_DAMAGE_BONUS, 5.0));
+            b.probed_prop(ATTACK, penalty);
+            b.probed_prop(DEFENSE, penalty);
+            b.probed_prop(PROP_DAMAGE_BONUS, 5.0);
         }
         // Indomitable (talent_modal 28 + rules_core): +1 Damage Bonus, Knockdown, Stun & Slip Immune
         28 => {
-            b.prop(PROP_DAMAGE_BONUS, b.ctx.probed_mod(PROP_DAMAGE_BONUS, 1.0));
+            b.probed_prop(PROP_DAMAGE_BONUS, 1.0);
             b.good("Knockdown", "Immune");
             b.good("Stun", "Immune");
             b.good("Slip", "Immune");
@@ -64,7 +66,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         3025 => {
             b.weapon_hit(None, b.ctx.probed_damage(0));
             b.weapon_hit(None, b.ctx.probed_damage(1).or_else(|| b.ctx.probed_damage(0)));
-            b.prop_tag(ATTACK, "Physical resistance check", b.ctx.probed_mod(ATTACK, -10.0));
+            b.probed_prop_tag(ATTACK, "Physical resistance check", -10.0);
             b.sub_duration(b.ctx.probed_mod_dur(ATTACK, 10.0));
         }
         // Shattering Blows (rules_core 3001): +0.5 * Strength bonus damage vs Constructs with Two-Handed weapon
@@ -93,8 +95,9 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Critical Strike (talent_singletarget 3): +5 Attack, guaranteed crit, instant kill Non-boss <=20% Health
         3 => {
-            b.prop(ATTACK, 5.0);
-            b.weapon_hit(Some("Crit"), b.ctx.probed_damage(0));
+            if b.weapon_hit(Some("Crit"), b.ctx.probed_damage(0)) {
+                b.hit_prop(ATTACK, 5.0);
+            }
             b.note("Instant kill");
             b.sub_note("(Non-boss)");
             b.sub_note("(20% Health or less)");
@@ -103,7 +106,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         4 => {
             b.weapon_hit(None, b.ctx.probed_damage(0));
             b.weapon_hit(None, b.ctx.probed_damage(1).or_else(|| b.ctx.probed_damage(0)));
-            b.prop_tag(ARMOR, "Physical resistance check", b.ctx.probed_mod(ARMOR, -20.0));
+            b.probed_prop_tag(ARMOR, "Physical resistance check", -20.0);
             b.sub_duration(b.ctx.probed_mod_dur(ARMOR, 10.0));
         }
         // Destroyer (rules_core 3032): -5 Armor for 3s on Two-Handed critical hit (non-stacking)
@@ -116,8 +119,9 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Two-Handed Sweep (talent_aoe_instant 3031): AoE maximized weapon hit + Knockdown (phys resist)
         3031 => {
-            b.weapon_hit(None, b.ctx.probed_damage(0));
-            b.sub_note("(Maximized damage)");
+            if b.weapon_hit(None, b.ctx.probed_damage(0)) {
+                b.sub_note("(Maximized damage)");
+            }
             b.note("Knockdown (Physical resistance check)");
             b.aoe();
         }
@@ -136,40 +140,63 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 return false;
             }
         }
-        // Dual-Weapon Expert (passive_abilities 5201 + rules_core 0x1e766 / itemprps 10002 Vicious bleed)
+        // Dual-Weapon Expert (passive_abilities 5201 + rules_core 0x1e766 / df_event_damaged 0x4230):
+        // Vanilla dispatches EVENT_TYPE_ITEM_ONHIT(10002) with int2=1 (always procs) and no item object, so
+        // HandleItemOnHit uses nPower=1 and fBaseDuration=0 -> 7 total Physical damage over 5s.
+        // Dain's Fixes `dfopts` 29 applies 7 + Level over Max(5, 2 + Level / 5) (or fixed 5s when mode == 2).
         5 => {
             b.section(EffectSection::Self_);
             b.passive_gda();
-            let tier = (b.ctx.prop_total(LEVEL).max(1.0) / 5.0).floor();
-            let bleed_dmg = 7.0 + 5.0 * tier;
-            let bleed_dur = 9.0 + 2.0 * tier;
             b.section(EffectSection::Target);
-            b.plain_formula(
-                "Bleed damage",
-                format_num(bleed_dmg),
-                "7 + 5 x Floor(Level / 5)\n\nTotal physical damage over duration, non-stacking (ticks every 1.5s)",
-            );
-            b.sub_note("(Dual weapons)");
-            b.plain_formula(
-                "Duration",
-                format!("{}s", format_num(bleed_dur)),
-                "9 + 2 x Floor(Level / 5)",
-            );
+            let dwe_mode = super::super::dains_fixes::dual_weapon_expert_fix_mode(b.ctx.tables);
+            if dwe_mode != 0 {
+                let level = b.ctx.prop_total(LEVEL).max(1.0);
+                let bleed_dmg = 7.0 + level;
+                b.plain_formula(
+                    "Bleed damage",
+                    format_num(bleed_dmg),
+                    "7 + Level\n\nTotal physical damage over duration, non-stacking (ticks every 1.5s)",
+                );
+                b.sub_note("(Dual weapons)");
+                b.sub_note("(On hit)");
+                b.sub_note("(Non-stacking)");
+                if dwe_mode == 2 {
+                    b.duration(5.0);
+                } else {
+                    let bleed_dur = (2.0 + level / 5.0).max(5.0);
+                    b.plain_formula(
+                        "Duration",
+                        format!("{}s", format_num(bleed_dur)),
+                        "Max(5, 2 + Level / 5)",
+                    );
+                }
+            } else {
+                b.plain_formula("Bleed damage", "7", "Total physical damage over 5s (ticks every 1.5s)");
+                b.sub_note("(Dual weapons)");
+                b.sub_note("(On hit)");
+                b.sub_note("(Non-stacking)");
+                b.duration(5.0);
+            }
         }
         // Dual-Weapon Mastery (passive_abilities 5202 + equipment/slots.rs 3036)
         3036 => {
             b.passive_gda();
             b.note("Full-size offhand weapons");
         }
-        // Dual Striking (talent_modal 11 + rules_core)
+        // Dual Striking (talent_modal 11 + rules_core / df_event_cmdpending opt 66)
         11 => {
             b.note("Strikes with both weapons");
             b.sub_bad("Critical hit", "Blocked");
             b.sub_bad("Backstab", "Blocked");
             if super::super::dains_fixes::dual_striking_reduces_anim_speed(b.ctx.tables) {
-                b.bad("Attack animation speed", "Reduced");
+                // `df_event_cmdpending.ncs`: multiplies swing duration by 1.25x (-20% speed) w/ Dual-Weapon Mastery
+                // (3036), else 1.5x (-33.3% speed).
+                let duration_delta = if b.ctx.has_ability(3036) { 0.25 } else { 0.5 };
+                b.prop(PROP_ATTACK_SPEED, duration_delta);
+                b.emit_extra_probed_mods(&[PROP_ATTACK_SPEED]);
+            } else {
+                b.emit_extra_probed_mods(&[]);
             }
-            b.emit_extra_probed_mods(Some(true), &[]);
         }
         // Riposte (talent_singletarget 9): Hit 1 offhand + Stun 4s (phys resist), Hit 2 main hand (Crit if stunned)
         9 => {
@@ -178,7 +205,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.plain("Stun (Physical resistance check)", format!("{}s", format_num(stun_dur)));
             if let Some(hit2_crit) = b.ctx.probed_damage(1) {
                 // In the sandbox Hit 1 stunned the target, so Hit 2 fired as a guaranteed critical hit.
-                let crit_mult = 1.5 + b.ctx.prop_total(54) / 100.0;
+                let crit_mult = 1.5 + b.ctx.prop_total(PROP_CRIT_DAMAGE) / 100.0;
                 let hit2_normal = hit2_crit / crit_mult;
                 b.weapon_hit(Some("main hand"), Some(hit2_normal));
                 b.sub_plain("If stunned (critical hit)", format_num(hit2_crit));
@@ -187,14 +214,14 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Cripple (talent_singletarget 10): +5 Attack, guaranteed crit, -10 Atk/-10 Def/-40% Move Speed 10s (phys resist)
         10 => {
             let dur = b.ctx.probed_mod_dur(ATTACK, 10.0);
-            b.prop(ATTACK, 5.0);
-            b.weapon_hit(Some("Crit"), b.ctx.probed_damage(0));
-            b.prop_tag(ATTACK, "Physical resistance check", b.ctx.probed_mod(ATTACK, -10.0));
+            if b.weapon_hit(Some("Crit"), b.ctx.probed_damage(0)) {
+                b.hit_prop(ATTACK, 5.0);
+            }
+            b.probed_prop_tag(ATTACK, "Physical resistance check", -10.0);
             b.sub_duration(dur);
-            b.prop_tag(DEFENSE, "Physical resistance check", b.ctx.probed_mod(DEFENSE, -10.0));
+            b.probed_prop_tag(DEFENSE, "Physical resistance check", -10.0);
             b.sub_duration(b.ctx.probed_mod_dur(DEFENSE, dur));
-            let move_pct = b.ctx.probed_movement_pct(-40.0);
-            b.signed("Movement speed (Physical resistance check)", move_pct, true, true);
+            b.movement_speed_tag("Physical resistance check", -40.0);
             b.sub_duration(dur);
         }
         // Punisher (talent_singletarget 7): 4 strikes (Main, Off, Main Crit, Off Crit), -10 Atk/-10 Def 20s, Knockdown
@@ -204,18 +231,22 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.weapon_hit(Some("offhand"), b.ctx.probed_damage(1));
             b.weapon_hit(Some("main hand, Crit"), b.ctx.probed_damage(2));
             b.weapon_hit(Some("offhand, Crit"), b.ctx.probed_damage(3));
-            b.prop_tag(ATTACK, "Physical resistance check", b.ctx.probed_mod(ATTACK, -10.0));
+            b.probed_prop_tag(ATTACK, "Physical resistance check", -10.0);
             b.sub_duration(dur);
-            b.prop_tag(DEFENSE, "Physical resistance check", b.ctx.probed_mod(DEFENSE, -10.0));
+            b.probed_prop_tag(DEFENSE, "Physical resistance check", -10.0);
             b.sub_duration(b.ctx.probed_mod_dur(DEFENSE, dur));
             b.note("Knockdown (Physical resistance check)");
         }
-        // Dual-Weapon Sweep (talent_aoe_instant 3044): 1.5x automatic main hand (180° front arc) + 1.5x automatic offhand (100° front cone)
+        // Dual-Weapon Sweep (talent_aoe_instant 3044): 1.5x automatic main hand (180° front arc) + 1.5x automatic offhand (100° front arc)
         3044 => {
-            b.weapon_hit(Some("main hand"), b.ctx.probed_damage(0));
-            b.sub_note("(Automatic, 180° front arc)");
-            b.weapon_hit(Some("offhand"), b.ctx.probed_damage(1));
-            b.sub_note("(Automatic, 100° front cone)");
+            if b.weapon_hit(Some("main hand"), b.ctx.probed_damage(0)) {
+                b.sub_note("(Automatic)");
+                b.sub_note("(180° front arc)");
+            }
+            if b.weapon_hit(Some("offhand"), b.ctx.probed_damage(1)) {
+                b.sub_note("(Automatic)");
+                b.sub_note("(100° front arc)");
+            }
             b.aoe();
         }
         // Flurry (talent_singletarget 3035): rapid alternating main/offhand strikes
@@ -237,11 +268,8 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Momentum (talent_modal 717): Attack Speed -0.3 (+42.9%), Combat Stamina Regen -2
         717 => {
-            b.prop(PROP_ATTACK_SPEED, b.ctx.probed_mod(PROP_ATTACK_SPEED, -0.3));
-            b.prop(
-                PROP_COMBAT_STAMINA_REGEN,
-                b.ctx.probed_mod(PROP_COMBAT_STAMINA_REGEN, -2.0),
-            );
+            b.probed_prop(PROP_ATTACK_SPEED, -0.3);
+            b.probed_prop(PROP_COMBAT_STAMINA_REGEN, -2.0);
         }
         // Whirlwind (talent_aoe_instant 3043): AoE main hand + offhand strike
         3043 => {
@@ -255,28 +283,34 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // =====================================================================
         // Shield Bash (talent_singletarget 617): +10 Attack, shield strike (+Str w/ Shield Mastery), Knockdown
         617 => {
-            b.prop(ATTACK, 10.0);
-            b.weapon_hit(Some("shield"), b.ctx.probed_damage(0));
+            if b.weapon_hit(Some("shield"), b.ctx.probed_damage(0)) {
+                b.hit_prop(ATTACK, 10.0);
+            }
             b.note("Knockdown (Physical resistance check)");
         }
-        // Shield Pummel (talent_singletarget 1): +10 Attack, Main + 2 automatic Shield strikes (+2 Armor Pen), Stun 4s (phys resist)
+        // Shield Pummel (talent_singletarget 1): +10 Attack on all 3 strikes (Hit 1 main hand; Hits 2-3 automatic shield
+        // strikes with +2 Armor Pen and +10 Attack for crit rolls), Stun 4s on Hit 3 (phys resist)
         1 => {
-            b.prop(ATTACK, 10.0);
-            b.weapon_hit(Some("main hand"), b.ctx.probed_damage(0));
-            b.weapon_hit(Some("shield"), b.ctx.probed_damage(1));
-            b.sub_note("(Automatic, +2 Armor penetration)");
-            b.weapon_hit(Some("shield"), b.ctx.probed_damage(2));
-            b.sub_note("(Automatic, +2 Armor penetration)");
+            if b.weapon_hit(Some("main hand"), b.ctx.probed_damage(0)) {
+                b.hit_prop(ATTACK, 10.0);
+            }
+            for i in 1..=2 {
+                if b.weapon_hit(Some("shield"), b.ctx.probed_damage(i)) {
+                    b.sub_note("(Automatic)");
+                    b.hit_prop(ATTACK, 10.0);
+                    b.hit_prop(ARMOR_PENETRATION, 2.0);
+                }
+            }
             let stun_dur = b.ctx.probed_status_dur("Stun", 4.0);
             b.plain("Stun (Physical resistance check)", format!("{}s", format_num(stun_dur)));
         }
         // Overpower (talent_singletarget 3073): 3 shield critical hits (maximized w/ Shield Mastery) + Knockdown & Daze 10s (phys resist)
         3073 => {
-            b.weapon_hit(Some("shield, Crit"), b.ctx.probed_damage(0));
-            b.weapon_hit(Some("shield, Crit"), b.ctx.probed_damage(1));
-            b.weapon_hit(Some("shield, Crit"), b.ctx.probed_damage(2));
-            if b.ctx.has_ability(2) {
-                b.sub_note("(Maximized damage)");
+            let maximized = b.ctx.has_ability(2);
+            for i in 0..3 {
+                if b.weapon_hit(Some("shield, Crit"), b.ctx.probed_damage(i)) && maximized {
+                    b.sub_note("(Maximized damage)");
+                }
             }
             b.note("Knockdown (Physical resistance check)");
             b.plain(
@@ -284,15 +318,17 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 format!("{}s", format_num(b.ctx.probed_status_dur("Disorient", 10.0))),
             );
         }
-        // Assault (talent_singletarget 38): +8 Attack, +3 Armor Pen, 4 main-hand strikes at 60% damage (maximized w/ Shield Mastery)
+        // Assault (talent_singletarget 38): 4 main-hand strikes at 60% damage (+8 Attack, +3 Armor Pen each; maximized w/ Shield Mastery)
         38 => {
-            b.prop(ATTACK, 8.0);
-            b.prop(ARMOR_PENETRATION, 3.0);
+            let maximized = b.ctx.has_ability(2);
             for i in 0..4 {
-                b.weapon_hit(Some("main hand"), b.ctx.probed_damage(i));
-            }
-            if b.ctx.has_ability(2) {
-                b.sub_note("(Maximized damage)");
+                if b.weapon_hit(Some("main hand"), b.ctx.probed_damage(i)) {
+                    b.hit_prop(ATTACK, 8.0);
+                    b.hit_prop(ARMOR_PENETRATION, 3.0);
+                    if maximized {
+                        b.sub_note("(Maximized damage)");
+                    }
+                }
             }
         }
         // Shield Defense (talent_modal 704): -5/0 Attack, +5/+10/+15 Defense, +5 Missile Deflection
@@ -300,9 +336,9 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             let atk = if b.ctx.has_ability(37) { 0.0 } else { -5.0 };
             let def =
                 5.0 + if b.ctx.has_ability(36) { 5.0 } else { 0.0 } + if b.ctx.has_ability(2) { 5.0 } else { 0.0 };
-            b.prop(ATTACK, b.ctx.probed_mod(ATTACK, atk));
-            b.prop(DEFENSE, b.ctx.probed_mod(DEFENSE, def));
-            b.prop(PROP_MISSILE_DEFLECTION, b.ctx.probed_mod(PROP_MISSILE_DEFLECTION, 5.0));
+            b.probed_prop(ATTACK, atk);
+            b.probed_prop(DEFENSE, def);
+            b.probed_prop(PROP_MISSILE_DEFLECTION, 5.0);
         }
         // Shield Balance (passive synergy on Shield Defense)
         37 => {
@@ -311,15 +347,15 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Shield Wall (talent_modal 12): +5 Armor, +5 Missile Deflection (+10 Defense w/ Shield Mastery; Knockdown Immune w/ Shield Expertise)
         12 => {
-            b.prop(ARMOR, b.ctx.probed_mod(ARMOR, 5.0));
-            b.prop(PROP_MISSILE_DEFLECTION, b.ctx.probed_mod(PROP_MISSILE_DEFLECTION, 5.0));
+            b.probed_prop(ARMOR, 5.0);
+            b.probed_prop(PROP_MISSILE_DEFLECTION, 5.0);
             if b.ctx.has_ability(2) {
-                b.prop(DEFENSE, b.ctx.probed_mod(DEFENSE, 10.0));
+                b.probed_prop(DEFENSE, 10.0);
             }
             if b.ctx.has_ability(36) {
                 b.good("Knockdown", "Immune");
             }
-            b.emit_extra_probed_mods(Some(true), &[ARMOR, PROP_MISSILE_DEFLECTION, DEFENSE]);
+            b.emit_extra_probed_mods(&[ARMOR, PROP_MISSILE_DEFLECTION, DEFENSE]);
         }
         // Shield Expertise (passive synergy on Shield Defense + Shield Wall Knockdown Immunity)
         36 => {
@@ -331,12 +367,13 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Shield Cover (talent_modal 13): +10/+20 Missile Deflection
         13 => {
             let defl = if b.ctx.has_ability(2) { 20.0 } else { 10.0 };
-            b.prop(PROP_MISSILE_DEFLECTION, b.ctx.probed_mod(PROP_MISSILE_DEFLECTION, defl));
+            b.probed_prop(PROP_MISSILE_DEFLECTION, defl);
         }
         // Shield Block (rules_core 3074): blocks flanking across shield-side 180° arc (with shield)
         3074 => {
             b.note("Blocks flanking on shield side");
-            b.sub_note("(180°, with shield)");
+            b.sub_note("(180° arc)");
+            b.sub_note("(With shield)");
         }
         // Shield Tactics (rules_core 3030): full flanking immunity while wielding a shield
         3030 => {
@@ -380,14 +417,16 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.good_formula(
                 "Ranged attack interrupt",
                 "Immune",
-                "Normally interrupted on hit > 33.3% Max Health",
+                "Normally interrupted on hit over 33.3% Max Health",
             );
         }
         // Aim (talent_modal 500)
         500 => {
             let ma = b.ctx.has_ability(35);
-            let crit = b.ctx.probed_mod(RANGED_CRIT_CHANCE, 0.0);
-            if crit.abs() >= 0.005 {
+            let crit = b
+                .ctx
+                .probed_mod(RANGED_CRIT_CHANCE, b.ctx.prop_total(RANGED_CRIT_CHANCE));
+            if crit.abs() >= EPSILON {
                 b.prop_formula(
                     RANGED_CRIT_CHANCE,
                     crit,
@@ -400,22 +439,16 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                     "Adds +100% of current Ranged Critical Chance (+0% currently)",
                 );
             }
-            b.prop(ATTACK, b.ctx.probed_mod(ATTACK, if ma { 15.0 } else { 10.0 }));
-            b.prop(
-                ARMOR_PENETRATION,
-                b.ctx.probed_mod(ARMOR_PENETRATION, if ma { 5.0 } else { 3.0 }),
-            );
-            b.prop(
-                PROP_DAMAGE_BONUS,
-                b.ctx.probed_mod(PROP_DAMAGE_BONUS, if ma { 3.0 } else { 2.0 }),
-            );
-            b.prop(PROP_RANGED_AIM_SPEED, b.ctx.probed_mod(PROP_RANGED_AIM_SPEED, 1.5));
+            b.probed_prop(ATTACK, if ma { 15.0 } else { 10.0 });
+            b.probed_prop(ARMOR_PENETRATION, if ma { 5.0 } else { 3.0 });
+            b.probed_prop(PROP_DAMAGE_BONUS, if ma { 3.0 } else { 2.0 });
+            b.probed_prop(PROP_RANGED_AIM_SPEED, 1.5);
         }
         // Defensive Fire (talent_modal 33)
         33 => {
             let def = if b.ctx.has_ability(35) { 30.0 } else { 15.0 };
-            b.prop(DEFENSE, b.ctx.probed_mod(DEFENSE, def));
-            b.prop(PROP_RANGED_AIM_SPEED, b.ctx.probed_mod(PROP_RANGED_AIM_SPEED, 1.2));
+            b.probed_prop(DEFENSE, def);
+            b.probed_prop(PROP_RANGED_AIM_SPEED, 1.2);
         }
         // Master Archer (rules_core 35 + talent_modal + talent_singletarget + talent_arrow_slaying):
         // Removes heavy armor's bow aim duration penalty (2.0s -> 0.8s for player, -1.2s; massive armor stays 2.0s).
@@ -457,18 +490,20 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Crippling Shot (talent_singletarget 805): +5/+20 Attack, bow hit, -10 Atk/-10 Def 20s
         805 => {
             let dur = b.ctx.probed_mod_dur(ATTACK, 20.0);
-            b.prop(ATTACK, if b.ctx.has_ability(35) { 20.0 } else { 5.0 });
-            b.weapon_hit(None, b.ctx.probed_damage(0));
-            b.prop(ATTACK, b.ctx.probed_mod(ATTACK, -10.0));
+            if b.weapon_hit(None, b.ctx.probed_damage(0)) {
+                b.hit_prop(ATTACK, if b.ctx.has_ability(35) { 20.0 } else { 5.0 });
+            }
+            b.probed_prop(ATTACK, -10.0);
             b.sub_duration(dur);
-            b.prop(DEFENSE, b.ctx.probed_mod(DEFENSE, -10.0));
+            b.probed_prop(DEFENSE, -10.0);
             b.sub_duration(b.ctx.probed_mod_dur(DEFENSE, dur));
         }
         // Critical Shot (talent_singletarget 804): +10 Attack, +10/+20 Armor Penetration, guaranteed crit
         804 => {
-            b.prop(ATTACK, 10.0);
-            b.prop(ARMOR_PENETRATION, if b.ctx.has_ability(35) { 20.0 } else { 10.0 });
-            b.weapon_hit(Some("Crit"), b.ctx.probed_damage(0));
+            if b.weapon_hit(Some("Crit"), b.ctx.probed_damage(0)) {
+                b.hit_prop(ATTACK, 10.0);
+                b.hit_prop(ARMOR_PENETRATION, if b.ctx.has_ability(35) { 20.0 } else { 10.0 });
+            }
         }
         // Arrow of Slaying (talent_arrow_slaying 802):
         // - Self: -1 Stamina Regen and -1 Combat Stamina Regen for 10s.
@@ -477,23 +512,23 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         802 => {
             b.section(EffectSection::Self_);
             let stam_regen = b.ctx.probed_mod(PROP_STAMINA_REGEN, -1.0);
-            if stam_regen.abs() >= 0.005 {
+            if stam_regen.abs() >= EPSILON {
                 b.prop(PROP_STAMINA_REGEN, stam_regen);
                 b.sub_duration(b.ctx.probed_mod_dur(PROP_STAMINA_REGEN, 10.0));
             }
             let combat_regen = b.ctx.probed_mod(PROP_COMBAT_STAMINA_REGEN, -1.0);
-            if combat_regen.abs() >= 0.005 {
+            if combat_regen.abs() >= EPSILON {
                 b.prop(PROP_COMBAT_STAMINA_REGEN, combat_regen);
                 b.sub_duration(b.ctx.probed_mod_dur(PROP_COMBAT_STAMINA_REGEN, 10.0));
             }
             b.section(EffectSection::Target);
-            b.prop(ATTACK, if b.ctx.has_ability(35) { 20.0 } else { 5.0 });
             if let Some(dmg) = b.ctx.probed_damage(0) {
                 b.plain_formula("Physical damage", format_num(dmg), "2x maximized critical hit");
                 b.sub_note("(2x maximized critical hit)");
             } else {
                 b.plain("Physical damage", "2x maximized critical hit");
             }
+            b.hit_prop(ATTACK, if b.ctx.has_ability(35) { 20.0 } else { 5.0 });
             if !b.emit_target_scaling() {
                 b.good_formula(
                     "Bonus damage",
@@ -507,9 +542,15 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Rapid Shot (talent_modal 3071 + rules_core): faster aim speed, cannot crit
         3071 => {
-            let aim = b.ctx.probed_mod(PROP_RANGED_AIM_SPEED, 0.0);
-            if aim.abs() >= 0.005 {
-                let formula = if b.ctx.has_ability(35) {
+            let ma = b.ctx.has_ability(35);
+            let default_aim = {
+                let dex = b.ctx.prop_total(DEXTERITY);
+                let cap = if ma { -3.0 } else { -2.0 };
+                (-((dex - 10.0).max(0.0) * 0.05) - if ma { 1.0 } else { 0.0 }).max(cap)
+            };
+            let aim = b.ctx.probed_mod(PROP_RANGED_AIM_SPEED, default_aim);
+            if aim.abs() >= EPSILON {
+                let formula = if ma {
                     "-(Dexterity - 10) x 0.05s - 1s\nMax: -3s"
                 } else {
                     "-(Dexterity - 10) x 0.05s\nMax: -2s"
@@ -520,10 +561,11 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Shattering Shot (talent_singletarget 3072): +10 Attack, bow hit, -10/-20 Armor 20s, Knockdown (normal rank, auto)
         3072 => {
-            b.prop(ATTACK, 10.0);
-            b.weapon_hit(None, b.ctx.probed_damage(0));
+            if b.weapon_hit(None, b.ctx.probed_damage(0)) {
+                b.hit_prop(ATTACK, 10.0);
+            }
             let armor_pen = if b.ctx.has_ability(35) { -20.0 } else { -10.0 };
-            b.prop(ARMOR, b.ctx.probed_mod(ARMOR, armor_pen));
+            b.probed_prop(ARMOR, armor_pen);
             b.sub_duration(b.ctx.probed_mod_dur(ARMOR, 20.0));
             b.note("Knockdown");
             b.sub_note("(Automatic)");
@@ -531,6 +573,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Suppressing Fire (rules_core 801): -7.5 Attack per hit for 10s (max 15s scaled), stacks per hit
         801 => {
+            b.section(EffectSection::Target);
             b.note("On ranged hit");
             b.sub_prop(ATTACK, -7.5);
             b.sub_duration(10.0);
@@ -539,13 +582,14 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Scattershot (talent_scattershot 800): guaranteed hit + automatic Stun 2s, primary + up to 10 nearby in 15m
         800 => {
             b.section(EffectSection::Enemies);
-            b.weapon_hit(None, b.ctx.probed_damage(0));
-            b.sub_note("(Automatic)");
+            if b.weapon_hit(None, b.ctx.probed_damage(0)) {
+                b.sub_note("(Automatic)");
+            }
             b.plain("Stun", format!("{}s", format_num(b.ctx.probed_status_dur("Stun", 2.0))));
             b.sub_note("(Automatic)");
             b.plain("Max targets", "11");
             b.sub_note("(Primary + up to 10 in line of sight)");
-            b.plain("Radius", "15m");
+            b.aoe_or("Radius", 15.0);
         }
 
         // =====================================================================
@@ -560,7 +604,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Threaten (rules_core 808): Threat x2 on damage dealt (higher threat colored red)
         808 => {
-            b.bad("Threat", "x2");
+            b.self_threat_text("x2", false);
         }
         // Bravery (passive_abilities 101 + rules_core 17): +3.5% Critical chance per melee enemy beyond 2
         17 => {
@@ -575,34 +619,32 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Precise Striking (talent_modal 19): +10 Attack, -9.1% Attack Speed, +(2.5 + 0.5*Level)% Melee Crit
         19 => {
-            b.prop(ATTACK, b.ctx.probed_mod(ATTACK, 10.0));
-            b.prop(PROP_ATTACK_SPEED, b.ctx.probed_mod(PROP_ATTACK_SPEED, 0.1));
+            b.probed_prop(ATTACK, 10.0);
+            b.probed_prop(PROP_ATTACK_SPEED, 0.1);
+            let default_crit = 2.5 + 0.5 * b.ctx.prop_total(LEVEL).max(1.0);
             b.prop_formula(
                 MELEE_CRIT_CHANCE,
-                b.ctx.probed_mod(MELEE_CRIT_CHANCE, 2.5),
+                b.ctx.probed_mod(MELEE_CRIT_CHANCE, default_crit),
                 "2.5 + 0.5 x Level",
             );
         }
         // Taunt (talent_aoe_instant 3041): Threat +300 (+400 w/ Frightening Appearance) in 10m radius
         3041 => {
-            let threat = b
-                .ctx
-                .probed
-                .and_then(|p| p.threat_flat)
-                .unwrap_or(if b.ctx.has_ability(3066) { 400.0 } else { 300.0 });
-            b.signed("Threat", threat, false, false);
+            b.section(EffectSection::Self_);
+            let threat = b.ctx.probed_threat(if b.ctx.has_ability(3066) { 400.0 } else { 300.0 });
+            b.self_threat(threat);
             b.aoe();
         }
         // Disengage (talent_aoe_instant 3016): Threat -100 in 10m radius
         3016 => {
             b.section(EffectSection::Self_);
-            let threat = b.ctx.probed.and_then(|p| p.threat_flat).unwrap_or(-100.0);
-            b.signed("Threat", threat, false, false);
+            let threat = b.ctx.probed_threat(-100.0);
+            b.self_threat(threat);
             b.aoe();
         }
         // Perfect Striking (talent_singletarget 20): +100 Attack for 15s
         20 => {
-            b.prop(ATTACK, b.ctx.probed_mod(ATTACK, 100.0));
+            b.probed_prop(ATTACK, 100.0);
             b.sub_duration(b.ctx.probed_mod_dur(ATTACK, 15.0));
         }
 
@@ -626,30 +668,27 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Feign Death (talent_modal 3023)
         3023 => {
-            b.good("Threat", "Cleared");
+            b.self_threat_cleared();
             b.note("Untargetable");
         }
         // Below the Belt (talent_singletarget 3026): +5 Attack, hit, -50% Move Speed & -5 Defense 10s (phys resist)
         3026 => {
             let dur = b.ctx.probed_mod_dur(DEFENSE, 10.0);
-            b.prop(ATTACK, 5.0);
-            b.weapon_hit(None, b.ctx.probed_damage(0));
-            b.signed(
-                "Movement speed (Physical resistance check)",
-                b.ctx.probed_movement_pct(-50.0),
-                true,
-                true,
-            );
+            if b.weapon_hit(None, b.ctx.probed_damage(0)) {
+                b.hit_prop(ATTACK, 5.0);
+            }
+            b.movement_speed_tag("Physical resistance check", -50.0);
             b.sub_duration(dur);
-            b.prop_tag(DEFENSE, "Physical resistance check", b.ctx.probed_mod(DEFENSE, -5.0));
+            b.probed_prop_tag(DEFENSE, "Physical resistance check", -5.0);
             b.sub_duration(dur);
         }
         // Deadly Strike (talent_singletarget 708): +10 Attack, +10 Armor Penetration, maximized weapon hit
         708 => {
-            b.prop(ATTACK, 10.0);
-            b.prop(ARMOR_PENETRATION, 10.0);
-            b.weapon_hit(None, b.ctx.probed_damage(0));
-            b.sub_note("(Maximized damage)");
+            if b.weapon_hit(None, b.ctx.probed_damage(0)) {
+                b.sub_note("(Maximized damage)");
+                b.hit_prop(ATTACK, 10.0);
+                b.hit_prop(ARMOR_PENETRATION, 10.0);
+            }
         }
         // Lethality (passive_abilities 104 + rules_core 777): uses Cunning for Strength-scaling weapons (melee & bows)
         777 => {
@@ -670,19 +709,17 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // =====================================================================
         // Arcane Bolt (spell_singletarget 200254): Spirit Damage = (100 + Spellpower) * 0.3
         200_254 => {
-            if let Some(dmg) = b.ctx.probed_damage(0) {
-                b.plain_formula("Spirit damage", format_num(dmg), "(100 + Spellpower) x 0.3");
-            } else {
-                return false;
-            }
+            let (dmg, formula) = sp_elem_damage(b, 0.3, Some((PROP_DAMAGE_BONUS_SPIRIT, "Spirit")));
+            b.plain_formula("Spirit damage", format_num(dmg), &formula);
         }
         // Arcane Shield (spell_modal 200255): Defense +(100 + Spellpower) * 0.1; +15% Displacement & Spell Resistance w/ Fade Shield (400100)
         200_255 => {
-            let def = b.ctx.probed_mod(DEFENSE, 10.0);
+            let default_def = (100.0 + b.ctx.spellpower()) * 0.1;
+            let def = b.ctx.probed_mod(DEFENSE, default_def);
             b.prop_formula(DEFENSE, def, "(100 + Spellpower) x 0.1");
             if b.ctx.has_ability(400_100) {
-                b.prop(16, 15.0);
-                b.prop(52, 15.0);
+                b.prop(PROP_DISPLACEMENT, 15.0);
+                b.prop(PROP_SPELL_RESISTANCE, 15.0);
             }
         }
         // Staff Focus (passive_abilities 5104 + rules_core 200256): +33.3% staff damage bonus
@@ -703,7 +740,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // =====================================================================
         // War Cry (talent_aoe_instant 3037): -10 Attack 20s in 10m radius; Knockdown (phys resist) w/ Superiority
         3037 => {
-            b.prop(ATTACK, b.ctx.probed_mod(ATTACK, -10.0));
+            b.probed_prop(ATTACK, -10.0);
             b.duration(b.ctx.probed_mod_dur(ATTACK, 20.0));
             if b.ctx.has_ability(3039) {
                 b.note("Knockdown (Physical resistance check)");
@@ -713,14 +750,11 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Rally (talent_modal 3038): Self -2 Combat Stamina Regen; Party +10 Defense (+10 Attack w/ Motivate)
         3038 => {
             b.section(EffectSection::Self_);
-            b.prop(
-                PROP_COMBAT_STAMINA_REGEN,
-                b.ctx.probed_mod(PROP_COMBAT_STAMINA_REGEN, -2.0),
-            );
+            b.probed_prop(PROP_COMBAT_STAMINA_REGEN, -2.0);
             b.section(EffectSection::Party);
-            b.prop(DEFENSE, b.ctx.probed_mod(DEFENSE, 10.0));
+            b.probed_prop(DEFENSE, 10.0);
             if b.ctx.has_ability(42) {
-                b.prop(ATTACK, b.ctx.probed_mod(ATTACK, 10.0));
+                b.probed_prop(ATTACK, 10.0);
             }
             b.aoe();
         }

@@ -118,7 +118,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // `ability_core.ncs` 0x0dfd..0x0eb3 (Stealthy Item Use: 90% keep stealth on item use)
         // `skill_stealing.ncs` 0x0aac..0x0d93 (+5 Stealing per Stealth Rank while stealthed)
         // =========================================================================
-        // Stealth (100075)
+        // Stealth (100075..=100078)
         100_075 => {
             let eff_rank = if ctx.has_ability(100_078) {
                 4
@@ -129,97 +129,28 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             } else {
                 1
             };
-            let (evades, detected) = stealth_perception_summary(ctx.tables, eff_rank);
-            b.plain("Stealth rank", eff_rank.to_string());
-            b.sub_plain("Evades", evades);
-            b.sub_sub_note("(In combat)");
-            if let Some(det) = detected {
-                b.sub_bad("Detected by", det);
-            }
-            let move_pct = ctx.probed_movement_pct(-40.0);
-            b.signed("Movement speed", move_pct, true, true);
+            emit_stealth_perception(b, eff_rank);
+            let default_move = if ctx.has_ability(310_030) { -20.0 } else { -40.0 };
+            b.movement_speed(default_move);
             b.plain("First attack", "Auto-crit / backstab");
-            let steal_bonus = 5 * eff_rank;
-            b.good_formula("Stealing bonus", format!("+{steal_bonus}"), "Stealth Rank x 5");
-            if ctx.has_ability(100_076) {
+            emit_stealth_stealing(b, eff_rank);
+            if eff_rank >= 2 {
                 b.plain("Item use", "90%");
                 b.sub_note("(Keep stealth)");
             }
-            if ctx.has_ability(100_078) {
-                let keep = (level * 2.0).min(80.0);
-                b.plain("Combat activation", "No Elite Boss within 30m");
-                b.good_formula(
-                    "Stay stealthed",
-                    format!("{}%", format_num(keep)),
-                    "Level x 2%\nMax: 80%",
-                );
-                b.sub_note("(Non-physical damage)");
-            } else if ctx.has_ability(100_077) {
-                let keep = (level * 1.0).min(80.0);
-                b.plain("Combat activation", "No Boss+ within 30m");
-                b.good_formula(
-                    "Stay stealthed",
-                    format!("{}%", format_num(keep)),
-                    "Level x 1%\nMax: 80%",
-                );
-                b.sub_note("(Non-physical damage)");
+            emit_stealth_combat(b, eff_rank, level);
+            true
+        }
+        100_076..=100_078 => {
+            let rank = ctx.ability - 100_075 + 1;
+            emit_stealth_perception(b, rank);
+            if rank == 2 {
+                b.plain("Item use", "90%");
+                b.sub_note("(Keep stealth)");
             } else {
-                b.plain("Combat activation", "No enemies within 30m");
+                emit_stealth_combat(b, rank, level);
             }
-            true
-        }
-        // Stealthy Item Use (100076)
-        100_076 => {
-            let (evades, detected) = stealth_perception_summary(ctx.tables, 2);
-            b.plain("Stealth rank", "2");
-            b.sub_plain("Evades", evades);
-            b.sub_sub_note("(In combat)");
-            if let Some(det) = detected {
-                b.sub_bad("Detected by", det);
-            }
-            b.plain("Item use", "90%");
-            b.sub_note("(Keep stealth)");
-            b.good_formula("Stealing bonus", "+10", "Stealth Rank x 5");
-            true
-        }
-        // Combat Stealth (100077)
-        100_077 => {
-            let (evades, detected) = stealth_perception_summary(ctx.tables, 3);
-            let keep = (level * 1.0).min(80.0);
-            b.plain("Stealth rank", "3");
-            b.sub_plain("Evades", evades);
-            b.sub_sub_note("(In combat)");
-            if let Some(det) = detected {
-                b.sub_bad("Detected by", det);
-            }
-            b.plain("Combat activation", "No Boss+ within 30m");
-            b.good_formula(
-                "Stay stealthed",
-                format!("{}%", format_num(keep)),
-                "Level x 1%\nMax: 80%",
-            );
-            b.sub_note("(Non-physical damage)");
-            b.good_formula("Stealing bonus", "+15", "Stealth Rank x 5");
-            true
-        }
-        // Master Stealth (100078)
-        100_078 => {
-            let (evades, detected) = stealth_perception_summary(ctx.tables, 4);
-            let keep = (level * 2.0).min(80.0);
-            b.plain("Stealth rank", "4");
-            b.sub_plain("Evades", evades);
-            b.sub_sub_note("(In combat)");
-            if let Some(det) = detected {
-                b.sub_bad("Detected by", det);
-            }
-            b.plain("Combat activation", "No Elite Boss within 30m");
-            b.good_formula(
-                "Stay stealthed",
-                format!("{}%", format_num(keep)),
-                "Level x 2%\nMax: 80%",
-            );
-            b.sub_note("(Non-physical damage)");
-            b.good_formula("Stealing bonus", "+20", "Stealth Rank x 5");
+            emit_stealth_stealing(b, rank);
             true
         }
 
@@ -398,5 +329,44 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
 
         _ => false,
+    }
+}
+
+fn emit_stealth_perception(b: &mut SpecBuilder<'_>, rank: i32) {
+    let (evades, detected) = stealth_perception_summary(b.ctx.tables, rank);
+    b.plain("Stealth rank", rank.to_string());
+    b.sub_plain("Evades", evades);
+    b.sub_sub_note("(In combat)");
+    if let Some(det) = detected {
+        b.sub_bad("Detected by", det);
+    }
+}
+
+fn emit_stealth_stealing(b: &mut SpecBuilder<'_>, rank: i32) {
+    let steal_bonus = 5 * rank;
+    b.good_formula("Stealing bonus", format!("+{steal_bonus}"), "Stealth Rank x 5");
+}
+
+fn emit_stealth_combat(b: &mut SpecBuilder<'_>, rank: i32, level: f32) {
+    if rank >= 4 {
+        let keep = (level * 2.0).min(80.0);
+        b.plain("Combat activation", "No Elite Boss within 30m");
+        b.good_formula(
+            "Stay stealthed",
+            format!("{}%", format_num(keep)),
+            "Level x 2%\nMax: 80%",
+        );
+        b.sub_note("(Non-physical damage)");
+    } else if rank >= 3 {
+        let keep = level.min(80.0);
+        b.plain("Combat activation", "No Boss+ within 30m");
+        b.good_formula(
+            "Stay stealthed",
+            format!("{}%", format_num(keep)),
+            "Level x 1%\nMax: 80%",
+        );
+        b.sub_note("(Non-physical damage)");
+    } else {
+        b.plain("Combat activation", "No enemies within 30m");
     }
 }

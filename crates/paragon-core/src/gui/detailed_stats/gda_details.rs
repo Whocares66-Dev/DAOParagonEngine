@@ -4,15 +4,14 @@
 use std::collections::HashMap;
 
 use crate::game::combat::ability::{AbilityRow, conjure_seconds};
+use crate::game::items::SLOT_MAIN;
 use crate::tables::{abi_base, cla_data, injuries, item_sets, passive_abilities, persistent, properties, ranges};
 use crate::world::World;
 use crate::world::creature::appearance;
 use crate::world::game::Data;
 
-use super::format::{
-    TooltipTheme, colored_delta, format_num, format_property_delta, format_row_label, format_section_html,
-    property_name, property_name_for_creature,
-};
+use super::format::{TooltipTheme, colored_delta, format_property_row, format_row_label, format_section_html};
+use super::props::EPSILON;
 
 /// Hash of `properties.gda`'s extended CharGen/LevelUp attribute description StrRef column (col 9, `396047..396052`).
 const PROPERTIES_CHARGEN_DESC_HASH: i32 = 0xA73C_37ED_u32 as i32;
@@ -193,7 +192,7 @@ pub(crate) fn ability_cast_time_secs(
     } else if cond & 0x04 != 0 {
         // Prefer crossbow (`cbow.anb`) if the inspected creature currently wields one; otherwise bow (`bow.anb`).
         let is_cbow = creature
-            .and_then(|c| crate::game::items::equipment::slot_item(world, c, 0, -1))
+            .and_then(|c| crate::game::items::equipment::slot_item(world, c, SLOT_MAIN, -1))
             .is_some_and(|(_, item)| {
                 crate::tables::bitm_base::wield_model(tables, item.base_item)
                     .to_ascii_lowercase()
@@ -203,17 +202,28 @@ pub(crate) fn ability_cast_time_secs(
     } else {
         &[]
     };
-    let tree_len = |trees: &[&str], anim: i32| {
-        trees.iter().find_map(|tree| {
-            let clip = tables.tree_clip(tree, anim)?;
-            tables.clip_length(&clip)
+    let resolve_anim =
+        |anim: i32, by_clip: &dyn Fn(&str) -> Option<f32>, by_model: &dyn Fn(i32, i32, i32) -> Option<f32>| {
+            let from_trees = |trees: &[&str]| {
+                trees.iter().find_map(|tree| {
+                    let clip = tables.tree_clip(tree, anim)?;
+                    by_clip(&clip)
+                })
+            };
+            from_trees(weapon_trees)
+                .or_else(|| by_model(app, gender, anim))
+                .or_else(|| by_model(1, 1, anim))
+                .or_else(|| from_trees(FALLBACK_TREES))
+        };
+    let anim_len = |anim: i32| {
+        resolve_anim(anim, &|clip| tables.clip_length(clip), &|a, g, an| {
+            tables.animation_length(a, g, an)
         })
     };
-    let anim_len = |anim: i32| {
-        tree_len(weapon_trees, anim)
-            .or_else(|| tables.animation_length(app, gender, anim))
-            .or_else(|| tables.animation_length(1, 1, anim))
-            .or_else(|| tree_len(FALLBACK_TREES, anim))
+    let anim_cast = |anim: i32| {
+        resolve_anim(anim, &|clip| tables.clip_cast_seconds(clip), &|a, g, an| {
+            tables.anim_cast_seconds(a, g, an)
+        })
     };
 
     let conj_secs = if row.conjure_anim > 0 {
@@ -226,17 +236,7 @@ pub(crate) fn ability_cast_time_secs(
     };
 
     let cast_secs = if row.cast_anim > 0 {
-        let tree_time = |trees: &[&str]| {
-            trees.iter().find_map(|tree| {
-                let clip = tables.tree_clip(tree, row.cast_anim)?;
-                tables.clip_cast_seconds(&clip)
-            })
-        };
-        tree_time(weapon_trees)
-            .or_else(|| tables.anim_cast_seconds(app, gender, row.cast_anim))
-            .or_else(|| tables.anim_cast_seconds(1, 1, row.cast_anim))
-            .or_else(|| tree_time(FALLBACK_TREES))
-            .unwrap_or(0.0)
+        anim_cast(row.cast_anim).unwrap_or(0.0)
     } else {
         0.0
     };
@@ -246,14 +246,7 @@ pub(crate) fn ability_cast_time_secs(
     // runs `QueueAimFireIfSeen` (`0x007A4DD0`): Aim (`249`) + `ability_core.ncs` `SetAimLoopDuration(1.5s)` + Fire (`243`).
     let aim_fire_secs = if row.flags & 1 != 0 && row.conjure_anim == 0 && row.cast_anim == 0 {
         let aim_len = anim_len(crate::game::swing::AIM).unwrap_or(1.5);
-        let fire_secs = weapon_trees
-            .iter()
-            .chain(FALLBACK_TREES.iter())
-            .find_map(|tree| {
-                let clip = tables.tree_clip(tree, crate::game::swing::FIRE)?;
-                tables.clip_cast_seconds(&clip)
-            })
-            .unwrap_or(0.0);
+        let fire_secs = anim_cast(crate::game::swing::FIRE).unwrap_or(0.0);
         aim_len + 1.5 + fire_secs
     } else {
         0.0
@@ -262,10 +255,28 @@ pub(crate) fn ability_cast_time_secs(
     Some((conj_secs + cast_secs + aim_fire_secs).max(0.0))
 }
 
-fn is_monster_script(tables: &dyn Data, ability: i32) -> bool {
+/// Returns `true` when `ability`'s `SpellScript` is a monster-only script (`monster_*`).
+pub(crate) fn is_monster_script(tables: &dyn Data, ability: i32) -> bool {
     abi_base::spell_script(tables, ability)
         .to_ascii_lowercase()
         .starts_with("monster_")
+}
+
+/// Returns the normalized lowercase stem of `ability`'s `SpellScript`, or `None` when empty or a null placeholder
+/// (`"null_spell"`, `"talent_null"`).
+pub(crate) fn ability_script_stem(tables: &dyn Data, ability: i32) -> Option<String> {
+    let raw = abi_base::spell_script(tables, ability);
+    let stem = crate::scripting::commands::script_stem(raw.trim());
+    if stem.is_empty() || stem.eq_ignore_ascii_case("null_spell") || stem.eq_ignore_ascii_case("talent_null") {
+        None
+    } else {
+        Some(stem.to_owned())
+    }
+}
+
+/// Whether `abi_base.gda` marks `ability` as having an area-of-effect shape or persistent AoE row.
+pub(crate) fn is_aoe_ability(tables: &dyn Data, ability: i32) -> bool {
+    abi_base::aoe_type(tables, ability).is_some_and(|t| t > 0) || abi_base::aoe_idx(tables, ability) > 0
 }
 
 /// Formats GDA-derived details for an injury (`injuries.gda`).
@@ -281,12 +292,15 @@ pub(crate) fn format_injury_details(
         (injuries::effect_int1(tables, row), injuries::effect_float1(tables, row)),
         (injuries::effect_int2(tables, row), injuries::effect_float2(tables, row)),
     ] {
-        if prop > 0 && val.abs() >= 0.005 {
-            let (delta, good) = format_property_delta(prop, val);
-            rows.push((
-                format_row_label(&property_name_for_creature(world, tables, creature, prop), None, theme),
-                colored_delta(&delta, good, theme),
-                delta,
+        if prop > 0 && val.abs() >= EPSILON {
+            rows.push(format_property_row(
+                Some(world),
+                tables,
+                creature,
+                prop,
+                val,
+                None,
+                theme,
             ));
         }
     }
@@ -312,7 +326,13 @@ pub(crate) fn format_specialization_details(
 /// Formats item set bonuses dynamically from `item_sets.gda` (`Prop1`/`Prop1Value`, `Prop2`/`Prop2Value`),
 /// matching `player_core.ncs`: non-zero values apply `EffectModifyProperty(prop, val)`, while zero values apply
 /// `Effect(prop)` (e.g. `1050` `EFFECT_TYPE_FLANK_IMMUNITY`).
-pub(crate) fn format_item_set_details(tables: &dyn Data, set_id: i32, theme: TooltipTheme) -> String {
+pub(crate) fn format_item_set_details(
+    world: &World,
+    tables: &dyn Data,
+    creature: Option<u32>,
+    set_id: i32,
+    theme: TooltipTheme,
+) -> String {
     if set_id <= 0 {
         return String::new();
     }
@@ -324,19 +344,22 @@ pub(crate) fn format_item_set_details(tables: &dyn Data, set_id: i32, theme: Too
         if prop <= 0 {
             continue;
         }
-        if val.abs() >= 0.005 {
-            let (delta, good) = format_property_delta(prop, val);
-            rows.push((
-                format_row_label(&property_name(tables, prop), None, theme),
-                colored_delta(&delta, good, theme),
-                delta,
+        if val.abs() >= EPSILON {
+            rows.push(format_property_row(
+                Some(world),
+                tables,
+                creature,
+                prop,
+                val,
+                None,
+                theme,
             ));
         } else if let Some(immunity) = super::probe::immunity_label(prop) {
-            let localized = crate::i18n::tr(immunity);
+            let immune_val = crate::i18n::tr("Immune");
             rows.push((
-                format_row_label(&crate::i18n::tr("Immunity"), None, theme),
-                colored_delta(&localized, true, theme),
-                localized.into_owned(),
+                format_row_label(&crate::i18n::tr(immunity), None, theme),
+                colored_delta(&immune_val, true, theme),
+                immune_val.into_owned(),
             ));
         }
     }
@@ -379,35 +402,6 @@ pub(crate) fn ability_cone_angle(tables: &dyn Data, ability: i32) -> Option<f32>
     None
 }
 
-/// Formats passive property bonuses (`passive_abilities.gda`) for an ability. Cost, upkeep, fatigue, cooldown, and
-/// range are intentionally omitted because DAO already renders them at the top of both the Talents menu and ability
-/// tooltips. AoE radius is folded directly into the probed `Effects` block (or emitted as a fallback when no script
-/// effects exist).
-pub(crate) fn format_ability_gda_details(
-    world: &World,
-    tables: &dyn Data,
-    creature: Option<u32>,
-    ability: i32,
-    include_aoe_fallback: bool,
-    theme: TooltipTheme,
-) -> String {
-    let mut rows = passive_rows(world, tables, creature, ability, theme);
-    if include_aoe_fallback && let Some((label, radius)) = ability_aoe_info(tables, ability) {
-        let val = format!("{}m", format_num(radius));
-        rows.push((crate::i18n::tr(label).into_owned(), val.clone(), val));
-        if let Some(angle) = ability_cone_angle(tables, ability) {
-            let aval = format!("{}°", format_num(angle));
-            rows.push((crate::i18n::tr("Cone angle").into_owned(), aval.clone(), aval));
-        }
-    }
-    let title = if include_aoe_fallback && abi_base::passive_id(tables, ability) <= 0 {
-        super::specs::default_section_title(tables, ability)
-    } else {
-        "Effects (Self)"
-    };
-    format_section_html(title, &rows, theme)
-}
-
 /// Extracts formatted `(property_html, value_html, plain_value)` rows from `ability`'s `Passive_ID` row in
 /// `passive_abilities.gda`.
 pub(crate) fn passive_rows(
@@ -428,12 +422,18 @@ pub(crate) fn passive_rows(
         let Some(val) = amount.filter(|_| prop > 0) else {
             break;
         };
-        if val.abs() < 0.005 {
+        if val.abs() < EPSILON {
             continue;
         }
-        let label = format_row_label(&property_name_for_creature(world, tables, creature, prop), None, theme);
-        let (delta, good) = format_property_delta(prop, val);
-        rows.push((label, colored_delta(&delta, good, theme), delta));
+        rows.push(format_property_row(
+            Some(world),
+            tables,
+            creature,
+            prop,
+            val,
+            None,
+            theme,
+        ));
         if let Some(tag) = &cond_tag {
             rows.push((format!("  ({tag})"), String::new(), String::new()));
         }

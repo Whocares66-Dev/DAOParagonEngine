@@ -10,8 +10,8 @@
 //!   specialization passives (`cla_data.gda`), passive abilities (`passive_abilities.gda`), and ability metadata
 //!   (`abi_base.gda` cost with live fatigue adjustment, upkeep, cooldown, range, AoE).
 //! - **Sandboxed `.ncs` script probing** (`probe.rs`): dry-runs active and modal ability scripts on a throwaway
-//!   2-creature sandbox world to extract live damage, stat modifiers, durations, scaling stats, and `HasAbility`
-//!   synergy deltas (such as Shield Expertise's `+5 Defense` while Shield Defense is active).
+//!   3-creature sandbox world (caster, ally, enemy) to extract live damage, stat modifiers, durations, scaling stats,
+//!   and `HasAbility` synergy deltas (such as Shield Expertise's `+5 Defense` while Shield Defense is active).
 
 pub mod breakdown;
 pub(crate) mod dains_fixes;
@@ -37,23 +37,24 @@ use crate::world::World;
 use crate::world::game::Data;
 
 use self::breakdown::{
-    ContributionKind, StatContribution, stat_breakdown, stat_breakdown_with_weapon_stat, weapon_damage_breakdown,
+    ContributionKind, StatContribution, has_offhand_melee_weapon, item_set_id, stat_breakdown,
+    stat_breakdown_with_weapon_stat, weapon_damage_breakdown,
 };
 pub use self::format::{
     TooltipTheme, deduplicate_breakdown_summary_lines, finalize_console_examine, format_stat_breakdown_html,
     format_stat_breakdown_titled_html, normalize_console_examine_header,
 };
 use self::format::{
-    breakdown_header_total, escape_html, format_num, format_stat_breakdown_inline_html,
+    breakdown_header_total, escape_marker_attr, format_num, format_stat_breakdown_inline_html,
     format_stat_breakdown_titled_always_html, property_name, property_name_for_creature,
 };
 use self::gda_details::{
-    LookupIndex, USE_TYPE_PASSIVE, ability_aoe_info, ability_cast_time_secs, format_ability_gda_details,
+    LookupIndex, USE_TYPE_PASSIVE, ability_aoe_info, ability_cast_time_secs, ability_script_stem,
     format_injury_details, format_item_set_details, format_specialization_details,
 };
 use self::probe::{
-    CasterSnapshot, ProbedAbility, ReverseSynergy, build_reverse_synergy_index, format_probed_ability_html,
-    format_reverse_synergies_html, probe_ability, probe_passive_upgrade, summarize_live_effects,
+    CasterSnapshot, ProbedAbility, ReverseSynergy, build_reverse_synergy_index, probe_ability, probe_passive_upgrade,
+    summarize_live_effects,
 };
 pub use self::specs::{FORMULA_URL_PREFIX, format_formula_tooltip_html};
 
@@ -62,19 +63,19 @@ pub use self::specs::{FORMULA_URL_PREFIX, format_formula_tooltip_html};
 pub(crate) mod props {
     pub(crate) const EPSILON: f32 = 0.005;
     /// Matches `effect_modify_property_h`'s `EFFECT_MODIFY_PROPERTY_ATTRIBUTE_ALL` (attributes `1..=6`).
-    pub(crate) const ALL_ATTRIBUTES: i32 = -1000;
+    pub(crate) const ALL_ATTRIBUTES: i32 = crate::game::effects::modify_property::ALL_ATTRIBUTES;
 
     pub(crate) const PROP_DAMAGE_TAKEN: i32 = 12;
     pub(crate) const PROP_HEALTH_REGEN: i32 = 14;
     pub(crate) const PROP_DISPLACEMENT: i32 = 16;
     pub(crate) const PROP_MISSILE_DEFLECTION: i32 = 22;
-    pub(crate) const PROP_RANGED_AIM_SPEED: i32 = 24;
+    pub(crate) const PROP_RANGED_AIM_SPEED: i32 = paragon_types::constants::property::RANGED_AIM_SPEED;
     pub(crate) const PROP_COMBAT_HEALTH_REGEN: i32 = 28;
     pub(crate) const PROP_MANA_REGEN: i32 = 29;
     pub(crate) const PROP_STAMINA_REGEN: i32 = 29;
     pub(crate) const PROP_COMBAT_MANA_REGEN: i32 = 30;
     pub(crate) const PROP_COMBAT_STAMINA_REGEN: i32 = 30;
-    pub(crate) const PROP_ATTACK_SPEED: i32 = 31;
+    pub(crate) const PROP_ATTACK_SPEED: i32 = paragon_types::constants::property::ATTACK_SPEED_MODIFIER;
     pub(crate) const PROP_MENTAL_RESISTANCE: i32 = 32;
     pub(crate) const PROP_PHYSICAL_RESISTANCE: i32 = 33;
     pub(crate) const PROP_DAMAGE_BONUS: i32 = 39;
@@ -238,7 +239,8 @@ pub fn annotate_tlk_string_themed(
     // text. Inject `Cast Time:` right before `Cooldown:` using the ability just inspected by ActionScript.
     if text.contains("<description/>") {
         if let Some(cd_idx) = text.find("<cooldown/>")
-            && let Some(ability) = cache.last_inspected_ability
+            && let Some(ability) = cache.last_inspected_ability.take()
+            && abi_base::use_type(tables, ability) != Some(USE_TYPE_PASSIVE)
             && let Some(secs) = ability_cast_time_secs(world, tables, inspected_creature(world, selected_char), ability)
         {
             let ct = if secs <= 0.01 {
@@ -319,8 +321,7 @@ fn compute_tlk_annotation(
         let mut prefix = String::new();
         let mut suffix = String::new();
         let is_dual_wield_damage = prop == MAINHAND_DAMAGE
-            && equipment::slot_item(world, c, SLOT_OFFHAND, -1)
-                .is_some_and(|(_, off)| crate::tables::bitm_base::type_(tables, off.base_item) == 2)
+            && has_offhand_melee_weapon(world, tables, c)
             && world.property(c, OFFHAND_DAMAGE, crate::world::properties::TOTAL) > 0.0;
         let primary_bd = match prop {
             MAINHAND_DAMAGE => weapon_damage_breakdown(world, tables, c, SLOT_MAIN, MAINHAND_DAMAGE)
@@ -344,8 +345,8 @@ fn compute_tlk_annotation(
             };
             let marker = format!(
                 "<paragon-total title='{}' value='{}'{tone_attr}{replace_attr}/>",
-                escape_html(&primary_title),
-                escape_html(&header_total)
+                escape_marker_attr(&primary_title),
+                escape_marker_attr(&header_total)
             );
             let mut top_rows = format_stat_breakdown_inline_html(&breakdown, theme).unwrap_or_default();
             if is_dual_wield_damage
@@ -406,6 +407,9 @@ fn compute_tlk_annotation(
                         );
                         sub_bd.raw_total += def_total;
                         sub_bd.total += def_total;
+                        if let Some(raw) = &mut sub_bd.clamped_from {
+                            *raw += def_total;
+                        }
                     }
                     let title = property_name_for_creature(world, tables, Some(c), PROP_MISSILE_DEFLECTION);
                     suffix.push_str(&format_stat_breakdown_titled_always_html(&title, &sub_bd, theme));
@@ -480,7 +484,8 @@ fn compute_tlk_annotation(
         }
         for cand in candidates {
             if let Some(live) = summarize_live_effects(world, tables, cand, &tooltip_abilities) {
-                let html = format_probed_ability_html(world, tables, Some(cand), &live, None, "Effects", theme);
+                let html =
+                    specs::format_probed_single_section_html(world, tables, Some(cand), &live, None, "Effects", theme);
                 if !html.is_empty() {
                     return (String::new(), html);
                 }
@@ -489,9 +494,8 @@ fn compute_tlk_annotation(
     }
 
     // 4. Ability details: prefer audited structured specs (powered by live stats, GDA tables, and targeted sandbox
-    //    probes) with seamless fallback to the generic sandbox prober + reverse synergy index for abilities without a
-    //    spec. Dark quickbar/inventory tooltips use DAO's 200px `FloatingTooltip` (`MaxTooltipWidth = 200`), so keep
-    //    `TooltipTheme::Dark` so values stay inside the tooltip without wrapping.
+    //    probes) with seamless fallback to the unified `SpecBuilder` pipeline (combining passive GDA rows, generic
+    //    sandbox probes, reverse synergies, and AoE fallback into one column-aligned output).
     if let Some(ability) = ability_row {
         cache.last_inspected_ability = Some(ability);
         if let Some(spec_html) = render_ability_spec_shared(
@@ -510,37 +514,49 @@ fn compute_tlk_annotation(
 
         let aoe = ability_aoe_info(tables, ability);
         let snapshot = CasterSnapshot::from_world(world, creature);
-        let script_name = abi_base::spell_script(tables, ability);
-        let probed_opt = cached_probe(world, tables, &mut scripts, &snapshot, ability, cache);
+        let has_script = ability_script_stem(tables, ability).is_some();
 
-        let reverse_html = if script_name.is_empty()
+        // For passives without their own script, prefer the full reverse-synergy index (which surfaces every active
+        // skill affected by the passive, grouped by active skill name and including damage deltas). Fall back to
+        // `cached_probe` (`probe_passive_upgrade`) only when the reverse-synergy index found nothing.
+        let reverse_synergies: Vec<ReverseSynergy> = if !has_script
             && abi_base::use_type(tables, ability) == Some(USE_TYPE_PASSIVE)
-            && let Some(scripts) = scripts
+            && let Some(scripts) = scripts.as_deref_mut()
         {
             let reverse = cache
                 .reverse_synergies
                 .get_or_insert_with(|| build_reverse_synergy_index(world, tables, scripts));
-            reverse
-                .get(&ability)
-                .map_or_default(|synergies| format_reverse_synergies_html(world, tables, creature, synergies, theme))
+            reverse.get(&ability).cloned().unwrap_or_default()
         } else {
-            String::new()
+            Vec::new()
+        };
+        let probed_opt = if reverse_synergies.is_empty() {
+            cached_probe(world, tables, &mut scripts, &snapshot, ability, cache)
+        } else {
+            None
         };
 
-        let probed_html = probed_opt.as_ref().map_or_default(|probed| {
-            let effective_aoe = aoe.filter(|_| abi_base::aoe_idx(tables, ability) <= 0 || probed.spawned_aoe);
-            let title = specs::default_section_title(tables, ability);
-            format_probed_ability_html(world, tables, creature, probed, effective_aoe, title, theme)
-        });
-
-        let mut out = format_ability_gda_details(world, tables, creature, ability, probed_html.is_empty(), theme);
-        out.push_str(&probed_html);
-        out.push_str(&reverse_html);
+        let effective_aoe = aoe
+            .filter(|_| abi_base::aoe_idx(tables, ability) <= 0 || probed_opt.as_ref().is_none_or(|p| p.spawned_aoe));
+        let out = specs::format_fallback_ability_html(
+            world,
+            tables,
+            creature,
+            &snapshot,
+            ability,
+            probed_opt.as_ref(),
+            &reverse_synergies,
+            effective_aoe,
+            theme,
+        );
         return (String::new(), out);
     }
 
     (String::new(), String::new())
 }
+
+/// Cap cached `(ability, snapshot_hash)` probe entries so long playthroughs never grow unboundedly.
+const MAX_PROBED_CACHE_ENTRIES: usize = 512;
 
 fn cached_probe(
     world: &World,
@@ -550,10 +566,13 @@ fn cached_probe(
     ability: i32,
     cache: &mut DetailedStatsCache,
 ) -> Option<ProbedAbility> {
-    let script_name = abi_base::spell_script(tables, ability);
+    let has_script = ability_script_stem(tables, ability).is_some();
     if let Some(scripts) = scripts.as_deref_mut() {
         let key = (ability, snapshot.hash);
-        if !script_name.is_empty() {
+        if cache.probed.len() >= MAX_PROBED_CACHE_ENTRIES && !cache.probed.contains_key(&key) {
+            cache.probed.clear();
+        }
+        if has_script {
             cache
                 .probed
                 .entry(key)
@@ -612,12 +631,8 @@ pub fn item_set_bonus_html(world: &World, tables: &dyn Data, item_id: u32, theme
     if !world.detailed_stats() {
         return String::new();
     }
-    let Some(set_id) = world
-        .script_state(item_id)
-        .and_then(|s| s.locals.ints.get("ITEM_SET").copied())
-        .filter(|&id| id > 0)
-    else {
+    let Some(set_id) = item_set_id(world, item_id) else {
         return String::new();
     };
-    format_item_set_details(tables, set_id, theme)
+    format_item_set_details(world, tables, inspected_creature(world, None), set_id, theme)
 }

@@ -9,9 +9,7 @@ use paragon_types::constants::property::{
 };
 
 use crate::game::abilities::passives;
-use crate::game::effects::{
-    DURATION_EQUIPPED, DURATION_TEMPORARY, EffectData, TYPE_DECREASE_PROPERTY, TYPE_MODIFY_PROPERTY, TYPE_UPKEEP,
-};
+use crate::game::effects::{DURATION_EQUIPPED, EffectData, TYPE_DECREASE_PROPERTY, TYPE_MODIFY_PROPERTY, TYPE_UPKEEP};
 use crate::game::items::{self, SLOT_MAIN, SLOT_OFFHAND, equipment};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::tables::{abi_base, bitm_base, cla_data, injuries, item_sets, itemstats};
@@ -24,11 +22,11 @@ use super::props::{ALL_ATTRIBUTES, EPSILON, PROP_DAMAGE_BONUS, PROP_FATIGUE};
 
 /// Additional `effects.gda` types whose `rules_core.ncs` `EVENT_TYPE_APPLY_EFFECT` handlers directly call
 /// `UpdateCreatureProperty(..., MODIFIER)` instead of going through `EFFECT_TYPE_MODIFY_PROPERTY` (`1012`).
-const TYPE_MODIFY_ATTRIBUTE: i32 = 1015;
-const TYPE_MODIFY_CRIT_CHANCE: i32 = 1022;
-const TYPE_REGENERATION: i32 = 1026;
-const TYPE_SLEEP_PLOT: i32 = 1037;
-const TYPE_MABARI_DOMINANCE: i32 = 1068;
+pub(crate) const TYPE_MODIFY_ATTRIBUTE: i32 = 1015;
+pub(crate) const TYPE_MODIFY_CRIT_CHANCE: i32 = 1022;
+pub(crate) const TYPE_REGENERATION: i32 = 1026;
+pub(crate) const TYPE_SLEEP_PLOT: i32 = 1037;
+pub(crate) const TYPE_MABARI_DOMINANCE: i32 = 1068;
 /// `m2da_base.gda` row 173 (`effect_regeneration`), queried by `rules_core.ncs` `0xe245`.
 const M2DA_EFFECT_REGENERATION: i32 = 173;
 /// Attribute baseline used by `DerivedFunctionality::Evaluate` (`world/properties/formulas.rs`).
@@ -120,6 +118,19 @@ pub fn stat_breakdown_with_weapon_stat(
     property: i32,
     weapon_stat: Option<(i32, i32)>,
 ) -> Option<StatBreakdown> {
+    stat_breakdown_inner(world, tables, creature, property, weapon_stat, None).map(|(bd, _)| bd)
+}
+
+/// Like [`stat_breakdown_with_weapon_stat`], optionally extracting any `DURATION_EQUIPPED` contribution belonging to
+/// `extract_item_id` (matched by exact item entity ID rather than display name) into the returned `f32`.
+fn stat_breakdown_inner(
+    world: &World,
+    tables: &dyn Data,
+    creature: u32,
+    property: i32,
+    weapon_stat: Option<(i32, i32)>,
+    extract_item_id: Option<u32>,
+) -> Option<(StatBreakdown, f32)> {
     let props = world.properties(creature)?;
     let base = props.value(property, BASE);
     let actual_mod = props.value(property, MODIFIER);
@@ -173,16 +184,20 @@ pub fn stat_breakdown_with_weapon_stat(
         });
         if item_sum.abs() >= EPSILON {
             known_mod += item_sum;
-            let idx = contributions.len();
-            item_entry_index.insert(item_id, idx);
-            item_has_base_stat.insert(item_id, true);
-            contributions.push(StatContribution {
-                kind: ContributionKind::EquipmentBase,
-                label: object_display_name(world, tables, item_id, "Equipped Item"),
-                amount: item_sum,
-                detail: None,
-                bonus: None,
-            });
+            if let Some(&idx) = item_entry_index.get(&item_id) {
+                contributions[idx].amount += item_sum;
+            } else {
+                let idx = contributions.len();
+                item_entry_index.insert(item_id, idx);
+                item_has_base_stat.insert(item_id, true);
+                contributions.push(StatContribution {
+                    kind: ContributionKind::EquipmentBase,
+                    label: object_display_name(world, tables, item_id, "Equipped Item"),
+                    amount: item_sum,
+                    detail: None,
+                    bonus: None,
+                });
+            }
         }
     }
 
@@ -208,6 +223,7 @@ pub fn stat_breakdown_with_weapon_stat(
     // 4. Active property-modifying effects (item properties/runes, sustained modes, buffs, debuffs, sets, injuries,
     //    and every `rules_core.ncs` status effect that mutates `MODIFIER` directly via `UpdateCreatureProperty`).
     let mut attributed_abilities: Vec<i32> = Vec::new();
+    let mut extracted_item_bonus = 0.0_f32;
     if let Some(effects) = world.effects(creature) {
         for effect in effects.valid() {
             let eff_ability = effect_ability_id(effect);
@@ -230,6 +246,10 @@ pub fn stat_breakdown_with_weapon_stat(
 
             // Group equipped item properties/runes directly onto their parent item entry.
             if effect.duration_type == DURATION_EQUIPPED && world.item(effect.creator).is_some() {
+                if extract_item_id == Some(effect.creator) {
+                    extracted_item_bonus += amount;
+                    continue;
+                }
                 if let Some(&idx) = item_entry_index.get(&effect.creator) {
                     if item_has_base_stat.get(&effect.creator).copied().unwrap_or(false) {
                         let slot = contributions[idx].bonus.get_or_insert(0.0);
@@ -324,10 +344,28 @@ pub fn stat_breakdown_with_weapon_stat(
         });
     }
 
-    // 6. Sort cleanly: Attribute links first, then Sources (positive descending, then negative by magnitude, then
-    //    alphabetical), then Other.
-    // Order by tier: Base -> Stats -> Equipment -> Talents / Skills / Effects -> Other.
-    // Within each tier, order highest to lowest value, breaking ties alphabetically.
+    // 6. Order by tier: Base -> Stats -> Equipment -> Talents / Skills / Effects -> Other.
+    sort_contributions(&mut contributions);
+
+    let raw_total = base + engine_share + actual_mod + weapon_base_added;
+    let clamped_from = ((total - raw_total).abs() >= EPSILON).then_some(raw_total);
+
+    Some((
+        StatBreakdown {
+            property,
+            is_percent: is_percent_property(property),
+            base,
+            contributions,
+            raw_total,
+            total,
+            clamped_from,
+        },
+        extracted_item_bonus,
+    ))
+}
+
+/// Shared tier-then-value-descending-then-alphabetical sort order for all stat breakdowns.
+fn sort_contributions(contributions: &mut [StatContribution]) {
     contributions.sort_by(|a, b| {
         a.kind
             .sort_tier()
@@ -335,19 +373,20 @@ pub fn stat_breakdown_with_weapon_stat(
             .then_with(|| b.combined_amount().total_cmp(&a.combined_amount()))
             .then_with(|| a.label.cmp(&b.label))
     });
+}
 
-    let raw_total = base + engine_share + actual_mod + weapon_base_added;
-    let clamped_from = ((total - raw_total).abs() >= EPSILON).then_some(raw_total);
+/// Returns `true` when `creature` is dual-wielding a melee weapon (`bitm_base.Type == 2`) in the offhand slot.
+pub(crate) fn has_offhand_melee_weapon(world: &World, tables: &dyn Data, creature: u32) -> bool {
+    equipment::slot_item(world, creature, SLOT_OFFHAND, -1)
+        .is_some_and(|(_, off)| bitm_base::type_(tables, off.base_item) == 2)
+}
 
-    Some(StatBreakdown {
-        property,
-        is_percent: is_percent_property(property),
-        base,
-        contributions,
-        raw_total,
-        total,
-        clamped_from,
-    })
+/// Reads an item's `ITEM_SET` local integer when positive.
+pub(crate) fn item_set_id(world: &World, item_id: u32) -> Option<i32> {
+    world
+        .script_state(item_id)
+        .and_then(|s| s.locals.ints.get("ITEM_SET").copied())
+        .filter(|&id| id > 0)
 }
 
 /// Builds a live per-source character-sheet weapon damage breakdown for `slot` (`SLOT_MAIN` or `SLOT_OFFHAND`) matching
@@ -406,8 +445,7 @@ pub(crate) fn weapon_damage_breakdown(
     let has_ability = |id: i32| abilities.is_some_and(|a| a.iter().any(|&ab| ab == id));
     let has_modal = |id: i32| c_data.is_some_and(|c| c.modal.contains(&id));
 
-    let has_offhand_weapon = equipment::slot_item(world, creature, SLOT_OFFHAND, -1)
-        .is_some_and(|(_, off)| bitm_base::type_(tables, off.base_item) == 2);
+    let has_offhand_weapon = has_offhand_melee_weapon(world, tables, creature);
 
     if base_item == BASE_ITEM_STAFF {
         let sp = props.total(SPELLPOWER).max(0.0);
@@ -481,7 +519,21 @@ pub(crate) fn weapon_damage_breakdown(
         }
 
         // Per-source flat Damage Bonus (`properties.gda` row 39): base comes from `cla_data.DamagePerLevel * Level`.
-        if let Some(bonus_bd) = stat_breakdown(world, tables, creature, PROP_DAMAGE_BONUS) {
+        // Extract this weapon's own equipped damage bonus by exact `item_id` so two identically named dual-wielded
+        // weapons never merge their enchantments into the wrong hand.
+        let extract_item_id = contributions
+            .first()
+            .is_some_and(|c| c.kind == ContributionKind::EquipmentBase)
+            .then_some(item_id);
+        if let Some((bonus_bd, weapon_dmg_bonus)) =
+            stat_breakdown_inner(world, tables, creature, PROP_DAMAGE_BONUS, None, extract_item_id)
+        {
+            if weapon_dmg_bonus.abs() >= EPSILON
+                && let Some(weapon_row) = contributions.first_mut()
+                && weapon_row.kind == ContributionKind::EquipmentBase
+            {
+                *weapon_row.bonus.get_or_insert(0.0) += weapon_dmg_bonus;
+            }
             if bonus_bd.base.abs() >= EPSILON {
                 let lvl = props.total(LEVEL).floor();
                 let detail = (lvl >= 1.0).then(|| format_num(lvl));
@@ -493,23 +545,13 @@ pub(crate) fn weapon_damage_breakdown(
                     bonus: None,
                 });
             }
-            for c in bonus_bd.contributions {
-                if c.kind == ContributionKind::Equipment
-                    && let Some(weapon_row) = contributions.first_mut()
-                    && weapon_row.kind == ContributionKind::EquipmentBase
-                    && weapon_row.label == c.label
-                {
-                    *weapon_row.bonus.get_or_insert(0.0) += c.combined_amount();
-                } else {
-                    contributions.push(c);
-                }
-            }
+            contributions.extend(bonus_bd.contributions);
         }
     }
 
     let known_sum: f32 = contributions.iter().map(StatContribution::combined_amount).sum();
     let residual = total - known_sum;
-    if residual.abs() >= 0.05 {
+    if residual.abs() >= EPSILON {
         let label = if base_item != BASE_ITEM_STAFF
             && !has_offhand_weapon
             && slot == SLOT_MAIN
@@ -528,13 +570,7 @@ pub(crate) fn weapon_damage_breakdown(
         });
     }
 
-    contributions.sort_by(|a, b| {
-        a.kind
-            .sort_tier()
-            .cmp(&b.kind.sort_tier())
-            .then_with(|| b.combined_amount().total_cmp(&a.combined_amount()))
-            .then_with(|| a.label.cmp(&b.label))
-    });
+    sort_contributions(&mut contributions);
 
     Some(StatBreakdown {
         property,
@@ -609,108 +645,105 @@ fn effect_ability_id(effect: &EffectData) -> i32 {
 
 /// Optional remaining-time badge (`"6s"`) for temporary effects.
 fn effect_remaining_detail(effect: &EffectData) -> Option<String> {
-    if effect.duration_type == DURATION_TEMPORARY && effect.duration_ms > effect.elapsed_ms {
-        let secs = ((effect.duration_ms - effect.elapsed_ms) as f32 / 1000.0).ceil() as i32;
-        Some(format!("{secs}s"))
-    } else {
-        None
-    }
+    let rem_ms = effect.remaining_ms()?;
+    let secs = (rem_ms as f32 / 1000.0).ceil() as i32;
+    (secs > 0).then(|| format!("{secs}s"))
 }
 
-/// Total `MODIFIER` delta an active effect contributes to `property`, covering both native `EFFECT_TYPE_MODIFY_PROPERTY`
-/// (`1012`) / `EFFECT_TYPE_DECREASE_PROPERTY` (`1058`) and every `rules_core.ncs` `EVENT_TYPE_APPLY_EFFECT` handler
-/// that mutates `MODIFIER` directly via `UpdateCreatureProperty`:
+/// Decodes all `(property, delta)` modifier pairs applied by `effect`, covering both native
+/// `EFFECT_TYPE_MODIFY_PROPERTY` (`1012`) / `EFFECT_TYPE_DECREASE_PROPERTY` (`1058`) and every `rules_core.ncs`
+/// `EVENT_TYPE_APPLY_EFFECT` handler that mutates `MODIFIER` directly via `UpdateCreatureProperty`:
 /// - `1015` (`EFFECT_TYPE_MODIFYATTRIBUTE`, `0xccd7`): `ints[0]` (or `-1000` for attributes `1..=6`) += `ints[1] as f32`
 /// - `1016` (`EFFECT_TYPE_UPKEEP`, `0xce51`): `MANA_STAMINA (8)` += `floats[0]`; `FATIGUE (41)` += `floats[1]` if `> 0`
-/// - `1020` (`EFFECT_TYPE_DAZE` / Disorient, `0xd729`): `ATTACK (9)` `-5`, `DEFENSE (10)` `-5`
+///   (only when `include_breakdown_only`, since ability tooltips already display Upkeep/Fatigue in the header)
+/// - `1020` (`EFFECT_TYPE_DAZE` / Disorient, `0xd729`): `ATTACK (9)` `-5`, `DEFENSE (10)` `-5` (when `include_breakdown_only`)
 /// - `1022` (`EFFECT_TYPE_MODIFY_CRIT_CHANCE`, `0xde99`): `ints[0]` += `floats[0]`
 /// - `1026` (`EFFECT_REGENERATION`, `0xe151`/`0xe245`): `effect_regeneration.gda` (M2DA `173`) row `ints[0]` pairs
 /// - `1027` (`EFFECT_TYPE_STUN`, `0xe49a`) & `1033`/`1037` (`EFFECT_TYPE_SLEEP*`, `0xe8ad`): `DEXTERITY (2)` `-1000`
+///   (when `include_breakdown_only`)
 /// - `1068` (`EFFECT_TYPE_MABARI_DOMINANCE`, `0xfef0`): `STRENGTH (1)` `+2`, `WILLPOWER (3)` `+2`, `CONSTITUTION (6)` `+2`
-fn effect_property_delta(tables: &dyn Data, effect: &EffectData, property: i32) -> f32 {
+///
+/// Shared by both [`stat_breakdown`] (`include_breakdown_only = true`) and `probe::summarize_log`
+/// (`include_breakdown_only = false`).
+pub(crate) fn collect_effect_property_deltas(
+    tables: &dyn Data,
+    effect: &EffectData,
+    include_breakdown_only: bool,
+    out: &mut Vec<(i32, f32)>,
+) {
+    let push_prop = |out: &mut Vec<(i32, f32)>, p: i32, amount: f32| {
+        if amount.abs() < EPSILON {
+            return;
+        }
+        if p == ALL_ATTRIBUTES {
+            for attr in 1..=6 {
+                out.push((attr, amount));
+            }
+        } else if p > 0 {
+            out.push((p, amount));
+        }
+    };
     match effect.kind {
         TYPE_MODIFY_PROPERTY | TYPE_DECREASE_PROPERTY => {
-            let mut sum = 0.0_f32;
             for slot in 0..3 {
                 let p = effect.script.ints().get(slot).copied().unwrap_or(0);
                 if slot > 0 && p == 0 {
                     break;
                 }
-                if p == property || (p == ALL_ATTRIBUTES && (1..=6).contains(&property)) {
-                    sum += effect.script.floats().get(slot).copied().unwrap_or(0.0);
-                }
+                let amount = effect.script.floats().get(slot).copied().unwrap_or(0.0);
+                push_prop(out, p, amount);
             }
-            sum
         }
         TYPE_MODIFY_ATTRIBUTE => {
             let p = effect.script.ints().first().copied().unwrap_or(0);
-            if p == property || (p == ALL_ATTRIBUTES && (1..=6).contains(&property)) {
-                effect.script.ints().get(1).copied().unwrap_or(0) as f32
-            } else {
-                0.0
+            let amount = effect.script.ints().get(1).copied().unwrap_or(0) as f32;
+            push_prop(out, p, amount);
+        }
+        TYPE_UPKEEP if include_breakdown_only => {
+            let mp = effect.script.floats().first().copied().unwrap_or(0.0);
+            push_prop(out, MANA_STAMINA, mp);
+            let fat = effect.script.floats().get(1).copied().unwrap_or(0.0);
+            if fat > 0.0 {
+                push_prop(out, PROP_FATIGUE, fat);
             }
         }
-        TYPE_UPKEEP => {
-            if property == MANA_STAMINA {
-                effect.script.floats().first().copied().unwrap_or(0.0)
-            } else if property == PROP_FATIGUE {
-                let fat = effect.script.floats().get(1).copied().unwrap_or(0.0);
-                if fat > 0.0 { fat } else { 0.0 }
-            } else {
-                0.0
-            }
+        TYPE_DAZE if include_breakdown_only => {
+            out.push((ATTACK, -5.0));
+            out.push((DEFENSE, -5.0));
         }
-        TYPE_DAZE => match property {
-            ATTACK | DEFENSE => -5.0,
-            _ => 0.0,
-        },
         TYPE_MODIFY_CRIT_CHANCE => {
             let p = effect.script.ints().first().copied().unwrap_or(0);
-            if p == property {
-                effect.script.floats().first().copied().unwrap_or(0.0)
-            } else {
-                0.0
-            }
+            let amount = effect.script.floats().first().copied().unwrap_or(0.0);
+            push_prop(out, p, amount);
         }
         TYPE_REGENERATION => {
             let row = effect.script.ints().first().copied().unwrap_or(0);
-            if row <= 0 {
-                return 0.0;
-            }
-            let mut sum = 0.0_f32;
-            if tables
-                .m2da_int(M2DA_EFFECT_REGENERATION, "property1", row, "")
-                .unwrap_or(0)
-                == property
-            {
-                sum += tables
-                    .m2da_float(M2DA_EFFECT_REGENERATION, "modifier1", row, "")
-                    .unwrap_or(0.0);
-            }
-            if tables
-                .m2da_int(M2DA_EFFECT_REGENERATION, "property2", row, "")
-                .unwrap_or(0)
-                == property
-            {
-                sum += tables
-                    .m2da_float(M2DA_EFFECT_REGENERATION, "modifier2", row, "")
-                    .unwrap_or(0.0);
-            }
-            sum
-        }
-        TYPE_STUN | TYPE_SLEEP | TYPE_SLEEP_PLOT => {
-            if property == DEXTERITY {
-                -1000.0
-            } else {
-                0.0
+            if row > 0 {
+                for (p_col, m_col) in [("property1", "modifier1"), ("property2", "modifier2")] {
+                    let p = tables.m2da_int(M2DA_EFFECT_REGENERATION, p_col, row, "").unwrap_or(0);
+                    let m = tables
+                        .m2da_float(M2DA_EFFECT_REGENERATION, m_col, row, "")
+                        .unwrap_or(0.0);
+                    push_prop(out, p, m);
+                }
             }
         }
-        TYPE_MABARI_DOMINANCE => match property {
-            STRENGTH | WILLPOWER | CONSTITUTION => 2.0,
-            _ => 0.0,
-        },
-        _ => 0.0,
+        TYPE_STUN | TYPE_SLEEP | TYPE_SLEEP_PLOT if include_breakdown_only => {
+            out.push((DEXTERITY, -1000.0));
+        }
+        TYPE_MABARI_DOMINANCE => {
+            out.push((STRENGTH, 2.0));
+            out.push((WILLPOWER, 2.0));
+            out.push((CONSTITUTION, 2.0));
+        }
+        _ => {}
     }
+}
+
+fn effect_property_delta(tables: &dyn Data, effect: &EffectData, property: i32) -> f32 {
+    let mut pairs = Vec::new();
+    collect_effect_property_deltas(tables, effect, true, &mut pairs);
+    pairs.into_iter().filter(|&(p, _)| p == property).map(|(_, v)| v).sum()
 }
 
 /// Synthetic `effect.ability` range used by DAO's `sys_injury.AddInjury` (`500000 + injuries.gda row ID`, matched by
@@ -812,24 +845,24 @@ fn injury_display_name(tables: &dyn Data, row: i32) -> Option<String> {
     None
 }
 
+fn prop_matches(row_prop: i32, property: i32) -> bool {
+    row_prop == property || (row_prop == ALL_ATTRIBUTES && (1..=6).contains(&property))
+}
+
 fn match_injury_name(tables: &dyn Data, effect: &EffectData, property: i32, amount: f32) -> Option<String> {
     let ids = injuries::ids(tables)?;
     for row in ids {
         if row <= 0 || injuries::effect(tables, row) != effect.kind {
             continue;
         }
-        let m1 = injuries::effect_int1(tables, row) == property
+        let m1 = prop_matches(injuries::effect_int1(tables, row), property)
             && (injuries::effect_float1(tables, row) - amount).abs() < EPSILON;
-        let m2 = injuries::effect_int2(tables, row) == property
+        let m2 = prop_matches(injuries::effect_int2(tables, row), property)
             && (injuries::effect_float2(tables, row) - amount).abs() < EPSILON;
-        if m1 || m2 {
-            let str_ref = injuries::name_str_ref(tables, row);
-            if str_ref > 0
-                && let Some(text) = tables.string(str_ref)
-                && !text.is_empty()
-            {
-                return Some(text);
-            }
+        if (m1 || m2)
+            && let Some(name) = injury_display_name(tables, row)
+        {
+            return Some(name);
         }
     }
     None
@@ -842,19 +875,16 @@ fn match_item_set_name(world: &World, tables: &dyn Data, creature: u32, property
         let Some((item_id, _)) = equipment::slot_item(world, creature, slot, -1) else {
             continue;
         };
-        if let Some(set_id) = world
-            .script_state(item_id)
-            .and_then(|s| s.locals.ints.get("ITEM_SET").copied())
-            .filter(|&id| id > 0)
+        if let Some(set_id) = item_set_id(world, item_id)
             && !worn_sets.contains(&set_id)
         {
             worn_sets.push(set_id);
         }
     }
     for set_id in worn_sets {
-        let m1 = item_sets::prop1(tables, set_id) == property
+        let m1 = prop_matches(item_sets::prop1(tables, set_id), property)
             && (item_sets::prop1_value(tables, set_id) - amount).abs() < EPSILON;
-        let m2 = item_sets::prop2(tables, set_id) == property
+        let m2 = prop_matches(item_sets::prop2(tables, set_id), property)
             && (item_sets::prop2_value(tables, set_id) - amount).abs() < EPSILON;
         if m1 || m2 {
             let label = item_sets::label(tables, set_id);
@@ -945,7 +975,7 @@ fn prettify_ability_label(raw: &str) -> String {
 }
 
 /// Resolves an object's display name from its `LocString`, falling back to its tag or `fallback`.
-pub(crate) fn object_display_name(world: &World, tables: &dyn Data, id: u32, fallback: &str) -> String {
+fn object_display_name(world: &World, tables: &dyn Data, id: u32, fallback: &str) -> String {
     let Some(obj) = world.get(id) else {
         return crate::i18n::tr(fallback).into_owned();
     };

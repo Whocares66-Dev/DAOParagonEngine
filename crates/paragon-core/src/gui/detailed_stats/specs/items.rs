@@ -4,12 +4,11 @@
 use paragon_types::constants::property::{ARMOR, DEFENSE, WILLPOWER};
 
 use super::super::format::format_num;
+use super::super::probe::ProbeTarget;
 use super::super::props::{
     PROP_ATTACK_SPEED, PROP_COMBAT_HEALTH_REGEN, PROP_COMBAT_MANA_REGEN, PROP_HEALTH_REGEN, PROP_MANA_REGEN,
-    PROP_MENTAL_RESISTANCE, PROP_PHYSICAL_RESISTANCE, PROP_RANGED_AIM_SPEED, PROP_RES_COLD as PROP_COLD_RESISTANCE,
-    PROP_RES_COLD, PROP_RES_ELECTRICITY as PROP_ELECTRICITY_RESISTANCE, PROP_RES_ELECTRICITY,
-    PROP_RES_FIRE as PROP_FIRE_RESISTANCE, PROP_RES_FIRE, PROP_RES_NATURE as PROP_NATURE_RESISTANCE, PROP_RES_NATURE,
-    PROP_RES_SPIRIT as PROP_SPIRIT_RESISTANCE, PROP_RES_SPIRIT,
+    PROP_MENTAL_RESISTANCE, PROP_PHYSICAL_RESISTANCE, PROP_RANGED_AIM_SPEED, PROP_RES_COLD, PROP_RES_ELECTRICITY,
+    PROP_RES_FIRE, PROP_RES_NATURE, PROP_RES_SPIRIT,
 };
 use super::{EffectSection, SpecBuilder};
 
@@ -35,23 +34,45 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         200_003 => {
             b.good("Stamina", "+10");
         }
-        // Health Poultices (200010..=200013): +(50 + Spellpower) * 1..4
-        200_010..=200_013 => {
-            let mult = (b.ctx.ability - 200_009) as f32;
+        // Health Poultices (200010..=200013, 200014 Shimmering Orb, 430010..=430012 Awakening): +(50 + Spellpower) * mult
+        200_010..=200_014 | 430_010..=430_012 => {
+            let mult = match ctx.ability {
+                200_010 | 200_014 => 1.0,
+                200_011 => 2.0,
+                200_012 => 3.0,
+                200_013 => 4.0,
+                430_010 | 430_012 => 6.0,
+                _ => 8.0,
+            };
             let heal = (50.0 + sp) * mult;
             let formula = if (mult - 1.0).abs() < 0.01 {
                 "50 + Spellpower".to_owned()
             } else {
                 format!("(50 + Spellpower) x {}", format_num(mult))
             };
+            b.section(EffectSection::Self_);
             b.good_formula("Health", format!("+{}", format_num(heal)), &formula);
         }
-        // Lyrium Potions (200030..=200033): +(50/100/150/200 + Spellpower * 0.5) Mana
-        200_030..=200_033 => {
-            let base = ((b.ctx.ability - 200_029) * 50) as f32;
-            let mana = base + sp * 0.5;
-            let formula = format!("{} + Spellpower x 0.5", format_num(base));
-            b.good_formula("Mana", format!("+{}", format_num(mana)), &formula);
+        // Lyrium Potions (200030..=200033, 430020..=430022) & Stamina Draughts (430030..=430036): base + Spellpower * 0.5
+        200_030..=200_033 | 430_020..=430_022 | 430_030..=430_036 => {
+            let (label, base) = match ctx.ability {
+                200_030..=200_033 => ("Mana", ((ctx.ability - 200_029) * 50) as f32),
+                430_020 | 430_022 => ("Mana", 300.0),
+                430_021 => ("Mana", 400.0),
+                430_030 => ("Stamina", 50.0),
+                430_031 => ("Stamina", 100.0),
+                430_032 => ("Stamina", 150.0),
+                430_033 => ("Stamina", 200.0),
+                430_034 | 430_036 => ("Stamina", 300.0),
+                _ => ("Stamina", 400.0),
+            };
+            let amount = base + sp * 0.5;
+            b.section(EffectSection::Self_);
+            b.good_formula(
+                label,
+                format!("+{}", format_num(amount)),
+                &format!("{} + Spellpower x 0.5", format_num(base)),
+            );
         }
         // Rock Salve (200040): +5 Armor, +10 Physical Resistance, -40% Movement Speed, 120s
         200_040 => {
@@ -73,102 +94,82 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             if let Some(aim) = b.ctx.probed_mod_or_unprobed(PROP_RANGED_AIM_SPEED, 0.9) {
                 b.prop(PROP_RANGED_AIM_SPEED, aim);
             }
-            b.emit_extra_probed_mods(Some(true), &[PROP_ATTACK_SPEED, PROP_RANGED_AIM_SPEED]);
+            b.emit_extra_probed_mods(&[PROP_ATTACK_SPEED, PROP_RANGED_AIM_SPEED]);
             b.duration(b.ctx.probed_mod_dur(PROP_ATTACK_SPEED, 60.0));
         }
         // Mabari Crunch (200044) & Double-Baked Mabari Crunch (200045)
-        200_044 => {
-            b.good("Injuries", "-1");
-            b.probed_prop(PROP_HEALTH_REGEN, 8.0);
-            b.probed_prop(PROP_COMBAT_HEALTH_REGEN, 8.0);
-            b.probed_prop(PROP_MANA_REGEN, 8.0);
-            b.probed_prop(PROP_COMBAT_MANA_REGEN, 8.0);
-            b.duration(b.ctx.probed_mod_dur(PROP_HEALTH_REGEN, 10.0));
-        }
-        200_045 => {
-            b.good("Injuries", "-3");
-            b.probed_prop(PROP_HEALTH_REGEN, 16.0);
-            b.probed_prop(PROP_COMBAT_HEALTH_REGEN, 16.0);
-            b.probed_prop(PROP_MANA_REGEN, 16.0);
-            b.probed_prop(PROP_COMBAT_MANA_REGEN, 16.0);
+        200_044 | 200_045 => {
+            let (injuries, regen) = if ctx.ability == 200_044 {
+                ("-1", 8.0)
+            } else {
+                ("-3", 16.0)
+            };
+            b.good("Injuries", injuries);
+            b.probed_prop(PROP_HEALTH_REGEN, regen);
+            b.probed_prop(PROP_COMBAT_HEALTH_REGEN, regen);
+            b.probed_prop(PROP_MANA_REGEN, regen);
+            b.probed_prop(PROP_COMBAT_MANA_REGEN, regen);
             b.duration(b.ctx.probed_mod_dur(PROP_HEALTH_REGEN, 10.0));
         }
         // Injury Kits (200050, 200051, 200052): Injuries -1 / -3 / -All (green) + Health
-        200_050 => {
-            b.good("Injuries", "-1");
-            b.signed("Health", b.ctx.probed_heal(10.0), false, true);
+        200_050..=200_052 => {
+            let (injuries, default_heal) = match ctx.ability {
+                200_050 => ("-1", 10.0),
+                200_051 => ("-3", 20.0),
+                _ => ("-All", 40.0),
+            };
+            b.good("Injuries", injuries);
+            b.signed("Health", b.ctx.probed_heal(default_heal), false, true);
         }
-        200_051 => {
-            b.good("Injuries", "-3");
-            b.signed("Health", b.ctx.probed_heal(20.0), false, true);
-        }
-        200_052 => {
-            b.good("Injuries", "-All");
-            b.signed("Health", b.ctx.probed_heal(40.0), false, true);
-        }
-        // Elemental Resistance Salves/Balms/Elixirs (180s)
-        200_060 => {
-            b.probed_prop(PROP_COLD_RESISTANCE, 30.0);
-            b.sub_duration(b.ctx.probed_mod_dur(PROP_COLD_RESISTANCE, 180.0));
-        }
-        200_062 => {
-            b.probed_prop(PROP_COLD_RESISTANCE, 60.0);
-            b.sub_duration(b.ctx.probed_mod_dur(PROP_COLD_RESISTANCE, 180.0));
-        }
-        200_070 => {
-            b.probed_prop(PROP_FIRE_RESISTANCE, 30.0);
-            b.sub_duration(b.ctx.probed_mod_dur(PROP_FIRE_RESISTANCE, 180.0));
-        }
-        200_072 => {
-            b.probed_prop(PROP_FIRE_RESISTANCE, 60.0);
-            b.sub_duration(b.ctx.probed_mod_dur(PROP_FIRE_RESISTANCE, 180.0));
-        }
-        200_080 => {
-            b.probed_prop(PROP_ELECTRICITY_RESISTANCE, 30.0);
-            b.sub_duration(b.ctx.probed_mod_dur(PROP_ELECTRICITY_RESISTANCE, 180.0));
-        }
-        200_082 => {
-            b.probed_prop(PROP_ELECTRICITY_RESISTANCE, 60.0);
-            b.sub_duration(b.ctx.probed_mod_dur(PROP_ELECTRICITY_RESISTANCE, 180.0));
-        }
-        200_090 => {
-            b.probed_prop(PROP_NATURE_RESISTANCE, 30.0);
-            b.sub_duration(b.ctx.probed_mod_dur(PROP_NATURE_RESISTANCE, 180.0));
-        }
-        200_092 => {
-            b.probed_prop(PROP_NATURE_RESISTANCE, 60.0);
-            b.sub_duration(b.ctx.probed_mod_dur(PROP_NATURE_RESISTANCE, 180.0));
-        }
-        200_100 => {
-            b.probed_prop(PROP_SPIRIT_RESISTANCE, 30.0);
-            b.sub_duration(b.ctx.probed_mod_dur(PROP_SPIRIT_RESISTANCE, 180.0));
-        }
-        200_102 => {
-            b.probed_prop(PROP_SPIRIT_RESISTANCE, 60.0);
-            b.sub_duration(b.ctx.probed_mod_dur(PROP_SPIRIT_RESISTANCE, 180.0));
+        // Elemental Resistance Salves/Balms/Elixirs (180s) & Elemental Resistance Crystals (60s)
+        200_004..=200_008
+        | 200_060
+        | 200_062
+        | 200_070
+        | 200_072
+        | 200_080
+        | 200_082
+        | 200_090
+        | 200_092
+        | 200_100
+        | 200_102 => {
+            let (prop, amount, default_dur) = match ctx.ability {
+                200_004 => (PROP_RES_FIRE, 10.0, 60.0),
+                200_005 => (PROP_RES_COLD, 10.0, 60.0),
+                200_006 => (PROP_RES_NATURE, 10.0, 60.0),
+                200_007 => (PROP_RES_ELECTRICITY, 10.0, 60.0),
+                200_008 => (PROP_RES_SPIRIT, 10.0, 60.0),
+                200_060 => (PROP_RES_COLD, 30.0, 180.0),
+                200_062 => (PROP_RES_COLD, 60.0, 180.0),
+                200_070 => (PROP_RES_FIRE, 30.0, 180.0),
+                200_072 => (PROP_RES_FIRE, 60.0, 180.0),
+                200_080 => (PROP_RES_ELECTRICITY, 30.0, 180.0),
+                200_082 => (PROP_RES_ELECTRICITY, 60.0, 180.0),
+                200_090 => (PROP_RES_NATURE, 30.0, 180.0),
+                200_092 => (PROP_RES_NATURE, 60.0, 180.0),
+                200_100 => (PROP_RES_SPIRIT, 30.0, 180.0),
+                _ => (PROP_RES_SPIRIT, 60.0, 180.0),
+            };
+            b.section(EffectSection::Self_);
+            b.probed_prop(prop, amount);
+            b.sub_duration(b.ctx.probed_mod_dur(prop, default_dur));
         }
         // Weapon Coatings (200110..=200114): itemprps.gda Float0 (+2 for Acidic/Flaming/Freezing/Soulrot, +3 for Shock), 60s
-        200_110 => {
-            b.good("Melee nature damage", "+2");
+        200_110..=200_114 => {
+            let (label, val) = match ctx.ability {
+                200_110 => ("Melee nature damage", "+2"),
+                200_111 => ("Melee fire damage", "+2"),
+                200_112 => ("Melee cold damage", "+2"),
+                200_113 => ("Melee electricity damage", "+3"),
+                _ => ("Melee spirit damage", "+2"),
+            };
+            b.section(EffectSection::Self_);
+            b.good(label, val);
             b.duration(60.0);
         }
-        200_111 => {
-            b.good("Melee fire damage", "+2");
-            b.duration(60.0);
-        }
-        200_112 => {
-            b.good("Melee cold damage", "+2");
-            b.duration(60.0);
-        }
-        200_113 => {
-            b.good("Melee electricity damage", "+3");
-            b.duration(60.0);
-        }
-        200_114 => {
-            b.good("Melee spirit damage", "+2");
-            b.duration(60.0);
-        }
-        // Weapon Poisons (200235..=200249): 60s coating duration, exact itemprps damage + rules_core on-hit proc/duration
+        // Weapon Poisons (200235..=200249): 60s coating duration on Self; on-hit procs on Target.
+        // Note: `abi_base.gda` sets `AOE_Idx = 300` on all weapon poisons, so `EffectSection::Self_` and
+        // `EffectSection::Target` must be set explicitly rather than relying on `default_section`.
         // Venom / Concentrated Venom / Adder's Kiss (3008 power 1/2/3): +tier Nature, -40% Move Speed (12/13/14s, 10/15/20% chance, no resist check)
         200_235 | 200_237 | 200_242 => {
             let tier = match b.ctx.ability {
@@ -176,11 +177,13 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 200_237 => 2,
                 _ => 3,
             };
+            b.section(EffectSection::Self_);
             b.good("Melee nature damage", format!("+{tier}"));
+            b.duration(60.0);
+            b.section(EffectSection::Target);
             b.movement_speed(-40.0);
-            b.sub_plain("Duration", format!("{}s", 11 + tier));
+            b.sub_duration((11 + tier) as f32);
             b.sub_plain("Proc chance", format!("{}%", (tier + 1) * 5));
-            b.plain("Duration", "60s");
         }
         // Deathroot Extract / Concentrated Deathroot / Fleshrot (3009 power 1/2/3): +tier Nature, Stun 4/5/6s (10/15/20% chance, no resist check)
         200_236 | 200_239 | 200_245 => {
@@ -189,119 +192,84 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 200_239 => 2,
                 _ => 3,
             };
+            b.section(EffectSection::Self_);
             b.good("Melee nature damage", format!("+{tier}"));
+            b.duration(60.0);
+            b.section(EffectSection::Target);
             b.plain("Stun", format!("{}s", 3 + tier));
             b.sub_plain("Proc chance", format!("{}%", (tier + 1) * 5));
-            b.plain("Duration", "60s");
         }
         // Crow Poison / Concentrated Crow Poison (3010 power 1/2, Float0=3): +3/+6 Nature;
         // Stun 7/8s (10/15% chance) is gated on `itemprps` row 3010 `AbilityId != 0` (0 in unpatched vanilla)
         200_238 | 200_244 => {
             let tier = if b.ctx.ability == 200_238 { 1 } else { 2 };
+            b.section(EffectSection::Self_);
             b.good("Melee nature damage", format!("+{}", tier * 3));
+            b.duration(60.0);
             let crow_abi = b
                 .ctx
                 .tables
                 .m2da_int(107 /* itemprps.gda */, "AbilityId", 3010, "")
                 .unwrap_or(0);
             if crow_abi != 0 {
+                b.section(EffectSection::Target);
                 b.plain("Stun", format!("{}s", 6 + tier));
                 b.sub_plain("Proc chance", format!("{}%", (tier + 1) * 5));
             }
-            b.plain("Duration", "60s");
         }
-        // Soldier's Bane / Concentrated Soldier's Bane (3011 power 1/2): vanilla restores +5/+10 Stamina on hit;
-        // modded/fixed `EVENT_TYPE_ITEM_ONHIT` scripts drain -5/-10 Stamina.
-        200_240 | 200_246 => {
-            let default_delta = if b.ctx.ability == 200_240 { 5.0 } else { 10.0 };
-            let delta = b.ctx.probed_mana_stamina(false).unwrap_or(default_delta);
-            b.signed("Stamina", delta, false, true);
-            b.sub_note("(vs. non-mages)");
-            b.plain("Duration", "60s");
-        }
-        // Magebane / Concentrated Magebane (3012 power 1/2): vanilla restores +5/+10 Mana on hit;
-        // modded/fixed `EVENT_TYPE_ITEM_ONHIT` scripts drain -5/-10 Mana.
-        200_241 | 200_247 => {
-            let default_delta = if b.ctx.ability == 200_241 { 5.0 } else { 10.0 };
-            let delta = b.ctx.probed_mana_stamina(false).unwrap_or(default_delta);
-            b.signed("Mana", delta, false, true);
-            b.sub_note("(vs. mages)");
-            b.plain("Duration", "60s");
+        // Soldier's Bane (200240/200246) & Magebane (200241/200247): vanilla restores +5/+10 Stamina/Mana on hit;
+        // modded/fixed `EVENT_TYPE_ITEM_ONHIT` scripts drain -5/-10 Stamina/Mana.
+        200_240 | 200_246 | 200_241 | 200_247 => {
+            let (label, target_note, default_delta) = match ctx.ability {
+                200_240 => ("Stamina", "(vs. non-mages)", 5.0),
+                200_246 => ("Stamina", "(vs. non-mages)", 10.0),
+                200_241 => ("Mana", "(vs. mages)", 5.0),
+                _ => ("Mana", "(vs. mages)", 10.0),
+            };
+            let delta = b.ctx.probed_mana_stamina(ProbeTarget::Enemy).unwrap_or(default_delta);
+            b.section(EffectSection::Target);
+            b.signed(label, delta, false, true);
+            b.sub_note("(On hit)");
+            b.sub_note(target_note);
+            b.duration(60.0);
         }
         // Demonic Poison / Concentrated Demonic Poison (3013 power 1/2): Bonus Spirit Damage on hit
         200_243 | 200_248 => {
             let dmg = if b.ctx.ability == 200_243 { 5 } else { 10 };
+            b.section(EffectSection::Self_);
             b.good("Melee spirit damage", format!("+{dmg}"));
-            b.plain("Duration", "60s");
+            b.duration(60.0);
         }
         // Quiet Death (3014 power 10): +10 Nature, Instant kill below 20% HP (55% chance, Normal rank or weaker)
         200_249 => {
+            b.section(EffectSection::Self_);
             b.good("Melee nature damage", "+10");
+            b.duration(60.0);
+            b.section(EffectSection::Target);
             b.plain("Instant kill", "20% Health or less");
             b.sub_plain("Proc chance", "55%");
             b.sub_note("(Normal rank)");
-            b.plain("Duration", "60s");
         }
 
         // =========================================================================
         // BASE CONSUMABLES, BOMBS, & TOMES
         // =========================================================================
-        // Elemental Resistance Crystals (item_singletarget 200004..=200008): +10% Res for 60s
-        200_004 => {
-            b.section(EffectSection::Self_);
-            b.probed_prop(PROP_RES_FIRE, 10.0);
-            b.sub_duration(ctx.probed_mod_dur(PROP_RES_FIRE, 60.0));
-        }
-        200_005 => {
-            b.section(EffectSection::Self_);
-            b.probed_prop(PROP_RES_COLD, 10.0);
-            b.sub_duration(ctx.probed_mod_dur(PROP_RES_COLD, 60.0));
-        }
-        200_006 => {
-            b.section(EffectSection::Self_);
-            b.probed_prop(PROP_RES_NATURE, 10.0);
-            b.sub_duration(ctx.probed_mod_dur(PROP_RES_NATURE, 60.0));
-        }
-        200_007 => {
-            b.section(EffectSection::Self_);
-            b.probed_prop(PROP_RES_ELECTRICITY, 10.0);
-            b.sub_duration(ctx.probed_mod_dur(PROP_RES_ELECTRICITY, 60.0));
-        }
-        200_008 => {
-            b.section(EffectSection::Self_);
-            b.probed_prop(PROP_RES_SPIRIT, 10.0);
-            b.sub_duration(ctx.probed_mod_dur(PROP_RES_SPIRIT, 60.0));
-        }
-        // Shimmering Orb of Light (item_singletarget 200014): +(50 + Spellpower) Health
-        200_014 => {
-            let heal = 50.0 + sp;
-            b.section(EffectSection::Self_);
-            b.good_formula("Health", format!("+{}", format_num(heal)), "50 + Spellpower");
-        }
-        // Elemental Bombs & Flasks (item_aoe_instant 200120..=200124): 80 elemental damage, 2.5m radius
-        200_120 => {
+        // Elemental Bombs & Flasks (200120..=200124: 80 dmg) & Elemental Traps (200230..=200234: 100 dmg), 2.5m radius
+        200_120..=200_124 | 200_230..=200_234 => {
+            let (base, dmg) = if ctx.ability < 200_200 {
+                (200_120, "80")
+            } else {
+                (200_230, "100")
+            };
+            let label = match ctx.ability - base {
+                0 => "Nature damage",
+                1 => "Fire damage",
+                2 => "Cold damage",
+                3 => "Electricity damage",
+                _ => "Spirit damage",
+            };
             b.section(EffectSection::Area);
-            b.plain("Nature damage", "80");
-            b.aoe_or("Radius", 2.5);
-        }
-        200_121 => {
-            b.section(EffectSection::Area);
-            b.plain("Fire damage", "80");
-            b.aoe_or("Radius", 2.5);
-        }
-        200_122 => {
-            b.section(EffectSection::Area);
-            b.plain("Cold damage", "80");
-            b.aoe_or("Radius", 2.5);
-        }
-        200_123 => {
-            b.section(EffectSection::Area);
-            b.plain("Electricity damage", "80");
-            b.aoe_or("Radius", 2.5);
-        }
-        200_124 => {
-            b.section(EffectSection::Area);
-            b.plain("Spirit damage", "80");
+            b.plain(label, dmg);
             b.aoe_or("Radius", 2.5);
         }
         // Cure Potion (item_singletarget 200251)
@@ -397,44 +365,32 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.duration(dur);
         }
         // Mild / Interesting / Overpowering Lures (200219..=200221)
-        200_219 => {
+        200_219..=200_221 => {
+            let (dur, rank, rad) = match ctx.ability {
+                200_219 => ("10s", "Normal", 5.0),
+                200_220 => ("20s", "Lieutenant", 10.0),
+                _ => ("20s", "Boss", 15.0),
+            };
             b.section(EffectSection::Enemies);
-            b.plain("Distract (Mental resistance check)", "10s");
-            b.sub_plain("Max rank", "Normal");
-            b.aoe_or("Radius", 5.0);
-        }
-        200_220 => {
-            b.section(EffectSection::Enemies);
-            b.plain("Distract (Mental resistance check)", "20s");
-            b.sub_plain("Max rank", "Lieutenant");
-            b.aoe_or("Radius", 10.0);
-        }
-        200_221 => {
-            b.section(EffectSection::Enemies);
-            b.plain("Distract (Mental resistance check)", "20s");
-            b.sub_plain("Max rank", "Boss");
-            b.aoe_or("Radius", 15.0);
+            b.plain("Distract (Mental resistance check)", dur);
+            b.sub_plain("Max rank", rank);
+            b.aoe_or("Radius", rad);
         }
         // Small / Large Shrapnel Trap (200222, 200223)
-        200_222 => {
+        200_222 | 200_223 => {
+            let (dmg, rad) = if ctx.ability == 200_222 {
+                ("60", 2.5)
+            } else {
+                ("80", 5.0)
+            };
             b.section(EffectSection::Area);
-            b.plain("Physical damage", "60");
-            b.aoe_or("Radius", 2.5);
-        }
-        200_223 => {
-            b.section(EffectSection::Area);
-            b.plain("Physical damage", "80");
-            b.aoe_or("Radius", 5.0);
+            b.plain("Physical damage", dmg);
+            b.aoe_or("Radius", rad);
         }
         // Small / Large Claw Trap (200224, 200225)
-        200_224 => {
+        200_224 | 200_225 => {
             b.section(EffectSection::Target);
-            b.plain("Physical damage", "100");
-            b.plain("Immobilize (Physical resistance check)", "15s");
-        }
-        200_225 => {
-            b.section(EffectSection::Target);
-            b.plain("Physical damage", "150");
+            b.plain("Physical damage", if ctx.ability == 200_224 { "100" } else { "150" });
             b.plain("Immobilize (Physical resistance check)", "15s");
         }
         // Spring Trap (200226)
@@ -442,68 +398,42 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.section(EffectSection::Target);
             b.plain("Knockdown (Physical resistance check)", "5s");
         }
-        // Mild / Regular Sleeping Gas Trap (200227, 200228)
-        200_227 => {
+        // Mild / Regular / Cloud Sleeping Gas Traps (200227..=200229)
+        200_227..=200_229 => {
+            let (sleep_dur, rad, cloud_dur) = match ctx.ability {
+                200_227 => ("10s", 2.5, None),
+                200_228 => ("20s", 5.0, None),
+                _ => ("20s", 5.0, Some(20.0)),
+            };
             b.section(EffectSection::Area);
-            b.plain("Sleep (Physical resistance check)", "10s");
-            b.aoe_or("Radius", 2.5);
-        }
-        200_228 => {
-            b.section(EffectSection::Area);
-            b.plain("Sleep (Physical resistance check)", "20s");
-            b.aoe_or("Radius", 5.0);
-        }
-        // Sleeping Gas Cloud Trap (200229)
-        200_229 => {
-            b.section(EffectSection::Area);
-            b.plain("Sleep (Physical resistance check)", "20s");
-            b.aoe_or("Radius", 5.0);
-            b.plain("Duration", "20s");
-        }
-        // Elemental Traps (200230..=200234): 100 elemental damage, 2.5m radius
-        200_230 => {
-            b.section(EffectSection::Area);
-            b.plain("Nature damage", "100");
-            b.aoe_or("Radius", 2.5);
-        }
-        200_231 => {
-            b.section(EffectSection::Area);
-            b.plain("Fire damage", "100");
-            b.aoe_or("Radius", 2.5);
-        }
-        200_232 => {
-            b.section(EffectSection::Area);
-            b.plain("Cold damage", "100");
-            b.aoe_or("Radius", 2.5);
-        }
-        200_233 => {
-            b.section(EffectSection::Area);
-            b.plain("Electricity damage", "100");
-            b.aoe_or("Radius", 2.5);
-        }
-        200_234 => {
-            b.section(EffectSection::Area);
-            b.plain("Spirit damage", "100");
-            b.aoe_or("Radius", 2.5);
+            b.plain("Sleep (Physical resistance check)", sleep_dur);
+            b.aoe_or("Radius", rad);
+            if let Some(secs) = cloud_dur {
+                b.duration(secs);
+            }
         }
 
         // =========================================================================
         // AWAKENING CRAFTED TRAPS & CONSUMABLE (gxa_trap_crafted 430060..=430063, 430201)
         // =========================================================================
-        // Dispel Trap (430060): hostile enemies in 5m
+        // Dispel Trap (430060): hostile enemies in 5m (`gxa_trap_crafted.ncs` hardcodes 5.0m; `abi_gxa` 2.5m is trigger footprint)
         430_060 => {
             b.section(EffectSection::Enemies);
             b.note("Dispels magical effects");
             b.plain("Radius", "5m");
         }
-        // Elemental Trap (430061): 40 of each of the 5 elements = 200 total (hostile enemies in 5m)
+        // Elemental Trap (430061): 40 of each of the 5 elements = 200 total (hostile enemies in 5m; hardcoded in script)
         430_061 => {
             b.section(EffectSection::Enemies);
-            b.plain("Fire damage", "40");
-            b.plain("Cold damage", "40");
-            b.plain("Electricity damage", "40");
-            b.plain("Nature damage", "40");
-            b.plain("Spirit damage", "40");
+            for label in [
+                "Fire damage",
+                "Cold damage",
+                "Electricity damage",
+                "Nature damage",
+                "Spirit damage",
+            ] {
+                b.plain(label, "40");
+            }
             b.plain("Radius", "5m");
         }
         // Pull Trap (gxa_aoe_duration 430062, persistent_gxa 20300): pulls enemies (knockdown, automatic) every 4s for 20s, 7.5m
@@ -512,7 +442,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.plain("Pulls enemies (knockdown)", "Every 4s");
             b.sub_note("(Automatic)");
             b.aoe_persistent(20_300, 7.5);
-            b.plain("Duration", "20s");
+            b.duration(ctx.probed_aoe_dur(20.0));
         }
         // Misdirection Cloud Trap (430063, persistent_gxa 20301): enemies in 7.5m for 20s
         430_063 => {
@@ -520,7 +450,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.note("Normal attacks miss");
             b.note("Critical hits become normal hits");
             b.aoe_persistent(20_301, 7.5);
-            b.plain("Duration", "20s");
+            b.duration(ctx.probed_aoe_dur(20.0));
         }
         // Rashvine Nettle (430201, gxaip_herb_11.ncs): -1 Willpower for 20s when harvested
         430_201 => {
@@ -530,50 +460,8 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
 
         // =========================================================================
-        // AWAKENING CONSUMABLES (`gxa_item.ncs`)
+        // AWAKENING GRENADES, COATINGS, & EXPLOSIVES (`gxa_item.ncs`)
         // =========================================================================
-        // Superb / Ethereal Health Poultice (430010, 430012): (50 + Spellpower) * 6
-        430_010 | 430_012 => {
-            let heal = (50.0 + sp) * 6.0;
-            b.section(EffectSection::Self_);
-            b.good_formula("Health", format!("+{}", format_num(heal)), "(50 + Spellpower) x 6");
-        }
-        // Master Health Poultice (430011): (50 + Spellpower) * 8
-        430_011 => {
-            let heal = (50.0 + sp) * 8.0;
-            b.section(EffectSection::Self_);
-            b.good_formula("Health", format!("+{}", format_num(heal)), "(50 + Spellpower) x 8");
-        }
-        // Superb / Ethereal Lyrium Potion (430020, 430022): 300 + Spellpower * 0.5
-        430_020 | 430_022 => {
-            let mana = 300.0 + sp * 0.5;
-            b.section(EffectSection::Self_);
-            b.good_formula("Mana", format!("+{}", format_num(mana)), "300 + Spellpower x 0.5");
-        }
-        // Master Lyrium Potion (430021): 400 + Spellpower * 0.5
-        430_021 => {
-            let mana = 400.0 + sp * 0.5;
-            b.section(EffectSection::Self_);
-            b.good_formula("Mana", format!("+{}", format_num(mana)), "400 + Spellpower x 0.5");
-        }
-        // Stamina Draughts (430030..=430036): 50 / 100 / 150 / 200 / 300 / 400 / 300 + Spellpower * 0.5
-        430_030..=430_036 => {
-            let base = match ctx.ability {
-                430_030 => 50.0,
-                430_031 => 100.0,
-                430_032 => 150.0,
-                430_033 => 200.0,
-                430_034 | 430_036 => 300.0,
-                _ => 400.0,
-            };
-            let stam = base + sp * 0.5;
-            b.section(EffectSection::Self_);
-            b.good_formula(
-                "Stamina",
-                format!("+{}", format_num(stam)),
-                &format!("{} + Spellpower x 0.5", format_num(base)),
-            );
-        }
         // Dispel Grenade (430040)
         430_040 => {
             b.section(EffectSection::Area);
@@ -583,18 +471,22 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Elemental Grenade (430041): 30 each Fire, Cold, Electricity, Nature, Spirit (150 total)
         430_041 => {
             b.section(EffectSection::Area);
-            b.plain("Fire damage", "30");
-            b.plain("Cold damage", "30");
-            b.plain("Electricity damage", "30");
-            b.plain("Nature damage", "30");
-            b.plain("Spirit damage", "30");
+            for label in [
+                "Fire damage",
+                "Cold damage",
+                "Electricity damage",
+                "Nature damage",
+                "Spirit damage",
+            ] {
+                b.plain(label, "30");
+            }
             b.aoe_or("Radius", 2.5);
         }
         // Dispel Coating (430050, itemprps 401012): no effect in vanilla `rules_core.ncs`; modded/fixed
         // `EVENT_TYPE_ITEM_ONHIT` scripts (e.g. `iohmanager.ncs`) dispel magical effects on hit.
         430_050 => {
             if ctx.probed_dispelled() {
-                b.section(EffectSection::Enemies);
+                b.section(EffectSection::Target);
                 b.note("Dispels magical effects");
                 b.sub_note("(On hit)");
                 b.duration(60.0);
@@ -620,31 +512,26 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 }
                 b.duration(60.0);
             } else if ctx.probed.is_none() || ctx.probed_dispelled() {
-                b.section(EffectSection::Enemies);
+                b.section(EffectSection::Target);
                 b.note("Dispels magical effects");
                 b.sub_note("(On hit)");
                 b.duration(60.0);
             }
         }
-        // Dworkin the Mad's Explosives (430120): 120 Fire Damage + 120 Fire DoT (5s) + Knockback (normal rank), 5m
-        430_120 => {
+        // Dworkin the Mad's Explosives (430120) & Dworkin's High Explosives (430121)
+        430_120 | 430_121 => {
+            let (dmg, rank_note, rad) = if ctx.ability == 430_120 {
+                ("120", "(Normal rank)", 5.0)
+            } else {
+                ("240", "(Non-boss)", 10.0)
+            };
             b.section(EffectSection::Area);
-            b.plain("Fire damage", "120");
-            b.plain("Fire damage (burn)", "120");
+            b.plain("Fire damage", dmg);
+            b.plain("Fire damage (burn)", dmg);
             b.sub_duration(5.0);
             b.note("Knockback");
-            b.sub_note("(Normal rank)");
-            b.aoe_or("Radius", 5.0);
-        }
-        // Dworkin's High Explosives (430121): 240 Fire Damage + 240 Fire DoT (5s) + Knockback (non-boss), 10m
-        430_121 => {
-            b.section(EffectSection::Area);
-            b.plain("Fire damage", "240");
-            b.plain("Fire damage (burn)", "240");
-            b.sub_duration(5.0);
-            b.note("Knockback");
-            b.sub_note("(Non-boss)");
-            b.aoe_or("Radius", 10.0);
+            b.sub_note(rank_note);
+            b.aoe_or("Radius", rad);
         }
 
         _ => return false,

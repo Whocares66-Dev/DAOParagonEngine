@@ -15,11 +15,10 @@ use paragon_types::constants::property::{
 use super::super::format::format_num;
 use super::super::props::{
     PROP_ATTACK_SPEED, PROP_COMBAT_HEALTH_REGEN, PROP_COMBAT_MANA_REGEN, PROP_COMBAT_STAMINA_REGEN, PROP_DAMAGE_BONUS,
-    PROP_DAMAGE_BONUS_ELECTRICITY, PROP_DAMAGE_BONUS_SPIRIT, PROP_DAMAGE_TAKEN, PROP_HEALTH_REGEN, PROP_MANA_REGEN,
-    PROP_MISSILE_DEFLECTION, PROP_RANGED_AIM_SPEED, PROP_RES_COLD, PROP_RES_ELECTRICITY, PROP_RES_FIRE,
-    PROP_RES_NATURE, PROP_RES_SPIRIT, PROP_SPELL_RESISTANCE,
+    PROP_DAMAGE_BONUS_SPIRIT, PROP_HEALTH_REGEN, PROP_MANA_REGEN, PROP_MISSILE_DEFLECTION, PROP_RANGED_AIM_SPEED,
+    PROP_RES_COLD, PROP_RES_ELECTRICITY, PROP_RES_FIRE, PROP_RES_NATURE, PROP_RES_SPIRIT, PROP_SPELL_RESISTANCE,
 };
-use super::{EffectSection, SpecBuilder, elem_formula};
+use super::{EffectSection, SpecBuilder, sp_elem_damage};
 
 /// Returns `true` if `creature` (or the party backpack) possesses an item with `tag` (case-insensitive), matching
 /// DAO's `GetItemPossessedBy`.
@@ -77,7 +76,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.sub_prop(PROP_DAMAGE_BONUS, 3.0);
             b.section(EffectSection::Target);
             b.weapon_hit(Some("Crit"), ctx.probed_damage(0));
-            b.good("Bonus damage", "+5");
+            b.plain("Bonus damage", "+5");
             b.note("Knockback");
         }
         // Quake (300102): (100 + Str mod) * 0.3 Physical Damage in 6m (friendly fire; Knockback bugged in vanilla); Pulverizing Blows +3 Armor Pen
@@ -146,8 +145,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.probed_prop(PROP_RES_SPIRIT, res);
             b.probed_prop(PROP_COMBAT_HEALTH_REGEN, h_regen);
             b.probed_prop(PROP_COMBAT_STAMINA_REGEN, s_regen);
-            b.section(EffectSection::Enemies);
-            b.bad("Threat", format!("+{} / 4s", format_num(threat)));
+            b.self_threat_text(format!("+{} / 4s", format_num(threat)), false);
             b.sub_plain("Radius", "5m");
         }
         // Bellow (300201): Stun 3s (normal enemies only, phys resist) in 6m; Stoneheart +5 Threat/4s (+3 Armor, +5% Res once Stone Roar learned)
@@ -175,7 +173,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.sub_good("Elemental resistances", "+5%");
             b.sub_prop(PROP_COMBAT_HEALTH_REGEN, 3.0);
             b.section(EffectSection::Target);
-            b.bad("Target switch", "Forced");
+            b.plain("Target switch", "Forced");
         }
         // Regenerating Burst (300203): Self Health Regen +(Max HP * 0.2) 10s + Stoneheart upgrades;
         // Enemies (100+Str)*0.4 + Stun 3s (auto vs normal, phys resist vs special; resisted knockback bugged in vanilla)
@@ -232,17 +230,14 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.probed_prop(DEFENSE, -10.0);
             b.probed_prop(ARMOR, -5.0);
             b.probed_prop(MELEE_CRIT_CHANCE, -10.0);
-            b.emit_extra_probed_mods(
-                Some(true),
-                &[
-                    PROP_MISSILE_DEFLECTION,
-                    DEFENSE,
-                    ARMOR,
-                    MELEE_CRIT_CHANCE,
-                    RANGED_CRIT_CHANCE,
-                    PROP_RANGED_AIM_SPEED,
-                ],
-            );
+            b.emit_extra_probed_mods(&[
+                PROP_MISSILE_DEFLECTION,
+                DEFENSE,
+                ARMOR,
+                MELEE_CRIT_CHANCE,
+                RANGED_CRIT_CHANCE,
+                PROP_RANGED_AIM_SPEED,
+            ]);
             b.section(EffectSection::Party);
             b.probed_prop(RANGED_CRIT_CHANCE, r_crit);
             b.probed_prop(PROP_RANGED_AIM_SPEED, aim);
@@ -428,9 +423,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Bloody Grasp (310011): Self -20 Health; Target (100 + Spellpower) * 0.3 Spirit Damage (+6s DoT vs Darkspawn)
         310_011 => {
-            let dmg = (100.0 + sp) * 0.3 * ctx.elem_damage_mult(PROP_DAMAGE_BONUS_SPIRIT);
-            let bonus = ctx.prop_total(PROP_DAMAGE_BONUS_SPIRIT);
-            let formula = elem_formula("(100 + Spellpower) x 0.3", bonus, "Spirit");
+            let (dmg, formula) = sp_elem_damage(b, 0.3, Some((PROP_DAMAGE_BONUS_SPIRIT, "Spirit")));
             b.section(EffectSection::Self_);
             b.bad("Health", "-20");
             b.section(EffectSection::Target);
@@ -456,8 +449,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             if let Some(spd) = ctx.probed_mod_or_unprobed(PROP_ATTACK_SPEED, -0.15) {
                 b.prop(PROP_ATTACK_SPEED, spd);
             }
-            let dmg_taken = ctx.probed_mod(PROP_DAMAGE_TAKEN, 0.2);
-            b.signed("Damage taken", dmg_taken * 100.0, true, false);
+            b.probed_damage_taken(0.2);
             b.bad("Health", "-10 / 2s");
         }
         // Blood Fury (310021): Self -40 Health; Enemies Knockback (Physical resistance check) in 5m
@@ -527,10 +519,10 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.prop_formula(SPELLPOWER, sp_bonus, sp_formula);
             b.prop(PROP_MANA_REGEN, regen);
             b.prop(PROP_COMBAT_MANA_REGEN, regen);
-            b.duration(60.0);
             if upgraded {
-                b.sub_note("Enhanced by Aneirin's Token");
+                b.sub_note("(Enhanced by Aneirin's Token)");
             }
+            b.duration(60.0);
             b.blank_line();
             b.note("After expiration");
             b.sub_prop(ATTACK, -20.0);
@@ -538,7 +530,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.sub_movement_speed(-40.0);
             b.sub_duration(60.0);
             if !upgraded {
-                b.sub_bad("Stun", "10s");
+                b.sub_plain("Stun", "10s");
             }
 
             b.section(EffectSection::Area);
@@ -567,11 +559,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.section(EffectSection::Self_);
             b.note("Transforms into a Stone Golem");
             b.note("Grants Slam, Quake, and Hurl abilities");
-            if let Some(p) = ctx.probed {
-                for m in &p.modifiers {
-                    b.prop(m.property, m.amount);
-                }
-            }
+            b.emit_extra_probed_mods(&[]);
         }
         100_081 => {
             b.section(EffectSection::Self_);
@@ -580,31 +568,19 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.note("Grants Stealth through Master Stealth");
             b.note("Normal attacks miss");
             b.note("Critical hits become normal hits");
-            if let Some(p) = ctx.probed {
-                for m in &p.modifiers {
-                    b.prop(m.property, m.amount);
-                }
-            }
+            b.emit_extra_probed_mods(&[]);
         }
         100_083 => {
             b.section(EffectSection::Self_);
             b.note("Transforms into a Burning Man");
             b.note("Grants Fireball and Flame Blast abilities");
-            if let Some(p) = ctx.probed {
-                for m in &p.modifiers {
-                    b.prop(m.property, m.amount);
-                }
-            }
+            b.emit_extra_probed_mods(&[]);
         }
         100_084 => {
             b.section(EffectSection::Self_);
             b.note("Transforms into a Spirit");
             b.note("Grants Winter's Grasp, Crushing Prison, and Regeneration");
-            if let Some(p) = ctx.probed {
-                for m in &p.modifiers {
-                    b.prop(m.property, m.amount);
-                }
-            }
+            b.emit_extra_probed_mods(&[]);
         }
         // Mabari Dominance (200261, EFFECT_TYPE_MABARI_DOMINANCE 1068 in rules_core.ncs 0xfef0): +2 Str, +2 Wil, +2 Con
         200_261 => {
@@ -613,20 +589,9 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.prop(WILLPOWER, 2.0);
             b.prop(CONSTITUTION, 2.0);
         }
-        // Drain Life (spell_drainlife 310600): Base (100 + Spellpower) * 0.2 Spirit & Heal (0.3 vs. Vulnerability Hex)
+        // Drain Life (spell_drainlife 310600): shared with Mage Entropy Drain Life (15002)
         310_600 => {
-            let base = (100.0 + sp) * 0.2;
-            let combo = (100.0 + sp) * 0.3;
-            b.section(EffectSection::Self_);
-            b.good_formula("Health", format!("+{}", format_num(base)), "(100 + Spellpower) x 0.2");
-            b.blank_line();
-            b.note("Improved Drain (vs. Vulnerability Hex)");
-            b.sub_good_formula("Health", format!("+{}", format_num(combo)), "(100 + Spellpower) x 0.3");
-            b.section(EffectSection::Target);
-            b.plain_formula("Spirit damage", format_num(base), "(100 + Spellpower) x 0.2");
-            b.blank_line();
-            b.note("Improved Drain (vs. Vulnerability Hex)");
-            b.sub_plain_formula("Spirit damage", format_num(combo), "(100 + Spellpower) x 0.3");
+            super::spells::emit_drain_life(b, sp);
         }
 
         // =========================================================================
@@ -635,30 +600,30 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Bronto Charge (gib_singletarget 480007): Crit +3 Armor Penetration + Knockdown (Phys resist)
         480_007 => {
             b.section(EffectSection::Target);
-            b.weapon_hit(Some("Crit"), ctx.probed_damage(0));
-            b.prop(ARMOR_PENETRATION, 3.0);
+            if b.weapon_hit(Some("Crit"), ctx.probed_damage(0)) {
+                b.hit_prop(ARMOR_PENETRATION, 3.0);
+            }
             b.note("Knockdown (Physical resistance check)");
         }
-        // Runic Golem Slam (gib_singletarget 480008): Crit + automatic Knockback
-        480_008 => {
+        // Runic Golem Slam (gib_singletarget 480008) & Ogre Smash (drk_talent_singletarget 460010): Crit + automatic Knockback
+        480_008 | 460_010 => {
             b.section(EffectSection::Target);
             b.weapon_hit(Some("Crit"), ctx.probed_damage(0));
             b.note("Knockback");
             b.sub_note("(Automatic)");
         }
         // Runic Golem Quake (gib_singletarget 480009): Area 50% weapon damage + Stun 6s (Physical resist), 5m
+        // Note: probed damage already incorporates the 50% script multiplier.
         480_009 => {
             b.section(EffectSection::Area);
-            if let Some(dmg) = ctx.probed_damage(0) {
-                b.plain("Physical damage", format_num(dmg * 0.5));
-            } else {
+            if !b.weapon_hit(None, ctx.probed_damage(0)) {
                 b.plain("Physical damage", "50% weapon damage");
             }
             b.plain("Stun (Physical resistance check)", "6s");
-            b.plain("Radius", "5m");
+            b.aoe_or("Radius", 5.0);
         }
-        // Runic Golem Hurl (gib_aoe_instant 480010): (100 + Str mod) * 0.5 Physical + Knockdown (6m)
-        480_010 => {
+        // Runic Golem Hurl (gib_aoe_instant 480010) & Ogre Hurl (drk_talent_aoe_instant 460004): (100 + Str mod) * 0.5 Physical + Knockdown (6m)
+        480_010 | 460_004 => {
             let dmg = (100.0 + str_mod) * 0.5;
             b.section(EffectSection::Area);
             b.plain_formula(
@@ -679,11 +644,9 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.section(EffectSection::Self_);
             b.good("Critical hits", "Immune");
         }
-        // Runic Golem Group Heal (gib_sentinel_singletarget 480014, 480025): (100 + SP) * 0.5
+        // Runic Golem Group Heal (gib_sentinel_singletarget 480014, 480025): shared with Spirit Healer Group Heal
         480_014 | 480_025 => {
-            let heal = (100.0 + sp) * 0.5;
-            b.section(EffectSection::Party);
-            b.good_formula("Health", format!("+{}", format_num(heal)), "(100 + Spellpower) x 0.5");
+            super::specializations::emit_group_heal(b, sp);
         }
         // Runic Golem Flaming Weapons (gib_sentinel_modal 480015, 480026): Min(15, Max(1, SP / 5)) Fire Damage on hit
         480_015 | 480_026 => {
@@ -695,48 +658,15 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 "Min(15, Max(1, Spellpower / 5))",
             );
         }
-        // Runic Golem Chain Lightning (gib_sentinel_chainlightning 480016, 480027): 20 / (jump + 1) across 10m
+        // Runic Golem Chain Lightning (gib_sentinel_chainlightning 480016, 480027): shared with Mage Chain Lightning
         480_016 | 480_027 => {
-            let bonus = ctx.prop_total(PROP_DAMAGE_BONUS_ELECTRICITY);
-            let mult = 1.0 + bonus / 100.0;
-            let base_formula = |jump: usize| -> String {
-                let raw = format!("20 / ({jump} + 1)");
-                if bonus.abs() >= 0.005 {
-                    format!(
-                        "{raw} x {} (Electricity Damage Bonus +{}%)",
-                        format_num(mult),
-                        format_num(bonus)
-                    )
-                } else {
-                    raw
-                }
-            };
             b.section(EffectSection::Enemies);
-            b.plain_formula(
-                "Electricity damage (initial)",
-                format_num(20.0 * mult),
-                &base_formula(0),
-            );
-            b.plain_formula("Electricity damage (jump 1)", format_num(10.0 * mult), &base_formula(1));
-            b.plain_formula(
-                "Electricity damage (jump 2)",
-                format_num((20.0 / 3.0) * mult),
-                &base_formula(2),
-            );
-            b.plain_formula("Electricity damage (jump 3)", format_num(5.0 * mult), &base_formula(3));
-            b.plain("Fork radius", "10m");
+            super::spells::emit_chain_lightning(b, sp);
         }
-        // Runic Golem Tempest (gib_sentinel_aoe_duration 480017, 480028, aoe 213): (100 + SP) * 0.1 every 2s for 30s, 10m
+        // Runic Golem Tempest (gib_sentinel_aoe_duration 480017, 480028, aoe 213): shared with Mage Tempest
         480_017 | 480_028 => {
-            let dmg = (100.0 + sp) * 0.1;
             b.section(EffectSection::Area);
-            b.plain_formula(
-                "Electricity damage",
-                format!("{} / 2s", format_num(dmg)),
-                "(100 + Spellpower) x 0.1\n\nTicks every 2s",
-            );
-            b.aoe_persistent(213, 10.0);
-            b.plain("Duration", "30s");
+            super::spells::emit_tempest_base(b, true);
         }
         // Runic Golem Cleansing Aura (gib_sentinel_modal 480018, 480029): Allies +(100 + SP) * 0.4 / 5s within 5m (falloff to 10m)
         480_018 | 480_029 => {
@@ -755,13 +685,9 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.good("Injuries", "-1");
             b.sub_plain("Radius", "5m");
         }
-        // Runic Golem Revival (gib_sentinel_aoe_instant 480019, 480030): (100 + SP) * 0.3
+        // Runic Golem Revival (gib_sentinel_aoe_instant 480019, 480030): shared with Spirit Healer Revival
         480_019 | 480_030 => {
-            let heal = (100.0 + sp) * 0.3;
-            b.section(EffectSection::FallenAllies);
-            b.good("Revives", "Fallen party members");
-            b.good_formula("Health", format!("+{}", format_num(heal)), "(100 + Spellpower) x 0.3");
-            b.aoe_or("Radius", 2.5);
+            super::specializations::emit_revival(b, sp);
         }
         // Summon Bronto (gib_talent_bronto 480020)
         480_020 => {
@@ -770,8 +696,8 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Bronto Taunt (gib_talent_bronto_taunt 480023): +300 Threat (10m)
         480_023 => {
-            b.section(EffectSection::Enemies);
-            b.signed("Threat", ctx.probed_threat(300.0), false, false);
+            b.section(EffectSection::Self_);
+            b.self_threat(ctx.probed_threat(300.0));
             b.aoe_or("Radius", 10.0);
         }
 
@@ -780,7 +706,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // =========================================================================
         // Dog Sniff (str_talent_dog 460150): reveals hidden quest objects and trails
         460_150 => {
-            b.section(EffectSection::Target);
+            b.section(EffectSection::Self_);
             b.note("Reveals hidden objects and scent trails");
         }
         // Blood of the Elvenkind / Reveal (str400_reveal_spell 460190, 460200)
@@ -796,7 +722,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Enthrall (drk_talent_recruit 460000)
         460_000 => {
             b.section(EffectSection::Target);
-            b.good("Enthrall", "Recruits darkspawn as thrall (max 3)");
+            b.plain("Enthrall", "Recruits darkspawn as thrall (max 3)");
             b.sub_note("Using on an active thrall executes it");
         }
         // Fire Bomb (drk_item_aoe_instant 460001): 80 Fire Damage, 3m radius
@@ -806,85 +732,52 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.aoe_or("Radius", 3.0);
         }
         // Ogre Stomp (drk_talent_singletarget 460002): 0.75x damage + Knockdown (4m)
+        // Note: probed damage already incorporates the 75% script multiplier.
         460_002 => {
             b.section(EffectSection::Area);
-            if let Some(dmg) = ctx.probed_damage(0) {
-                b.plain("Physical damage", format_num(dmg * 0.75));
-            } else {
+            if !b.weapon_hit(None, ctx.probed_damage(0)) {
                 b.plain("Physical damage", "75% weapon damage");
             }
             b.note("Knockdown (Physical resistance check)");
-            b.plain("Radius", "4m");
+            b.aoe_or("Radius", 4.0);
         }
         // Ogre Ram (drk_talent_singletarget 460003): Crit +3 Armor Penetration + automatic Knockdown (no resist check)
         460_003 => {
             b.section(EffectSection::Target);
-            b.weapon_hit(Some("Crit"), ctx.probed_damage(0));
-            b.prop(ARMOR_PENETRATION, 3.0);
+            if b.weapon_hit(Some("Crit"), ctx.probed_damage(0)) {
+                b.hit_prop(ARMOR_PENETRATION, 3.0);
+            }
             b.note("Knockdown");
             b.sub_note("(Automatic)");
         }
-        // Ogre Hurl (drk_talent_aoe_instant 460004): (100 + Str mod) * 0.5 Physical + Knockdown (6m)
-        460_004 => {
-            let dmg = (100.0 + str_mod) * 0.5;
-            b.section(EffectSection::Area);
-            b.plain_formula(
-                "Physical damage",
-                format_num(dmg),
-                "(100 + Max(0, Strength - 10)) x 0.5",
-            );
-            b.note("Knockdown (Physical resistance check)");
-            b.aoe_or("Radius", 6.0);
-        }
-        // Blight Wolf Overwhelm (monster_talent_overwhelm 460005): Pins humanoid target (no resist check), 4 attacks
+        // Blight Wolf Overwhelm (monster_talent_overwhelm 460005): shared with Mabari Overwhelm (90015)
         460_005 => {
-            b.section(EffectSection::Target);
-            b.plain("Attacks", "4");
-            b.sub_note("(Humanoid targets)");
-            b.sub_note("(Blocked by knockdown immunity)");
-            if let Some(dmg) = ctx.probed_damage(0) {
-                b.sub_plain("Physical damage (per hit)", format_num(dmg));
-            }
+            super::specializations::emit_overwhelm(b);
         }
-        // Blight Wolf Charge (drk_talent_singletarget 460006): Hit + Knockdown
+        // Blight Wolf Charge (drk_talent_singletarget 460006): shared with Mabari Charge (90016)
         460_006 => {
             b.section(EffectSection::Target);
-            b.weapon_hit(None, ctx.probed_damage(0));
-            b.note("Knockdown (Physical resistance check)");
+            super::specializations::emit_charge(b);
         }
-        // Blight Wolf Shred (drk_talent_singletarget 460007): Crit + 100% hit damage Bleed over 10s (no resist check)
+        // Blight Wolf Shred (drk_talent_singletarget 460007): shared with Mabari Shred (90047)
         460_007 => {
             b.section(EffectSection::Target);
-            b.weapon_hit(Some("Crit"), ctx.probed_damage(0));
-            b.plain_formula(
-                "Bleed damage",
-                "100% of hit",
-                "100% of initial hit damage\n\nOver 10s (ticks every 1.5s)",
-            );
-            b.sub_plain("Duration", "10s");
+            super::specializations::emit_shred(b);
         }
-        // Blight Wolf Growl (drk_talent_singletarget 460008): Defense -15 for 30s (Mental resist)
+        // Blight Wolf Growl (drk_talent_singletarget 460008): shared with Mabari Growl (90017)
         460_008 => {
             b.section(EffectSection::Target);
-            b.bad("Defense (Mental resistance check)", "-15");
-            b.sub_plain("Duration", "30s");
+            super::specializations::emit_growl(b);
         }
         // Blight Wolf Howl (drk_talent_singletarget 460009): Self Attack +5 (10s); Enemies Defense -5 (10s, Mental resist) in 5m
         460_009 => {
             b.section(EffectSection::Self_);
-            b.good("Attack", "+5");
-            b.sub_duration(10.0);
+            b.probed_prop(ATTACK, 5.0);
+            b.duration(ctx.probed_mod_dur(ATTACK, 10.0));
             b.section(EffectSection::Enemies);
-            b.bad("Defense (Mental resistance check)", "-5");
-            b.sub_duration(10.0);
-            b.plain("Radius", "5m");
-        }
-        // Ogre Smash (drk_talent_singletarget 460010): Crit + automatic Knockback (no resist check)
-        460_010 => {
-            b.section(EffectSection::Target);
-            b.weapon_hit(Some("Crit"), ctx.probed_damage(0));
-            b.note("Knockback");
-            b.sub_note("(Automatic)");
+            b.probed_prop_tag(DEFENSE, "Mental resistance check", -5.0);
+            b.sub_duration(ctx.probed_mod_dur(DEFENSE, 10.0));
+            b.aoe_or("Radius", 5.0);
         }
         // Execute Thrall (drk_talent_dismiss 460011)
         460_011 => {
@@ -897,7 +790,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.section(EffectSection::Enemies);
             b.plain_formula("Spirit damage", format_num(dmg), "Level x 2");
             b.plain("Stun (Mental resistance check)", "3s");
-            b.plain("Radius", "8m");
+            b.aoe_or("Radius", 8.0);
         }
         // Orb of Dominance (drk_o_abil_orb 460090)
         460_090 => {

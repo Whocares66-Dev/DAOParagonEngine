@@ -10,10 +10,10 @@ use paragon_types::constants::property::{
     MELEE_CRIT_CHANCE, RANGED_CRIT_CHANCE, STRENGTH, WILLPOWER,
 };
 
-use super::{EffectSection, SpecBuilder, sp_elem_damage};
-use crate::gui::detailed_stats::format::{format_num, property_name};
+use super::{EffectSection, SpecBuilder, elem_formula, sp_elem_damage};
+use crate::gui::detailed_stats::format::{format_num, property_name_for_creature};
 use crate::gui::detailed_stats::props::{
-    PROP_COMBAT_HEALTH_REGEN, PROP_COMBAT_MANA_REGEN, PROP_DAMAGE_BONUS, PROP_DAMAGE_BONUS_NATURE,
+    EPSILON, PROP_COMBAT_HEALTH_REGEN, PROP_COMBAT_MANA_REGEN, PROP_DAMAGE_BONUS, PROP_DAMAGE_BONUS_NATURE,
     PROP_DAMAGE_BONUS_SPIRIT, PROP_DISPLACEMENT as PROP_DODGE_CHANCE, PROP_HEALTH_REGEN, PROP_MANA_REGEN,
     PROP_MENTAL_RESISTANCE, PROP_PHYSICAL_RESISTANCE, PROP_RES_FIRE as PROP_FIRE_RESISTANCE,
 };
@@ -51,7 +51,7 @@ fn emit_shapechange_stats(b: &mut SpecBuilder<'_>, ability: i32) {
                     break;
                 }
                 if let Some(v) = amt
-                    && v.abs() >= 0.005
+                    && v.abs() >= EPSILON
                 {
                     b.prop(prop, v);
                 }
@@ -64,21 +64,15 @@ fn emit_shapechange_stats(b: &mut SpecBuilder<'_>, ability: i32) {
     // Whenever `Base + tier * PerLevel > Current`, applies `EffectModifyProperty(prop, Round(target - current))`.
     // Note: `spell_shapeshift.ncs` 0x1fd8..0x2067 falls through from `case 39 (Damage bonus)` into `case 53 (AP)`,
     // so both Damage bonus and Armor penetration use `APBase` / `APLevel` (`3 + tier * 0.2`) in vanilla DAO.
-    let specs: [(&str, &str, i32, &str, bool); 6] = [
-        ("StrengthBase", "StrengthPerLevel", STRENGTH, "Strength", true),
-        (
-            "ConstitutionBase",
-            "ConstitutionPerLevel",
-            CONSTITUTION,
-            "Constitution",
-            true,
-        ),
-        ("DexterityBase", "DexterityPerLevel", DEXTERITY, "Dexterity", true),
-        ("ArmorBase", "ArmorPerLevel", ARMOR, "Armor", false),
-        ("APBase", "APLevel", PROP_DAMAGE_BONUS, "Damage bonus", false),
-        ("APBase", "APLevel", ARMOR_PENETRATION, "Armor penetration", false),
+    let specs: [(&str, &str, i32, bool); 6] = [
+        ("StrengthBase", "StrengthPerLevel", STRENGTH, true),
+        ("ConstitutionBase", "ConstitutionPerLevel", CONSTITUTION, true),
+        ("DexterityBase", "DexterityPerLevel", DEXTERITY, true),
+        ("ArmorBase", "ArmorPerLevel", ARMOR, false),
+        ("APBase", "APLevel", PROP_DAMAGE_BONUS, false),
+        ("APBase", "APLevel", ARMOR_PENETRATION, false),
     ];
-    for (base_col, per_col, prop, label, use_base) in specs {
+    for (base_col, per_col, prop, use_base) in specs {
         let base = tables
             .m2da_float(TABLE_SHAPECHANGE, base_col, ability, "")
             .unwrap_or(0.0);
@@ -96,7 +90,7 @@ fn emit_shapechange_stats(b: &mut SpecBuilder<'_>, ability: i32) {
         };
         let diff = target - current;
         let bonus = if diff > 0.0 { (diff + 0.5).floor() } else { 0.0 };
-        let floor_expr = if per.abs() >= 0.005 {
+        let floor_expr = if per.abs() >= EPSILON {
             format!("{} + {tier_expr} x {}", format_num(base), format_num(per))
         } else {
             format_num(base)
@@ -111,10 +105,83 @@ fn emit_shapechange_stats(b: &mut SpecBuilder<'_>, ability: i32) {
             format_num(current)
         ));
         if bonus > 0.0 {
-            b.good_formula(label, format!("+{}", format_num(bonus)), &formula);
+            b.prop_formula(prop, bonus, &formula);
         } else {
-            b.plain_formula(label, "+0", &formula);
+            let label = property_name_for_creature(b.ctx.world, b.ctx.tables, b.ctx.label_creature, prop);
+            b.plain_formula(&label, "+0", &formula);
         }
+    }
+}
+
+/// Shared Group Heal spec used by Spirit Healer (`10509`) and Runic Golem (`480014` / `480025`).
+pub(super) fn emit_group_heal(b: &mut SpecBuilder<'_>, sp: f32) {
+    let heal = (100.0 + sp) * 0.5;
+    b.section(EffectSection::Party);
+    b.good_formula("Health", format!("+{}", format_num(heal)), "(100 + Spellpower) x 0.5");
+}
+
+/// Shared Revival spec used by Spirit Healer (`10504`) and Runic Golem (`480019` / `480030`).
+pub(super) fn emit_revival(b: &mut SpecBuilder<'_>, sp: f32) {
+    let heal = (100.0 + sp) * 0.3;
+    b.section(EffectSection::FallenAllies);
+    b.good_formula("Health", format!("+{}", format_num(heal)), "(100 + Spellpower) x 0.3");
+    b.aoe_or("Radius", 2.5);
+}
+
+/// Shared Mabari / Blight Wolf Overwhelm spec (`90015`, `460005`).
+pub(super) fn emit_overwhelm(b: &mut SpecBuilder<'_>) {
+    b.section(EffectSection::Target);
+    b.plain("Attacks", "4");
+    b.sub_note("(Humanoid targets)");
+    b.sub_note("(Blocked by knockdown immunity)");
+    if let Some(dmg) = b.ctx.probed_damage(0) {
+        b.sub_plain("Physical damage (per hit)", format_num(dmg));
+    }
+}
+
+/// Shared Mabari / Blight Wolf Charge spec (`90016`, `460006`).
+pub(super) fn emit_charge(b: &mut SpecBuilder<'_>) {
+    b.weapon_hit(None, b.ctx.probed_damage(0));
+    b.note("Knockdown (Physical resistance check)");
+}
+
+/// Shared Mabari / Blight Wolf Growl spec (`90017`, `460008`).
+pub(super) fn emit_growl(b: &mut SpecBuilder<'_>) {
+    b.prop_tag(DEFENSE, "Mental resistance check", -15.0);
+    b.sub_duration(30.0);
+}
+
+/// Shared Mabari / Blight Wolf Shred spec (`90047`, `460007`).
+pub(super) fn emit_shred(b: &mut SpecBuilder<'_>) {
+    b.weapon_hit(Some("Crit"), b.ctx.probed_damage(0));
+    b.plain_formula(
+        "Bleed damage",
+        "100% of hit",
+        "100% of initial hit damage\n\nOver 10s (ticks every 1.5s)",
+    );
+    b.sub_duration(10.0);
+}
+
+fn emit_ranger_summon(
+    b: &mut SpecBuilder<'_>,
+    base_name: &str,
+    base_grant: &str,
+    master_name: &str,
+    master_grant: &str,
+) {
+    let caster_lvl = b.ctx.prop_total(LEVEL).floor().max(1.0);
+    if b.ctx.has_ability(92) {
+        let pet_lvl = (caster_lvl * 0.9).floor().max(1.0);
+        b.note(master_name);
+        b.plain_formula("Companion level", format_num(pet_lvl), "Floor(Level x 0.9)");
+        b.note(master_grant);
+        b.prop(PROP_COMBAT_HEALTH_REGEN, 2.5);
+        b.sub_note("(Applied to summoned companions)");
+    } else {
+        let pet_lvl = (caster_lvl * 0.75).floor().max(1.0);
+        b.note(base_name);
+        b.plain_formula("Companion level", format_num(pet_lvl), "Floor(Level x 0.75)");
+        b.note(base_grant);
     }
 }
 
@@ -126,18 +193,9 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // SPIRIT HEALER (4)
         // =====================================================================
         // Group Heal (spell_singletarget 10509 SUPPORT_THE_WEAK): Party Heal +(100 + Spellpower) * 0.5
-        10_509 => {
-            let heal = (100.0 + sp) * 0.5;
-            b.section(EffectSection::Party);
-            b.good_formula("Health", format!("+{}", format_num(heal)), "(100 + Spellpower) x 0.5");
-        }
+        10_509 => emit_group_heal(b, sp),
         // Revival (spell_aoe_instant 10504): Revives fallen allies in 2.5m with +(100 + Spellpower) * 0.3 HP
-        10_504 => {
-            let heal = (100.0 + sp) * 0.3;
-            b.section(EffectSection::FallenAllies);
-            b.good_formula("Health", format!("+{}", format_num(heal)), "(100 + Spellpower) x 0.3");
-            b.aoe_or("Radius", 2.5);
-        }
+        10_504 => emit_revival(b, sp),
         // Lifeward (spell_singletarget 10506): Triggers +(100 + Spellpower) * 0.3 Health below 33% HP, 60s
         10_506 => {
             let heal = (100.0 + sp) * 0.3;
@@ -301,17 +359,11 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         17_007 => {
             let master = b.ctx.has_ability(ABILITY_MASTER_SHAPESHIFTER);
             let bonus = b.ctx.prop_total(PROP_DAMAGE_BONUS_NATURE);
-            let mult = 1.0 + bonus / 100.0;
-            let aura_tick = (5.0 + sp / 6.0) * mult;
-            let aura_formula = if bonus.abs() >= 0.005 {
-                format!(
-                    "(5 + Spellpower / 6) x {} (Nature Damage Bonus +{}%)\n\nTicks every 1.5s\n50% beyond 3.5m, 25% beyond 4.5m",
-                    format_num(mult),
-                    format_num(bonus)
-                )
-            } else {
-                "5 + Spellpower / 6\n\nTicks every 1.5s\n50% beyond 3.5m, 25% beyond 4.5m".to_owned()
-            };
+            let aura_tick = (5.0 + sp / 6.0) * b.ctx.elem_damage_mult(PROP_DAMAGE_BONUS_NATURE);
+            let aura_formula = format!(
+                "{}\n\nTicks every 1.5s\n50% beyond 3.5m, 25% beyond 4.5m",
+                elem_formula("(5 + Spellpower / 6)", bonus, "Nature")
+            );
             b.section(EffectSection::Self_);
             emit_shapechange_stats(b, 17_007);
             b.movement_speed(100.0);
@@ -328,7 +380,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 format!("{} / 1.5s", format_num(aura_tick)),
                 &aura_formula,
             );
-            b.aoe_persistent(228, 4.0);
+            b.aoe_persistent(228, 5.0);
         }
         // Master Shapeshifter (17009): +2 Spellpower tiers (+10 effective Spellpower) to Spider & Bear stats,
         // upgrades forms (Bereskarn / Corrupted Spider + Overwhelm), Flying Swarm heals 25% of aura damage
@@ -357,8 +409,9 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.plain("Mana drain", "25% of damage");
             b.sub_note("(Melee hit vs. mages)");
         }
-        // Cleanse Area (talent_aoe_instant 3017): Dispels magical effects in 10m
+        // Cleanse Area (talent_aoe_instant 3017): Dispels magical effects (allies and enemies) in 10m
         3017 => {
+            b.section(EffectSection::Area);
             b.note("Dispels magical effects");
             b.aoe_or("Radius", 10.0);
         }
@@ -374,26 +427,17 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             let spirit_bonus = b.ctx.prop_total(PROP_DAMAGE_BONUS_SPIRIT);
             let spirit_mult = b.ctx.elem_damage_mult(PROP_DAMAGE_BONUS_SPIRIT);
             let dmg = (100.0 + wil_mod) * 0.2 * spirit_mult;
-            let dmg_formula = if spirit_bonus.abs() >= 0.005 {
-                format!(
-                    "(100 + Max(0, Willpower - 10)) x 0.2 x {} (Spirit Damage Bonus +{}%)",
-                    format_num(spirit_mult),
-                    format_num(spirit_bonus)
-                )
-            } else {
-                "(100 + Max(0, Willpower - 10)) x 0.2".to_owned()
-            };
+            let dmg_formula = elem_formula("(100 + Max(0, Willpower - 10)) x 0.2", spirit_bonus, "Spirit");
             let drain = (100.0 + wil_mod) * 0.4;
-            let bonus_formula = if spirit_bonus.abs() >= 0.005 {
-                format!(
-                    "50% of drained Mana x {} (Spirit Damage Bonus +{}%)\nMax: (100 + Max(0, Willpower - 10)) x 0.2 x {}",
-                    format_num(spirit_mult),
-                    format_num(spirit_bonus),
-                    format_num(spirit_mult)
-                )
-            } else {
-                "50% of drained Mana\nMax: (100 + Max(0, Willpower - 10)) x 0.2".to_owned()
-            };
+            let bonus_formula = format!(
+                "{}\nMax: {}",
+                elem_formula("50% of drained Mana", spirit_bonus, "Spirit"),
+                if spirit_bonus.abs() >= EPSILON {
+                    format!("(100 + Max(0, Willpower - 10)) x 0.2 x {}", format_num(spirit_mult))
+                } else {
+                    "(100 + Max(0, Willpower - 10)) x 0.2".to_owned()
+                }
+            );
             b.section(EffectSection::Target);
             b.plain_formula("Spirit damage", format_num(dmg), &dmg_formula);
             b.plain_formula("Mana drain", format_num(drain), "(100 + Max(0, Willpower - 10)) x 0.4");
@@ -415,8 +459,8 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         700 => {
             let has_res = b.ctx.has_ability(48);
             let has_con = b.ctx.has_ability(3006);
-            b.prop(PROP_DAMAGE_BONUS, b.ctx.probed_mod(PROP_DAMAGE_BONUS, 8.0));
-            b.prop(PROP_MENTAL_RESISTANCE, b.ctx.probed_mod(PROP_MENTAL_RESISTANCE, 10.0));
+            b.probed_prop(PROP_DAMAGE_BONUS, 8.0);
+            b.probed_prop(PROP_MENTAL_RESISTANCE, 10.0);
             if let Some(regen) = b.ctx.probed_mod_or_unprobed(PROP_MANA_REGEN, -17.5) {
                 b.prop(PROP_MANA_REGEN, regen);
             }
@@ -424,11 +468,8 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 b.prop(PROP_COMBAT_MANA_REGEN, combat_regen);
             }
             if has_res {
-                b.prop(PROP_HEALTH_REGEN, b.ctx.probed_mod(PROP_HEALTH_REGEN, 1.5));
-                b.prop(
-                    PROP_COMBAT_HEALTH_REGEN,
-                    b.ctx.probed_mod(PROP_COMBAT_HEALTH_REGEN, 1.5),
-                );
+                b.probed_prop(PROP_HEALTH_REGEN, 1.5);
+                b.probed_prop(PROP_COMBAT_HEALTH_REGEN, 1.5);
             }
         }
         // Resilience (48): Passive GDA (+5% Nature Resistance) + synergy on Berserk
@@ -471,6 +512,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Devour (talent_devour 3065): Consumes nearby corpses (5m) to heal +(100 + Spellpower) * 0.4 each
         3065 => {
             let heal = (100.0 + sp) * 0.4;
+            b.section(EffectSection::Self_);
             b.good_formula(
                 "Health per corpse",
                 format!("+{}", format_num(heal)),
@@ -480,25 +522,21 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Frightening Appearance (talent_singletarget 3066): Fear 10s (Mental resist) + enhances Taunt (+100 Threat)
         3066 => {
-            b.plain("Fear (Mental resistance check)", "10s");
+            b.section(EffectSection::Self_);
             b.skill_group(3041); // Taunt
             b.sub_bad("Threat", "+100");
+            b.section(EffectSection::Target);
+            b.plain("Fear (Mental resistance check)", "10s");
         }
         // Aura of Pain (talent_modal 3067, aoe 219, talent_aoe_duration): Self -5 Health Regen & 20 damage / 4.05s;
         // Enemies 20 Spirit Damage over 4s (refreshes every 4.05s) in 4m
         3067 => {
-            let mult = b.ctx.elem_damage_mult(PROP_DAMAGE_BONUS_SPIRIT);
             let bonus = b.ctx.prop_total(PROP_DAMAGE_BONUS_SPIRIT);
-            let dmg = 20.0 * mult;
-            let formula = if bonus.abs() >= 0.005 {
-                format!(
-                    "20 x {} (Spirit Damage Bonus +{}%)\n\n4s DoT, refreshes every 4.05s",
-                    format_num(mult),
-                    format_num(bonus)
-                )
-            } else {
-                "20\n\n4s DoT, refreshes every 4.05s".to_owned()
-            };
+            let dmg = 20.0 * b.ctx.elem_damage_mult(PROP_DAMAGE_BONUS_SPIRIT);
+            let formula = format!(
+                "{}\n\n4s DoT, refreshes every 4.05s",
+                elem_formula("20", bonus, "Spirit")
+            );
             b.section(EffectSection::Self_);
             b.bad_formula(
                 "Damage",
@@ -535,7 +573,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Mark of Death (talent_singletarget 3060): Target takes +20% damage from all attacks for 20s
         3060 => {
             b.section(EffectSection::Target);
-            b.good("Damage taken", "+20%");
+            b.damage_taken(20.0);
             b.sub_duration(20.0);
         }
         // Exploit Weakness (rules_core 56): Backstab Bonus Damage +(Max(0, Cunning - 10) / 3) * Random(0.2..1.0)
@@ -553,7 +591,8 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         3059 => {
             b.section(EffectSection::Target);
             b.plain("Bleed damage", "25% of hit");
-            b.sub_note("(On backstab, 10+ damage)");
+            b.sub_note("(On backstab)");
+            b.sub_note("(10+ damage)");
             b.sub_note("(Non-stacking)");
             b.duration(4.0);
         }
@@ -575,10 +614,10 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.prop_formula(PROP_COMBAT_MANA_REGEN, combat_regen, "0.5 + (Cunning - 10) x 0.01");
             b.aoe_or("Radius", 10.0);
         }
-        // Distraction (talent_singletarget 701): Stun 5s (Mental resist) + resets target Threat
+        // Distraction (talent_singletarget 701): Stun 5s (Mental resist) + clears target's threat table
         701 => {
             b.plain("Stun (Mental resistance check)", "5s");
-            b.good("Threat", "Cleared");
+            b.target_threat_cleared();
         }
         // Song of Courage (spell_modal 705): Party Attack & Crit +(3 + (Cunning - 10) * 0.1), Damage Bonus +(2 + (Cunning - 10) * 0.05)
         705 => {
@@ -586,26 +625,10 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             let atk_crit = 3.0 + cun_mod * 0.1;
             let dmg = 2.0 + cun_mod * 0.05;
             b.section(EffectSection::Party);
-            b.good_formula(
-                &property_name(b.ctx.tables, ATTACK),
-                format!("+{}", format_num(atk_crit)),
-                "3 + (Cunning - 10) x 0.1",
-            );
-            b.good_formula(
-                &property_name(b.ctx.tables, PROP_DAMAGE_BONUS),
-                format!("+{}", format_num(dmg)),
-                "2 + (Cunning - 10) x 0.05",
-            );
-            b.good_formula(
-                &property_name(b.ctx.tables, MELEE_CRIT_CHANCE),
-                format!("+{}%", format_num(atk_crit)),
-                "3 + (Cunning - 10) x 0.1",
-            );
-            b.good_formula(
-                &property_name(b.ctx.tables, RANGED_CRIT_CHANCE),
-                format!("+{}%", format_num(atk_crit)),
-                "3 + (Cunning - 10) x 0.1",
-            );
+            b.prop_formula(ATTACK, atk_crit, "3 + (Cunning - 10) x 0.1");
+            b.prop_formula(PROP_DAMAGE_BONUS, dmg, "2 + (Cunning - 10) x 0.05");
+            b.prop_formula(MELEE_CRIT_CHANCE, atk_crit, "3 + (Cunning - 10) x 0.1");
+            b.prop_formula(RANGED_CRIT_CHANCE, atk_crit, "3 + (Cunning - 10) x 0.1");
             b.aoe_or("Radius", 10.0);
         }
         // Captivating Song (talent_modal 1000, aoe 217): Self Immobilized; Enemies Stun 3s (Mental resist, pulses every 4.05s) in 4m
@@ -620,54 +643,28 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // =====================================================================
         // RANGER (4)
         // =====================================================================
-        // Summon Wolf (talent_pet 1004, summons.gda row 1)
-        1004 => {
-            let caster_lvl = b.ctx.prop_total(LEVEL).floor().max(1.0);
-            if b.ctx.has_ability(92) {
-                let pet_lvl = (caster_lvl * 0.9).floor().max(1.0);
-                b.note("Summons a Blight Wolf companion");
-                b.plain_formula("Companion level", format_num(pet_lvl), "Floor(Level x 0.9)");
-                b.note("Grants Dread Howl and Shred");
-                b.prop(PROP_COMBAT_HEALTH_REGEN, 2.5);
-            } else {
-                let pet_lvl = (caster_lvl * 0.75).floor().max(1.0);
-                b.note("Summons a Wolf companion");
-                b.plain_formula("Companion level", format_num(pet_lvl), "Floor(Level x 0.75)");
-                b.note("Grants Dread Howl");
-            }
-        }
-        // Summon Bear (talent_pet 91, summons.gda row 2)
-        91 => {
-            let caster_lvl = b.ctx.prop_total(LEVEL).floor().max(1.0);
-            if b.ctx.has_ability(92) {
-                let pet_lvl = (caster_lvl * 0.9).floor().max(1.0);
-                b.note("Summons a Great Bear companion");
-                b.plain_formula("Companion level", format_num(pet_lvl), "Floor(Level x 0.9)");
-                b.note("Grants Slam and Rage");
-                b.prop(PROP_COMBAT_HEALTH_REGEN, 2.5);
-            } else {
-                let pet_lvl = (caster_lvl * 0.75).floor().max(1.0);
-                b.note("Summons a Black Bear companion");
-                b.plain_formula("Companion level", format_num(pet_lvl), "Floor(Level x 0.75)");
-                b.note("Grants Slam");
-            }
-        }
-        // Summon Spider (talent_pet 93, summons.gda row 3)
-        93 => {
-            let caster_lvl = b.ctx.prop_total(LEVEL).floor().max(1.0);
-            if b.ctx.has_ability(92) {
-                let pet_lvl = (caster_lvl * 0.9).floor().max(1.0);
-                b.note("Summons a Poisonous Spider companion");
-                b.plain_formula("Companion level", format_num(pet_lvl), "Floor(Level x 0.9)");
-                b.note("Grants Web and Poison Spit");
-                b.prop(PROP_COMBAT_HEALTH_REGEN, 2.5);
-            } else {
-                let pet_lvl = (caster_lvl * 0.75).floor().max(1.0);
-                b.note("Summons a Giant Spider companion");
-                b.plain_formula("Companion level", format_num(pet_lvl), "Floor(Level x 0.75)");
-                b.note("Grants Web");
-            }
-        }
+        // Summon Wolf (1004), Summon Bear (91), Summon Spider (93)
+        1004 => emit_ranger_summon(
+            b,
+            "Summons a Wolf companion",
+            "Grants Dread Howl",
+            "Summons a Blight Wolf companion",
+            "Grants Dread Howl and Shred",
+        ),
+        91 => emit_ranger_summon(
+            b,
+            "Summons a Black Bear companion",
+            "Grants Slam",
+            "Summons a Great Bear companion",
+            "Grants Slam and Rage",
+        ),
+        93 => emit_ranger_summon(
+            b,
+            "Summons a Giant Spider companion",
+            "Grants Web",
+            "Summons a Poisonous Spider companion",
+            "Grants Web and Poison Spit",
+        ),
         // Master Ranger (92): upgrades companions, 75% -> 90% level scaling, second ability, +2.5 Combat Health Regen
         92 => {
             b.good("Companion level", "90% of caster");
@@ -690,15 +687,15 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // =====================================================================
         // Dueling (talent_modal 709): +10 Attack (+10 Defense with Keen Defense 3049)
         709 => {
-            b.prop(ATTACK, b.ctx.probed_mod(ATTACK, 10.0));
+            b.probed_prop(ATTACK, 10.0);
             if b.ctx.has_ability(3049) {
-                b.prop(DEFENSE, b.ctx.probed_mod(DEFENSE, 10.0));
+                b.probed_prop(DEFENSE, 10.0);
             }
         }
         // Upset Balance (talent_singletarget 3050): -20 Defense, -20% Move Speed, 10s (Physical resist)
         3050 => {
             let def_dur = b.ctx.probed_mod_dur(DEFENSE, 10.0);
-            b.prop_tag(DEFENSE, "Physical resistance check", b.ctx.probed_mod(DEFENSE, -20.0));
+            b.probed_prop_tag(DEFENSE, "Physical resistance check", -20.0);
             b.sub_duration(def_dur);
             b.movement_speed_tag("Physical resistance check", -20.0);
             b.sub_duration(b.ctx.probed_movement_dur(def_dur));
@@ -717,36 +714,10 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // =====================================================================
         // MABARI WAR HOUND / DOG (8)
         // =====================================================================
-        // Overwhelm (90015): Pins humanoid target (no resistance check) and deals 4 rapid melee attacks
-        90_015 => {
-            b.section(EffectSection::Target);
-            b.plain("Attacks", "4");
-            b.sub_note("(Humanoid targets)");
-            b.sub_note("(Blocked by knockdown immunity)");
-            if let Some(dmg) = b.ctx.probed_damage(0) {
-                b.sub_plain("Physical damage (per hit)", format_num(dmg));
-            }
-        }
-        // Charge (talent_singletarget 90016): Melee attack + Knockdown (Physical resist)
-        90_016 => {
-            b.weapon_hit(None, b.ctx.probed_damage(0));
-            b.note("Knockdown (Physical resistance check)");
-        }
-        // Growl (talent_singletarget 90017): -15 Defense for 30s (Mental resist)
-        90_017 => {
-            b.prop_tag(DEFENSE, "Mental resistance check", -15.0);
-            b.sub_duration(30.0);
-        }
-        // Shred (talent_singletarget 90047): Automatic Crit melee hit + Bleed (100% hit damage over 10s, no resist check)
-        90_047 => {
-            b.weapon_hit(Some("Crit"), b.ctx.probed_damage(0));
-            b.plain_formula(
-                "Bleed damage",
-                "100% of hit",
-                "100% of initial hit damage\n\nOver 10s (ticks every 1.5s)",
-            );
-            b.sub_duration(10.0);
-        }
+        90_015 => emit_overwhelm(b),
+        90_016 => emit_charge(b),
+        90_017 => emit_growl(b),
+        90_047 => emit_shred(b),
         // Dread Howl (talent_aoe_instant 90048): Automatic Stun 5s vs. normal enemies in 10m
         90_048 => {
             b.plain("Stun", "5s");
